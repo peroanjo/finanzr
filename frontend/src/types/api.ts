@@ -194,6 +194,8 @@ export interface InvestmentAccount {
   platform: string;
   type: string;
   currency: string;
+  workspace_id: string;
+  workspace_name: string;
 }
 export interface InvestmentSnapshot {
   id: string;

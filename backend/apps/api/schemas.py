@@ -415,6 +415,14 @@ class NativeInvestmentAccountResponseSerializer(serializers.Serializer[dict[str,
     platform = serializers.CharField()
     type = serializers.CharField()
     currency = serializers.CharField()
+    workspace_id = serializers.UUIDField()
+    workspace_name = serializers.CharField(
+        allow_blank=True,
+        help_text=(
+            "Owner display name for a personal or legacy Personal workspace, "
+            "or the shared workspace name."
+        ),
+    )
 
 
 class NativeInvestmentSnapshotResponseSerializer(serializers.Serializer[dict[str, Any]]):

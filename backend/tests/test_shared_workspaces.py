@@ -113,6 +113,31 @@ def test_share_exposes_exactly_one_record_and_its_history(context: dict[str, Any
     )
 
 
+def test_investment_owner_labels_are_limited_to_visible_accounts(context: dict[str, Any]) -> None:
+    c = context
+    User.objects.filter(pk=c["a"].pk).update(display_name="Synthetic investment owner")
+    shared = Account.objects.create(
+        workspace=c["pa"], name="Shared investment", kind=Account.Kind.MANUAL_INVESTMENT
+    )
+    Account.objects.create(
+        workspace=c["pa"], name="Private investment", kind=Account.Kind.MANUAL_INVESTMENT
+    )
+    assert c["cb"].get("/api/investments/accounts").json() == []
+
+    grant(c, resource=shared)
+
+    rows = c["cb"].get("/api/investments/accounts").json()
+    assert [row["id"] for row in rows] == [str(shared.pk)]
+    assert rows[0]["workspace_id"] == str(c["pa"].pk)
+    assert rows[0]["workspace_name"] == "Synthetic investment owner"
+    assert (
+        c["cb"]
+        .put(f"/api/investments/accounts/{shared.pk}", {"name": "Denied"}, format="json")
+        .status_code
+        == 403
+    )
+
+
 def test_shared_edit_updates_canonical_record_and_never_duplicates(context: dict[str, Any]) -> None:
     c = context
     share = grant(c, access="edit")

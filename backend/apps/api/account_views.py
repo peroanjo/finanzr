@@ -13,7 +13,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.models import Account, AccountSnapshot
-from apps.api.account_projection import account_row
+from apps.api.account_projection import account_responses, account_row
 from apps.api.account_queries import (
     find_manual_investment_account,
     find_savings_account,
@@ -26,7 +26,7 @@ from apps.api.investment_projection import investment_account_row, investment_sn
 from apps.api.permissions import forbidden_if_readonly
 from apps.api.projection import provider_name
 from apps.api.request_data import payload
-from apps.api.savings_projection import savings_account_responses, savings_snapshot_row
+from apps.api.savings_projection import savings_account_row, savings_snapshot_row
 from apps.api.schemas import (
     InvestmentAccountRequestSerializer,
     InvestmentAccountUpdateRequestSerializer,
@@ -157,7 +157,7 @@ def savings_accounts(request: Request) -> Response:
         accounts = kind_accounts(request, Account.Kind.SAVINGS).select_related(
             "workspace", "provider"
         )
-        return Response(savings_account_responses(list(accounts)))
+        return Response(account_responses(list(accounts), savings_account_row))
     if denied := forbidden_if_readonly(request):
         return denied
     serializer = SavingsAccountRequestSerializer(data=payload(request))
@@ -181,7 +181,7 @@ def savings_accounts(request: Request) -> Response:
         currency=account_currency,
         external_id=None,
     )
-    return Response(savings_account_responses([item])[0], status=201)
+    return Response(account_responses([item], savings_account_row)[0], status=201)
 
 
 @api_view(["PUT", "DELETE"])
@@ -210,14 +210,18 @@ def savings_account(request: Request, account_id: UUID) -> Response:
     item.provider = provider
     item.provider_label = provider_label
     item.save()
-    return Response(savings_account_responses([item])[0])
+    return Response(account_responses([item], savings_account_row)[0])
 
 
 @api_view(["GET", "POST"])
 def investment_accounts(request: Request) -> Response:
     accounts = kind_accounts(request, Account.Kind.MANUAL_INVESTMENT)
     if request.method == "GET":
-        return Response([investment_account_row(item) for item in accounts])
+        return Response(
+            account_responses(
+                list(accounts.select_related("workspace", "provider")), investment_account_row
+            )
+        )
     if denied := forbidden_if_readonly(request):
         return denied
     serializer = InvestmentAccountRequestSerializer(data=payload(request))
@@ -241,7 +245,7 @@ def investment_accounts(request: Request) -> Response:
         currency=account_currency,
         external_id=None,
     )
-    return Response(investment_account_row(item), status=201)
+    return Response(account_responses([item], investment_account_row)[0], status=201)
 
 
 @api_view(["PUT", "DELETE"])
@@ -270,7 +274,7 @@ def investment_account(request: Request, account_id: UUID) -> Response:
     item.provider = provider
     item.provider_label = provider_label
     item.save()
-    return Response(investment_account_row(item))
+    return Response(account_responses([item], investment_account_row)[0])
 
 
 @api_view(["GET", "POST"])

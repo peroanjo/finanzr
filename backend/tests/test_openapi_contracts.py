@@ -137,6 +137,8 @@ class OpenApiMutationContractTests(SimpleTestCase):
             "platform",
             "type",
             "currency",
+            "workspace_id",
+            "workspace_name",
         }
 
         investment_snapshot = self._request_schema(document, "/api/investments/history", "post")

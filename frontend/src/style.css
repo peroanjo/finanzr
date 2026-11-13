@@ -1964,7 +1964,29 @@ th {
   --fz-interest-badge-ink: #59516e;
   color: var(--fz-ink);
 }
-.app-main:has(> :is(.overview-page, .savings-page)) {
+.app-main:has(> .investment-accounts-page) {
+  --fz-page-wash-start: #d9e4ee;
+  --fz-page-wash-end: #dce7e9;
+  --fz-canvas: #f1f4f7;
+  --fz-surface: #f9fbfd;
+  --fz-surface-soft: #e9eff4;
+  --fz-ink: #1e2936;
+  --fz-muted: #526273;
+  --fz-line: #d6e1ea;
+  --fz-accent: #315579;
+  --fz-accent-soft: #e0eaf4;
+  --fz-negative: #ac414e;
+  --fz-source-funds: #416e88;
+  --fz-chart-grid: #52627324;
+  --fz-chart-tooltip: #f9fbfdf2;
+  --fz-chart-tooltip-text: #1e2936;
+  --fz-chart-tooltip-muted: #526273;
+  --fz-chart-tooltip-border: #31557936;
+  --fz-chart-tooltip-shadow: #1e293629;
+  --fz-shadow: 0 14px 38px #1e293614;
+  color: var(--fz-ink);
+}
+.app-main:has(> :is(.overview-page, .balance-accounts-page)) {
   --fz-page-grain-opacity: 0.045;
   position: relative;
   isolation: isolate;
@@ -2006,11 +2028,29 @@ th {
   --fz-chart-tooltip-border: #b9b1cb40;
   --fz-interest-badge-ink: #d6cfe2;
 }
+.app-shell[data-theme="dark"] .app-main:has(> .investment-accounts-page) {
+  --fz-page-wash-start: #253b4e;
+  --fz-page-wash-end: #28363d;
+  --fz-canvas: #141d26;
+  --fz-surface: #1c2834;
+  --fz-surface-soft: #273745;
+  --fz-ink: #edf3f9;
+  --fz-muted: #b2c3d3;
+  --fz-line: #344758;
+  --fz-accent: #aacbe8;
+  --fz-accent-soft: #2e475d;
+  --fz-source-funds: #8bbcd0;
+  --fz-chart-grid: #b2c3d329;
+  --fz-chart-tooltip: #1c2834f2;
+  --fz-chart-tooltip-text: #edf3f9;
+  --fz-chart-tooltip-muted: #b2c3d3;
+  --fz-chart-tooltip-border: #aacbe840;
+}
 .app-shell[data-theme="dark"]
-  .app-main:has(> :is(.overview-page, .savings-page)) {
+  .app-main:has(> :is(.overview-page, .balance-accounts-page)) {
   --fz-page-grain-opacity: 0.035;
 }
-.app-main:has(> :is(.overview-page, .savings-page))::before,
+.app-main:has(> :is(.overview-page, .balance-accounts-page))::before,
 .overview-hero.trend-panel::before {
   content: "";
   position: absolute;
@@ -2021,7 +2061,7 @@ th {
   opacity: var(--fz-page-grain-opacity);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23888' filter='url(%23grain)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
 }
-.app-main:has(> :is(.overview-page, .savings-page)) > .app-topbar {
+.app-main:has(> :is(.overview-page, .balance-accounts-page)) > .app-topbar {
   border-bottom-color: color-mix(in srgb, var(--fz-ink) 10%, transparent);
 }
 .overview-page {
