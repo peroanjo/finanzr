@@ -237,10 +237,18 @@ export const viewMessagesA = defineMessageCatalog(
       },
       accounts: {
         eyebrow: "Tracked accounts",
-        title: "Balances by platform",
+        title: "Your accounts",
+        emptyTitle: "No investment accounts yet",
+        emptyDescription:
+          "Create an account and record its first monthly close.",
+        pendingCount:
+          "All accounts up to date | {count} account awaiting a close | {count} accounts awaiting a close",
+        status: "Close status",
+        historicalResult: "Accumulated P&L",
         description:
           "The status shows whether each account has a close in the latest available month.",
         latestBalance: "Latest balance",
+        latestClose: "Latest close",
         noCloses: "No closes",
         current: "Up to date",
         pending: "Pending",
@@ -249,6 +257,8 @@ export const viewMessagesA = defineMessageCatalog(
       charts: {
         valueEyebrow: "Consolidated history",
         valueTitle: "Value by platform",
+        needHistory: "Record at least two months to compare values.",
+        valueChangePeriod: "Change in value · {period}",
         noValue: "Record the first close to start the history.",
         pnlEyebrow: "Monthly result",
         pnlTitle: "Profit and loss",
@@ -638,10 +648,18 @@ export const viewMessagesA = defineMessageCatalog(
       },
       accounts: {
         eyebrow: "Cuentas monitorizadas",
-        title: "Balances por plataforma",
+        title: "Tus cuentas",
+        emptyTitle: "Aún no hay cuentas de inversión",
+        emptyDescription:
+          "Crea una cuenta y registra su primer cierre mensual.",
+        pendingCount:
+          "Todas las cuentas al día | {count} cuenta pendiente de cierre | {count} cuentas pendientes de cierre",
+        status: "Estado del cierre",
+        historicalResult: "P&L acumulado",
         description:
           "El estado indica si cada cuenta tiene un cierre registrado en el último mes disponible.",
         latestBalance: "Último balance",
+        latestClose: "Último cierre",
         noCloses: "Sin cierres",
         current: "Actualizada",
         pending: "Pendiente",
@@ -650,6 +668,8 @@ export const viewMessagesA = defineMessageCatalog(
       charts: {
         valueEyebrow: "Evolución consolidada",
         valueTitle: "Valor por plataforma",
+        needHistory: "Registra al menos dos meses para comparar valores.",
+        valueChangePeriod: "Variación del valor · {period}",
         noValue: "Registra el primer cierre para empezar el histórico.",
         pnlEyebrow: "Resultado mensual",
         pnlTitle: "Ganancias y pérdidas",

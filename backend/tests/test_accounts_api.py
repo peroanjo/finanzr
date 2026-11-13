@@ -266,8 +266,17 @@ def test_manual_investment_account_and_snapshot_can_be_updated(
 ) -> None:
     client, _ = snapshot_context
     account = client.get("/api/investments/accounts").json()[0]
-    assert set(account) == {"id", "name", "platform", "type", "currency"}
+    assert set(account) == {
+        "id",
+        "name",
+        "platform",
+        "type",
+        "currency",
+        "workspace_id",
+        "workspace_name",
+    }
     UUID(account["id"])
+    UUID(account["workspace_id"])
     assert (
         client.post(
             "/api/investments/accounts",
@@ -321,8 +330,17 @@ def test_manual_investment_native_contract_calculates_or_accepts_interest(
     )
     assert created.status_code == 201
     account = created.json()
-    assert set(account) == {"id", "name", "platform", "type", "currency"}
+    assert set(account) == {
+        "id",
+        "name",
+        "platform",
+        "type",
+        "currency",
+        "workspace_id",
+        "workspace_name",
+    }
     UUID(account["id"])
+    UUID(account["workspace_id"])
     assert Account.objects.get(pk=account["id"]).external_id is None
 
     first = client.post(
