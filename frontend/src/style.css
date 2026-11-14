@@ -2477,6 +2477,7 @@ th {
 @container dashboard (width >= 760px) {
   .overview-page .allocation-section {
     contain: size;
+    align-items: stretch;
   }
   .overview-page .allocation-copy {
     display: flex;

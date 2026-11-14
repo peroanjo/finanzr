@@ -148,7 +148,7 @@ const slices = computed(() => {
 }
 .allocation-pie-ring {
   position: relative;
-  width: 124px;
+  width: 184px;
   max-width: 100%;
 }
 .allocation-pie-disc {
@@ -309,20 +309,28 @@ const slices = computed(() => {
     flex-direction: column;
     min-height: 0;
   }
+  .allocation-pie-stage {
+    flex: 1 0 min(160px, 100cqw);
+    container-type: size;
+  }
   .allocation-pie-ring {
-    width: 128px;
+    width: min(100cqw, 100cqh);
   }
   .allocation-pie-legend {
+    flex: 0 1 auto;
+    min-height: 0;
+    margin-top: auto;
     overflow-y: auto;
     scrollbar-gutter: stable;
-    padding: 3px;
+    padding-inline: 3px;
   }
-}
-@container dashboard (560px <= width < 760px) {
-  .allocation-pie {
-    grid-template-columns: 148px minmax(0, 1fr);
-    align-items: center;
-    gap: 20px;
+  .allocation-pie-legend button {
+    min-height: 28px;
+    padding-block: 1px;
+    line-height: 1.1;
+  }
+  .allocation-pie-legend button:focus-visible {
+    outline-offset: -3px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
