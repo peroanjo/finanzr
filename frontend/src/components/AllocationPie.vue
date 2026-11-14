@@ -136,8 +136,8 @@ const slices = computed(() => {
 .allocation-pie {
   min-width: 0;
   display: grid;
-  gap: 22px;
-  margin-top: 24px;
+  gap: 12px;
+  margin-top: 12px;
   container-type: inline-size;
 }
 .allocation-pie-stage {
@@ -148,7 +148,7 @@ const slices = computed(() => {
 }
 .allocation-pie-ring {
   position: relative;
-  width: 208px;
+  width: 124px;
   max-width: 100%;
 }
 .allocation-pie-disc {
@@ -230,8 +230,8 @@ const slices = computed(() => {
   align-items: baseline;
   gap: 10px;
   width: 100%;
-  min-height: 44px;
-  padding: 12px 0;
+  min-height: 34px;
+  padding: 4px 0;
   border: 0;
   border-bottom: 1px solid var(--fz-line);
   border-radius: 0;
@@ -262,7 +262,7 @@ const slices = computed(() => {
 }
 .allocation-pie-name {
   overflow-wrap: anywhere;
-  line-height: 1.5;
+  line-height: 1.25;
 }
 .allocation-pie-legend strong {
   font-size: 12px;
@@ -287,13 +287,12 @@ const slices = computed(() => {
 @container (max-width: 320px) {
   .allocation-pie-legend button {
     grid-template-columns: 6px minmax(0, 1fr) auto;
-    gap: 3px 9px;
+    gap: 1px 9px;
   }
   .allocation-pie-dot {
-    grid-row: 1 / 3;
+    grid-row: 1;
   }
   .allocation-pie-name {
-    grid-column: 2;
     grid-row: 1 / 3;
   }
   .allocation-pie-legend strong {
@@ -303,52 +302,27 @@ const slices = computed(() => {
     grid-column: 3;
   }
 }
-@container (max-width: 240px) {
-  .allocation-pie-dot {
-    grid-row: 1;
-  }
-  .allocation-pie-name {
-    grid-column: 2 / -1;
-    grid-row: 1;
-  }
-  .allocation-pie-legend strong {
-    grid-column: 2;
-    grid-row: 2;
-    text-align: left;
-  }
-  .allocation-pie-legend small {
-    grid-column: 3;
-    grid-row: 2;
-  }
-}
-@media (min-width: 721px) and (max-width: 1100px) {
-  .allocation-pie {
-    grid-template-columns: 208px minmax(0, 1fr);
-    align-items: center;
-    gap: 32px;
-  }
-}
-@media (min-width: 1101px) {
+@container dashboard (width >= 760px) {
   .allocation-pie {
     display: flex;
+    flex: 1;
     flex-direction: column;
-    flex: 1;
-    gap: 18px;
-    margin-top: 16px;
-  }
-  .allocation-pie-stage {
-    display: grid;
-    place-items: center;
-    flex: 1;
-    width: 100%;
-    min-height: 208px;
+    min-height: 0;
   }
   .allocation-pie-ring {
-    width: clamp(208px, 17vw, 232px);
-    max-width: 100%;
+    width: 128px;
   }
   .allocation-pie-legend {
-    margin-top: auto;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    padding: 3px;
+  }
+}
+@container dashboard (560px <= width < 760px) {
+  .allocation-pie {
+    grid-template-columns: 148px minmax(0, 1fr);
+    align-items: center;
+    gap: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

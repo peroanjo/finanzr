@@ -376,7 +376,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="overview-page" aria-live="polite">
+  <section class="overview-page dashboard-page" aria-live="polite">
     <div
       v-if="loading"
       class="overview-loading"
@@ -399,100 +399,105 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else-if="summary">
-      <article
-        class="overview-hero trend-panel"
-        aria-labelledby="net-worth-title"
-      >
-        <header class="panel-header">
-          <div class="net-worth-heading">
-            <h2 id="net-worth-title" class="metric-label">
-              {{ t("overview.netWorth") }}
-            </h2>
-            <span
-              class="net-worth-info"
-              @mouseenter="sourceInfoOpen = true"
-              @mouseleave="sourceInfoOpen = false"
-              @keydown.esc.stop="sourceInfoOpen = false"
+      <div class="dashboard-lead">
+        <article
+          class="overview-hero trend-panel"
+          aria-labelledby="net-worth-title"
+        >
+          <header class="panel-header">
+            <div class="net-worth-heading">
+              <h2 id="net-worth-title" class="metric-label">
+                {{ t("overview.netWorth") }}
+              </h2>
+              <span
+                class="net-worth-info"
+                @mouseenter="sourceInfoOpen = true"
+                @mouseleave="sourceInfoOpen = false"
+                @keydown.esc.stop="sourceInfoOpen = false"
+              >
+                <button
+                  type="button"
+                  class="net-worth-info-button"
+                  :aria-label="t('overview.netWorthInfo')"
+                  aria-describedby="net-worth-source-info"
+                  @focus="sourceInfoOpen = true"
+                  @blur="sourceInfoOpen = false"
+                  @click="sourceInfoOpen = true"
+                >
+                  <span aria-hidden="true">i</span>
+                </button>
+                <span
+                  v-show="sourceInfoOpen"
+                  id="net-worth-source-info"
+                  class="net-worth-info-tooltip"
+                  role="tooltip"
+                  >{{ netWorthSourceCopy }}</span
+                >
+              </span>
+            </div>
+            <div
+              class="period-control"
+              role="group"
+              :aria-label="t('overview.periodAria')"
             >
               <button
+                v-for="item in periods"
+                :key="item.key"
                 type="button"
-                class="net-worth-info-button"
-                :aria-label="t('overview.netWorthInfo')"
-                aria-describedby="net-worth-source-info"
-                @focus="sourceInfoOpen = true"
-                @blur="sourceInfoOpen = false"
-                @click="sourceInfoOpen = true"
+                :class="{ active: period === item.key }"
+                :aria-pressed="period === item.key"
+                @click="period = item.key"
               >
-                <span aria-hidden="true">i</span>
+                {{ item.label }}
               </button>
-              <span
-                v-show="sourceInfoOpen"
-                id="net-worth-source-info"
-                class="net-worth-info-tooltip"
-                role="tooltip"
-                >{{ netWorthSourceCopy }}</span
-              >
-            </span>
-          </div>
-          <div
-            class="period-control"
-            role="group"
-            :aria-label="t('overview.periodAria')"
-          >
-            <button
-              v-for="item in periods"
-              :key="item.key"
-              type="button"
-              :class="{ active: period === item.key }"
-              :aria-pressed="period === item.key"
-              @click="period = item.key"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-        </header>
-        <div class="hero-metric-column">
-          <p class="net-worth">{{ money(summary.net_worth) }}</p>
-          <div class="period-delta" :class="{ negative: periodChange < 0 }">
-            <span aria-hidden="true">{{ periodChange >= 0 ? "↗" : "↘" }}</span>
-            <div>
-              <strong>{{ signedMoney(periodChange) }}</strong>
-              <small>{{
-                t("overview.changeInPeriod", {
-                  change: percentage(periodChangePercent),
-                  period: periodLabel.toLocaleLowerCase(locale),
-                })
-              }}</small>
+            </div>
+          </header>
+          <div class="hero-metric-column">
+            <p class="net-worth">{{ money(summary.net_worth) }}</p>
+            <div class="period-delta" :class="{ negative: periodChange < 0 }">
+              <span aria-hidden="true">{{
+                periodChange >= 0 ? "↗" : "↘"
+              }}</span>
+              <div>
+                <strong>{{ signedMoney(periodChange) }}</strong>
+                <small>{{
+                  t("overview.changeInPeriod", {
+                    change: percentage(periodChangePercent),
+                    period: periodLabel.toLocaleLowerCase(locale),
+                  })
+                }}</small>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="hero-chart" :aria-label="t('overview.netWorthEvolution')">
-          <LineChart
-            v-if="visibleHistory.length"
-            :labels="chartLabels"
-            featured
-            :values="visibleHistory.map((item) => item.total)"
-            :series="trendSeries"
-            :total-label="t('overview.totalNetWorth')"
-            :aria-label="t('overview.compositionHistoryAria')"
-          />
-          <div v-else class="chart-empty">
-            <strong>{{ t("overview.noHistory.title") }}</strong>
-            <p>{{ t("overview.noHistory.description") }}</p>
+          <div
+            class="hero-chart dashboard-trend"
+            :aria-label="t('overview.netWorthEvolution')"
+          >
+            <LineChart
+              v-if="visibleHistory.length"
+              :labels="chartLabels"
+              featured
+              :values="visibleHistory.map((item) => item.total)"
+              :series="trendSeries"
+              :total-label="t('overview.totalNetWorth')"
+              :aria-label="t('overview.compositionHistoryAria')"
+            />
+            <div v-else class="chart-empty">
+              <strong>{{ t("overview.noHistory.title") }}</strong>
+              <p>{{ t("overview.noHistory.description") }}</p>
+            </div>
           </div>
-        </div>
-        <ul v-if="visibleHistory.length" class="hero-legend">
-          <li class="hero-legend-total">
-            <span aria-hidden="true" />{{ t("overview.totalNetWorth") }}
-          </li>
-          <li v-for="series in trendSeries" :key="series.key">
-            <span :style="{ background: series.color }" aria-hidden="true" />
-            {{ series.label }}
-          </li>
-        </ul>
-      </article>
+          <ul class="hero-legend">
+            <li v-if="visibleHistory.length" class="hero-legend-total">
+              <span aria-hidden="true" />{{ t("overview.totalNetWorth") }}
+            </li>
+            <li v-for="series in trendSeries" :key="series.key">
+              <span :style="{ background: series.color }" aria-hidden="true" />
+              {{ series.label }}
+            </li>
+          </ul>
+        </article>
 
-      <div class="overview-grid">
         <section
           class="overview-panel allocation-section"
           aria-labelledby="allocation-title"
