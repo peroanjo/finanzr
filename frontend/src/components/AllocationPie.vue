@@ -222,25 +222,36 @@ const slices = computed(() => {
 }
 .allocation-pie-legend {
   display: grid;
+  grid-template-columns: 6px minmax(0, 1fr) max-content minmax(
+      6ch,
+      max-content
+    );
+  column-gap: clamp(5px, 2.5cqw, 12px);
+  width: min(100%, 360px);
   min-width: 0;
+  margin-inline: auto;
+  padding-inline: 4px;
 }
 .allocation-pie-legend button {
   display: grid;
-  grid-template-columns: 6px minmax(0, 1fr) auto 52px;
-  align-items: baseline;
-  gap: 10px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
   width: 100%;
-  min-height: 34px;
-  padding: 4px 0;
+  min-height: 36px;
+  padding: 5px 0;
   border: 0;
   border-bottom: 1px solid var(--fz-line);
-  border-radius: 0;
   background: transparent;
   color: var(--fz-ink);
   text-align: left;
   font: inherit;
   font-size: 12px;
+  line-height: 1.25;
   cursor: pointer;
+}
+.allocation-pie-legend button:not(:disabled):is(:hover, [aria-pressed="true"]) {
+  background: var(--fz-surface-soft);
 }
 .allocation-pie-legend button:last-child {
   border-bottom: 0;
@@ -266,7 +277,7 @@ const slices = computed(() => {
 }
 .allocation-pie-legend strong {
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 650;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -283,24 +294,6 @@ const slices = computed(() => {
   padding: 16px 0;
   color: var(--fz-muted);
   text-align: center;
-}
-@container (max-width: 320px) {
-  .allocation-pie-legend button {
-    grid-template-columns: 6px minmax(0, 1fr) auto;
-    gap: 1px 9px;
-  }
-  .allocation-pie-dot {
-    grid-row: 1;
-  }
-  .allocation-pie-name {
-    grid-row: 1 / 3;
-  }
-  .allocation-pie-legend strong {
-    grid-column: 3;
-  }
-  .allocation-pie-legend small {
-    grid-column: 3;
-  }
 }
 @container dashboard (width >= 760px) {
   .allocation-pie {
@@ -321,13 +314,11 @@ const slices = computed(() => {
     min-height: 0;
     margin-top: auto;
     overflow-y: auto;
-    scrollbar-gutter: stable;
-    padding-inline: 3px;
+    scrollbar-gutter: stable both-edges;
   }
   .allocation-pie-legend button {
-    min-height: 28px;
-    padding-block: 1px;
-    line-height: 1.1;
+    min-height: 30px;
+    padding-block: 4px;
   }
   .allocation-pie-legend button:focus-visible {
     outline-offset: -3px;
