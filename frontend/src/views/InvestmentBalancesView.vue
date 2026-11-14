@@ -536,7 +536,9 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="investment-accounts-page balance-accounts-page">
+  <section
+    class="investment-accounts-page balance-accounts-page dashboard-page"
+  >
     <div
       v-if="loading"
       class="savings-loading"
@@ -568,7 +570,7 @@ onMounted(load);
           </button>
         </div>
       </Teleport>
-      <div class="liquidity-grid">
+      <div class="dashboard-lead">
         <article
           class="liquidity-hero"
           aria-labelledby="investment-total-title"
@@ -615,7 +617,7 @@ onMounted(load);
               }}</small>
             </div>
           </div>
-          <div class="savings-trend">
+          <div class="savings-trend dashboard-trend">
             <LineChart
               v-if="visibleMonths.length"
               :labels="chartLabels"
