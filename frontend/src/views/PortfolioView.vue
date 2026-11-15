@@ -781,7 +781,6 @@ onMounted(load);
                 : t("common.delete")
             }}
           </button>
-          <i />
           <button
             type="button"
             :disabled="manualBusy"
@@ -1229,21 +1228,94 @@ h2 {
 .portfolio-loading div:first-child {
   height: 400px;
 }
+.manual-dialog {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--fz-line);
+  border-radius: 20px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 28px 80px rgb(0 0 0 / 24%);
+}
+.manual-dialog::backdrop {
+  background: rgb(6 11 8 / 68%);
+  backdrop-filter: blur(5px);
+}
+.manual-dialog form {
+  padding: clamp(16px, 4vw, 24px);
+}
 .manual-dialog h2 {
-  font-size: 20px;
+  font-size: 21px;
 }
 .manual-dialog .section-label {
+  margin-bottom: 6px;
   color: var(--fz-muted);
   font-size: 11px;
-  margin-bottom: 6px;
+  font-weight: 700;
 }
-.manual-dialog .manual-fields :is(span, input),
-.dialog-error {
-  font-size: 13px;
+.manual-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--fz-line);
+  border-radius: 14px;
+  background: var(--fz-surface-soft);
+}
+.manual-fields label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.manual-fields .wide {
+  grid-column: 1 / -1;
+}
+.manual-fields span {
+  color: var(--fz-muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+.manual-fields input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 16px;
+}
+.manual-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.manual-dialog footer button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-weight: 650;
 }
 .manual-dialog footer .primary {
   background: var(--fz-accent);
   border-color: var(--fz-accent);
+  color: var(--fz-surface);
+}
+.manual-dialog footer .danger {
+  margin-inline-end: auto;
+  color: var(--fz-negative);
+}
+.dialog-error {
+  margin-top: 12px;
+  color: var(--fz-negative);
+  overflow-wrap: anywhere;
 }
 @container dashboard (width < 1000px) {
   .filter-bar {
@@ -1328,11 +1400,11 @@ h2 {
   .allocation-body {
     grid-template-columns: 1fr;
   }
+}
+@media (max-width: 480px) {
   .manual-fields {
     grid-template-columns: 1fr;
-  }
-  .manual-dialog footer {
-    flex-wrap: wrap;
+    padding: 12px;
   }
 }
 </style>
