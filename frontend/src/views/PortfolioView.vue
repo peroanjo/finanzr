@@ -14,6 +14,7 @@ type Grouping = "asset" | "class" | "subtype" | "account" | "platform";
 type Sort = "value" | "name" | "weight";
 
 const { t, n, locale } = useI18n();
+const visibleLegendRows = 5;
 
 interface GroupedExposure {
   label: string;
@@ -574,13 +575,22 @@ onMounted(load);
                 <span>{{ groupingLabel }}</span>
               </div>
             </div>
-            <div class="portfolio-legend">
+            <div
+              class="portfolio-legend"
+              role="region"
+              :aria-label="t('portfolio.composition')"
+              :tabindex="
+                chartExposures.length > visibleLegendRows ? 0 : undefined
+              "
+            >
               <div v-for="item in chartExposures" :key="item.label">
                 <i :style="{ background: item.color }" />
                 <span class="portfolio-legend-copy">
-                  <strong class="portfolio-legend-label">{{
-                    exposureLabel(item.label)
-                  }}</strong>
+                  <strong
+                    class="portfolio-legend-label"
+                    :title="exposureLabel(item.label)"
+                    >{{ exposureLabel(item.label) }}</strong
+                  >
                   <small>{{
                     t("portfolio.positionCount", { count: item.count })
                   }}</small>
@@ -991,14 +1001,19 @@ h2 {
   font-size: 11px;
 }
 .portfolio-legend {
+  --legend-row-height: 3.75rem;
   min-width: 0;
+  max-height: calc(v-bind(visibleLegendRows) * var(--legend-row-height));
+  overflow-y: auto;
+  line-height: 1.25;
 }
 .portfolio-legend > div {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;
   gap: 5px 10px;
   align-items: center;
-  padding: 10px 0;
+  height: var(--legend-row-height);
+  padding: 5px 0;
   border-bottom: 1px solid var(--fz-line);
 }
 .portfolio-legend > div:last-child {
@@ -1019,6 +1034,12 @@ h2 {
 .portfolio-legend strong {
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+.portfolio-legend-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .portfolio-legend small {
   color: var(--fz-muted);
