@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
 import AllocationChart from "../components/AllocationChart.vue";
+import NavIcon from "../components/NavIcon.vue";
 import type {
   ManualAsset,
   ManualAssetRequest,
@@ -605,36 +606,58 @@ onMounted(load);
             </div>
           </div>
         </article>
-        <aside class="portfolio-kpis">
-          <div>
-            <span>{{ t("portfolio.hero.largestPosition") }}</span>
-            <strong>{{ topPosition?.nombre ?? "—" }}</strong>
-            <small>{{
-              topPosition ? percentage(shareOfFiltered(topPosition)) : "—"
-            }}</small>
+        <dl class="portfolio-kpis">
+          <div class="portfolio-kpi largest-position-kpi">
+            <dt>
+              <NavIcon name="briefcase" />
+              <span>{{ t("portfolio.hero.largestPosition") }}</span>
+            </dt>
+            <dd class="portfolio-kpi-value">
+              {{ topPosition?.nombre ?? "—" }}
+            </dd>
+            <dd v-if="topPosition" class="portfolio-kpi-detail">
+              <span class="portfolio-kpi-share">{{
+                percentage(shareOfFiltered(topPosition))
+              }}</span>
+            </dd>
           </div>
-          <div>
-            <span>{{ t("portfolio.hero.topThreeConcentration") }}</span>
-            <strong>{{
-              filteredItems.length ? percentage(topThreeShare) : "—"
-            }}</strong>
-            <small v-if="filteredItems.length">{{
-              topThreeShare > 0.5
-                ? t("portfolio.hero.relevantWeight")
-                : t("portfolio.hero.broadDistribution")
-            }}</small>
+          <div class="portfolio-kpi concentration-kpi">
+            <dt>
+              <NavIcon name="tax" />
+              <span>{{ t("portfolio.hero.topThreeConcentration") }}</span>
+            </dt>
+            <dd class="portfolio-kpi-value">
+              {{ filteredItems.length ? percentage(topThreeShare) : "—" }}
+            </dd>
+            <dd v-if="filteredItems.length" class="portfolio-kpi-detail">
+              {{
+                topThreeShare > 0.5
+                  ? t("portfolio.hero.relevantWeight")
+                  : t("portfolio.hero.broadDistribution")
+              }}
+            </dd>
           </div>
-          <div>
-            <span>{{ t("portfolio.hero.assetTypes") }}</span>
-            <strong>{{ classesCount }}</strong>
-            <small>{{ t("portfolio.hero.classesRepresented") }}</small>
+          <div class="portfolio-kpi asset-types-kpi">
+            <dt>
+              <NavIcon name="funds" />
+              <span>{{ t("portfolio.hero.assetTypes") }}</span>
+            </dt>
+            <dd class="portfolio-kpi-value">{{ classesCount }}</dd>
+            <dd class="portfolio-kpi-detail">
+              {{ t("portfolio.hero.classesRepresented") }}
+            </dd>
           </div>
-          <div>
-            <span>{{ t("portfolio.platform") }}</span>
-            <strong>{{ platformsCount }}</strong>
-            <small>{{ t("portfolio.redesign.platformsDetail") }}</small>
+          <div class="portfolio-kpi platform-kpi">
+            <dt>
+              <NavIcon name="building" />
+              <span>{{ t("portfolio.platform") }}</span>
+            </dt>
+            <dd class="portfolio-kpi-value">{{ platformsCount }}</dd>
+            <dd class="portfolio-kpi-detail">
+              {{ t("portfolio.redesign.platformsDetail") }}
+            </dd>
           </div>
-        </aside>
+        </dl>
       </div>
 
       <article class="positions-panel">
@@ -829,8 +852,7 @@ h2 {
 }
 .portfolio-hero,
 .positions-panel,
-.portfolio-error,
-.portfolio-kpis > div {
+.portfolio-error {
   min-width: 0;
   border: 1px solid var(--fz-line);
   border-radius: 20px;
@@ -1058,29 +1080,86 @@ h2 {
 }
 .portfolio-kpis {
   display: grid;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   min-width: 0;
+  margin: 0;
 }
-.portfolio-kpis > div {
+.portfolio-kpi {
+  --kpi-ink: color-mix(in srgb, var(--kpi-color) 55%, var(--fz-ink));
+  --kpi-tint: color-mix(in srgb, var(--kpi-color) 16%, var(--fz-surface));
   display: grid;
-  align-content: center;
-  gap: 8px;
-  padding: 18px 20px;
-  border-radius: 16px;
+  align-content: start;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--kpi-color) 15%, var(--fz-line));
+  border-radius: 22px;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--kpi-color) 9%, var(--fz-surface)),
+    var(--fz-surface) 75%
+  );
+  box-shadow: var(--fz-shadow);
 }
-.portfolio-kpis span,
-.portfolio-kpis small {
+.largest-position-kpi {
+  --kpi-color: #7963bd;
+}
+.concentration-kpi {
+  --kpi-color: #be7041;
+}
+.asset-types-kpi {
+  --kpi-color: #527bc2;
+}
+.platform-kpi {
+  --kpi-color: #368478;
+}
+.portfolio-kpi dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
   color: var(--fz-muted);
   font-size: 12px;
+  font-weight: 650;
+  line-height: 1.25;
 }
-.portfolio-kpis strong {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
+.portfolio-kpi dt svg {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--kpi-tint);
+  color: var(--kpi-ink);
+}
+.portfolio-kpi-value {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.055em;
+  line-height: 1.1;
   overflow-wrap: anywhere;
 }
-.portfolio-kpis > div:first-child strong {
-  font-size: 18px;
+.largest-position-kpi .portfolio-kpi-value {
+  font-size: 20px;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+}
+.portfolio-kpi-detail {
+  margin: 5px 0 0;
+  color: var(--fz-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.portfolio-kpi-share {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 100px;
+  background: var(--kpi-tint);
+  color: var(--kpi-ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .positions-panel {
   padding: 24px;
@@ -1326,11 +1405,23 @@ h2 {
   }
 }
 @container dashboard (560px <= width < 760px) {
-  .portfolio-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .allocation-body {
     grid-template-columns: minmax(180px, 0.8fr) minmax(0, 1fr);
+  }
+}
+@container dashboard (width >= 760px) {
+  .portfolio-kpis {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 1fr;
+  }
+  .portfolio-kpi {
+    align-content: center;
+  }
+}
+@container dashboard (width < 440px) {
+  .portfolio-kpi dt {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 @container positions (width < 850px) {
@@ -1374,12 +1465,6 @@ h2 {
   }
 }
 @media (max-width: 720px) {
-  .portfolio-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .portfolio-kpis > div {
-    padding: 16px;
-  }
   .portfolio-hero,
   .positions-panel {
     padding: 20px 16px;
