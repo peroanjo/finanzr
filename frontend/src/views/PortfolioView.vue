@@ -32,9 +32,9 @@ interface ManualForm {
 }
 
 const palette = [
-  "#3ddc97",
-  "#587bd8",
-  "#c78359",
+  "#6f789f",
+  "#6f9997",
+  "#bd9472",
   "#9876d8",
   "#50a9b7",
   "#d8ae4e",
@@ -185,8 +185,10 @@ function classificationLabel(value: string) {
   const key = keyByValue[value];
   return key ? t(`portfolio.classifications.${key}`) : value;
 }
-const accountsCount = computed(
-  () => new Set(filteredItems.value.map((item) => item.cuenta_id)).size,
+const platformsCount = computed(
+  () =>
+    new Set(filteredItems.value.map((item) => item.plataforma).filter(Boolean))
+      .size,
 );
 const topPosition = computed(
   () => [...filteredItems.value].sort((a, b) => b.valor - a.valor)[0],
@@ -205,6 +207,14 @@ const groupingLabel = computed(
     groupings.value.find((item) => item.key === grouping.value)?.label ??
     t("portfolio.groupings.class.label"),
 );
+const groupColors = computed(() => {
+  const keys = [
+    ...new Set(items.value.map((item) => groupValue(item, grouping.value))),
+  ].sort();
+  return new Map(
+    keys.map((key, index) => [key, palette[index % palette.length]]),
+  );
+});
 const groupedExposures = computed<GroupedExposure[]>(() => {
   const grouped = new Map<string, { value: number; count: number }>();
   filteredItems.value.forEach((item) => {
@@ -216,18 +226,14 @@ const groupedExposures = computed<GroupedExposure[]>(() => {
     });
   });
   return [...grouped.entries()]
-    .map(([label, value], index) => ({
+    .map(([label, value]) => ({
       label,
       value: value.value,
       count: value.count,
       share: filteredTotal.value ? value.value / filteredTotal.value : 0,
-      color: palette[index % palette.length],
+      color: groupColors.value.get(label) ?? palette[0],
     }))
-    .sort((a, b) => b.value - a.value)
-    .map((item, index) => ({
-      ...item,
-      color: palette[index % palette.length],
-    }));
+    .sort((a, b) => b.value - a.value);
 });
 const chartExposures = computed<GroupedExposure[]>(() => {
   if (groupedExposures.value.length <= 9) return groupedExposures.value;
@@ -247,15 +253,20 @@ const chartExposures = computed<GroupedExposure[]>(() => {
 });
 const allocationItems = computed(() =>
   chartExposures.value.map((item) => ({
-    label: item.label,
+    label: exposureLabel(item.label),
     value: item.value,
     color: item.color,
   })),
 );
-const topExposures = computed(() => groupedExposures.value.slice(0, 7));
 
 const money = (value: number) => n(value, "currency");
 const percentage = (value: number) => n(value, "percent");
+
+function exposureLabel(label: string) {
+  return grouping.value === "class" || grouping.value === "subtype"
+    ? classificationLabel(label)
+    : label;
+}
 
 function groupValue(item: PortfolioAnalysisItem, dimension: Grouping) {
   return (
@@ -392,7 +403,7 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="portfolio-page">
+  <section class="portfolio-page dashboard-page">
     <div
       v-if="loading"
       class="portfolio-loading"
@@ -413,194 +424,18 @@ onMounted(load);
     </article>
 
     <template v-else-if="portfolio">
-      <article class="portfolio-hero">
-        <header>
-          <div>
-            <p class="section-label">{{ t("portfolio.hero.eyebrow") }}</p>
-            <h2>{{ t("portfolio.hero.title") }}</h2>
-            <p>{{ t("portfolio.hero.description") }}</p>
-          </div>
+      <Teleport to="#app-topbar-page-actions">
+        <div class="portfolio-topbar-actions">
           <button class="manual-action" type="button" @click="openManualCreate">
-            <span>＋</span> {{ t("portfolio.actions.manualPosition") }}
-          </button>
-        </header>
-
-        <div class="hero-grid">
-          <div class="portfolio-total">
-            <span>{{
-              hasFilters
-                ? t("portfolio.hero.filteredValue")
-                : t("portfolio.hero.portfolioValue")
-            }}</span>
-            <strong>{{ money(filteredTotal) }}</strong>
-            <small v-if="hasFilters">{{
-              t("portfolio.hero.ofConsolidated", {
-                total: money(portfolio.total),
-              })
-            }}</small>
-            <small v-else>{{
-              t("portfolio.hero.positionsWithValue", {
-                count: filteredItems.length,
-              })
-            }}</small>
-          </div>
-          <div class="portfolio-kpis">
-            <div>
-              <span>{{ t("portfolio.hero.largestPosition") }}</span>
-              <strong>{{ topPosition?.nombre ?? "—" }}</strong>
-              <small>{{
-                topPosition ? percentage(shareOfFiltered(topPosition)) : "—"
-              }}</small>
-            </div>
-            <div>
-              <span>{{ t("portfolio.hero.topThreeConcentration") }}</span>
-              <strong>{{ percentage(topThreeShare) }}</strong>
-              <small>{{
-                topThreeShare > 0.5
-                  ? t("portfolio.hero.relevantWeight")
-                  : t("portfolio.hero.broadDistribution")
-              }}</small>
-            </div>
-            <div>
-              <span>{{ t("portfolio.hero.assetTypes") }}</span>
-              <strong>{{ classesCount }}</strong>
-              <small>{{ t("portfolio.hero.classesRepresented") }}</small>
-            </div>
-            <div>
-              <span>{{ t("portfolio.hero.accounts") }}</span>
-              <strong>{{ accountsCount }}</strong>
-              <small>{{ t("portfolio.hero.custodySources") }}</small>
-            </div>
-          </div>
-        </div>
-
-        <div
-          class="composition-band"
-          :aria-label="t('portfolio.compositionAria')"
-        >
-          <i
-            v-for="item in chartExposures"
-            :key="item.label"
-            :style="{ width: `${item.share * 100}%`, background: item.color }"
-            :title="`${item.label}: ${percentage(item.share)}`"
-          />
-        </div>
-
-        <div class="lens-control" :aria-label="t('portfolio.classifyAria')">
-          <span>{{ t("portfolio.classifyBy") }}</span>
-          <button
-            v-for="item in groupings"
-            :key="item.key"
-            type="button"
-            :class="{ active: grouping === item.key }"
-            :aria-pressed="grouping === item.key"
-            @click="grouping = item.key"
-          >
-            <strong>{{ item.label }}</strong>
-            <small>{{ item.hint }}</small>
+            <span aria-hidden="true">＋</span>
+            {{ t("portfolio.actions.manualPosition") }}
           </button>
         </div>
-      </article>
-
-      <div class="visual-grid">
-        <article class="visual-panel allocation-panel">
-          <header>
-            <div>
-              <p class="section-label">{{ t("portfolio.composition") }}</p>
-              <h2>
-                {{
-                  t("portfolio.byGrouping", {
-                    grouping: groupingLabel.toLocaleLowerCase(locale),
-                  })
-                }}
-              </h2>
-            </div>
-            <span>{{
-              t("portfolio.groups", { count: groupedExposures.length })
-            }}</span>
-          </header>
-          <div class="allocation-body">
-            <div class="donut-wrap">
-              <AllocationChart
-                v-if="allocationItems.length"
-                :items="allocationItems"
-              />
-              <div class="donut-center">
-                <strong>{{ money(filteredTotal) }}</strong>
-                <span>{{ t("portfolio.visibleTotal") }}</span>
-              </div>
-            </div>
-            <div class="allocation-legend">
-              <div v-for="item in chartExposures" :key="item.label">
-                <i :style="{ background: item.color }" />
-                <span class="allocation-legend-copy">
-                  <strong class="allocation-legend-label">{{
-                    item.label
-                  }}</strong>
-                  <small>{{
-                    t("portfolio.positionCount", { count: item.count })
-                  }}</small>
-                </span>
-                <strong class="allocation-legend-share">{{
-                  percentage(item.share)
-                }}</strong>
-                <strong class="allocation-legend-value">{{
-                  money(item.value)
-                }}</strong>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <article class="visual-panel exposure-panel">
-          <header>
-            <div>
-              <p class="section-label">{{ t("portfolio.concentration") }}</p>
-              <h2>{{ t("portfolio.topExposures") }}</h2>
-            </div>
-            <span>{{
-              t("portfolio.topCount", { count: topExposures.length })
-            }}</span>
-          </header>
-          <div class="exposure-list">
-            <div v-for="(item, index) in topExposures" :key="item.label">
-              <span class="rank">{{ String(index + 1).padStart(2, "0") }}</span>
-              <span class="exposure-copy"
-                ><strong>{{ item.label }}</strong
-                ><small>{{ money(item.value) }}</small></span
-              >
-              <span class="exposure-track"
-                ><i
-                  :style="{
-                    width: `${item.share * 100}%`,
-                    background: item.color,
-                  }"
-              /></span>
-              <strong>{{ percentage(item.share) }}</strong>
-            </div>
-          </div>
-        </article>
-      </div>
-
-      <article class="positions-panel">
-        <header>
-          <div>
-            <p class="section-label">{{ t("portfolio.inventory.eyebrow") }}</p>
-            <h2>
-              {{ t("portfolio.inventory.title") }}
-              <span>{{ filteredItems.length }}</span>
-            </h2>
-          </div>
-          <button
-            v-if="hasFilters"
-            class="clear-filters"
-            type="button"
-            @click="clearFilters"
-          >
-            {{ t("portfolio.actions.clearFilters") }}
-          </button>
-        </header>
-
+      </Teleport>
+      <section
+        class="portfolio-filters"
+        :aria-label="t('portfolio.redesign.filters')"
+      >
         <div class="filter-bar">
           <label class="search-filter">
             <span aria-hidden="true">⌕</span>
@@ -634,8 +469,8 @@ onMounted(load);
               :aria-label="t('portfolio.filters.typeAria')"
             >
               <option value="all">{{ t("common.allMasculine") }}</option>
-              <option v-for="item in classOptions" :key="item">
-                {{ item }}
+              <option v-for="item in classOptions" :key="item" :value="item">
+                {{ classificationLabel(item) }}
               </option>
             </select></label
           >
@@ -680,6 +515,131 @@ onMounted(load);
           >
         </div>
 
+        <div class="filter-status">
+          <span>{{ t("portfolio.redesign.filterScope") }}</span>
+          <button
+            v-if="hasFilters"
+            class="clear-filters"
+            type="button"
+            @click="clearFilters"
+          >
+            {{ t("portfolio.actions.clearFilters") }}
+          </button>
+        </div>
+      </section>
+      <div class="dashboard-lead">
+        <article class="portfolio-hero allocation-panel">
+          <header class="portfolio-total">
+            <h2>
+              {{
+                hasFilters
+                  ? t("portfolio.hero.filteredValue")
+                  : t("portfolio.hero.portfolioValue")
+              }}
+            </h2>
+            <strong>{{ money(filteredTotal) }}</strong>
+            <small v-if="hasFilters">{{
+              t("portfolio.hero.ofConsolidated", {
+                total: money(portfolio.total),
+              })
+            }}</small>
+            <small v-else>{{
+              t("portfolio.hero.positionsWithValue", {
+                count: filteredItems.length,
+              })
+            }}</small>
+          </header>
+          <div class="lens-control" :aria-label="t('portfolio.classifyAria')">
+            <span>{{ t("portfolio.classifyBy") }}</span>
+            <button
+              v-for="item in groupings"
+              :key="item.key"
+              type="button"
+              :class="{ active: grouping === item.key }"
+              :aria-pressed="grouping === item.key"
+              :title="item.hint"
+              @click="grouping = item.key"
+            >
+              <strong>{{ item.label }}</strong>
+            </button>
+          </div>
+          <div class="allocation-body">
+            <div class="donut-wrap">
+              <AllocationChart
+                v-if="allocationItems.length"
+                :items="allocationItems"
+              />
+              <div class="donut-center">
+                <strong>{{ groupedExposures.length }}</strong>
+                <span>{{ groupingLabel }}</span>
+              </div>
+            </div>
+            <div class="portfolio-legend">
+              <div v-for="item in chartExposures" :key="item.label">
+                <i :style="{ background: item.color }" />
+                <span class="portfolio-legend-copy">
+                  <strong class="portfolio-legend-label">{{
+                    exposureLabel(item.label)
+                  }}</strong>
+                  <small>{{
+                    t("portfolio.positionCount", { count: item.count })
+                  }}</small>
+                </span>
+                <strong class="portfolio-legend-share">{{
+                  percentage(item.share)
+                }}</strong>
+                <strong class="portfolio-legend-value">{{
+                  money(item.value)
+                }}</strong>
+              </div>
+            </div>
+          </div>
+        </article>
+        <aside class="portfolio-kpis">
+          <div>
+            <span>{{ t("portfolio.hero.largestPosition") }}</span>
+            <strong>{{ topPosition?.nombre ?? "—" }}</strong>
+            <small>{{
+              topPosition ? percentage(shareOfFiltered(topPosition)) : "—"
+            }}</small>
+          </div>
+          <div>
+            <span>{{ t("portfolio.hero.topThreeConcentration") }}</span>
+            <strong>{{
+              filteredItems.length ? percentage(topThreeShare) : "—"
+            }}</strong>
+            <small v-if="filteredItems.length">{{
+              topThreeShare > 0.5
+                ? t("portfolio.hero.relevantWeight")
+                : t("portfolio.hero.broadDistribution")
+            }}</small>
+          </div>
+          <div>
+            <span>{{ t("portfolio.hero.assetTypes") }}</span>
+            <strong>{{ classesCount }}</strong>
+            <small>{{ t("portfolio.hero.classesRepresented") }}</small>
+          </div>
+          <div>
+            <span>{{ t("portfolio.platform") }}</span>
+            <strong>{{ platformsCount }}</strong>
+            <small>{{ t("portfolio.redesign.platformsDetail") }}</small>
+          </div>
+        </aside>
+      </div>
+
+      <article class="positions-panel">
+        <header>
+          <div>
+            <h2>
+              {{ t("portfolio.redesign.positions") }}
+              <span>{{ filteredItems.length }}</span>
+            </h2>
+          </div>
+          <span class="weight-note">{{
+            t("portfolio.redesign.weightScope")
+          }}</span>
+        </header>
+
         <div class="position-table">
           <div class="position-head">
             <span>{{ t("portfolio.asset") }}</span
@@ -712,7 +672,7 @@ onMounted(load);
               ><strong>{{ item.cuenta }}</strong
               ><small>{{ sourceLabels[item.origen] }}</small></span
             >
-            <span>{{ item.plataforma }}</span>
+            <span class="platform-cell">{{ item.plataforma }}</span>
             <strong class="numeric">{{ money(item.valor) }}</strong>
             <span class="weight-cell"
               ><strong>{{ percentage(shareOfFiltered(item)) }}</strong
@@ -728,8 +688,13 @@ onMounted(load);
             <span v-else class="automatic">{{ t("portfolio.automatic") }}</span>
           </div>
           <div v-if="!filteredItems.length" class="empty-positions">
-            <strong>{{ t("portfolio.empty.title") }}</strong>
-            <button type="button" @click="clearFilters">
+            <strong>{{
+              hasFilters
+                ? t("portfolio.empty.title")
+                : t("portfolio.redesign.emptyTitle")
+            }}</strong>
+            <p v-if="!hasFilters">{{ t("portfolio.redesign.emptyHint") }}</p>
+            <button v-if="hasFilters" type="button" @click="clearFilters">
               {{ t("portfolio.empty.showAll") }}
             </button>
           </div>
@@ -737,14 +702,18 @@ onMounted(load);
       </article>
     </template>
 
-    <dialog ref="manualDialog" class="manual-dialog">
+    <dialog
+      ref="manualDialog"
+      class="manual-dialog"
+      aria-labelledby="manual-dialog-title"
+    >
       <form @submit.prevent="saveManual">
         <header>
           <div>
             <p class="section-label">
               {{ t("portfolio.manualDialog.eyebrow") }}
             </p>
-            <h2>
+            <h2 id="manual-dialog-title">
               {{
                 manualMode === "create"
                   ? t("portfolio.manualDialog.createTitle")
@@ -825,497 +794,354 @@ onMounted(load);
 
 <style scoped>
 .portfolio-page {
-  --portfolio-blue: #587bd8;
-  --portfolio-clay: #c78359;
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
+  display: grid;
+  gap: var(--dashboard-section-gap);
+  font-size: 13px;
 }
-.section-label {
-  margin: 0 0 5px;
-  color: var(--fz-muted);
-  font-size: 8px;
-  font-weight: 780;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+.portfolio-page :is(button, input, select):focus-visible {
+  outline: 2px solid var(--fz-accent);
+  outline-offset: 3px;
+}
+button {
+  cursor: pointer;
+  font: inherit;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+h2,
+p {
+  margin: 0;
+}
+h2 {
+  font-size: 18px;
+  letter-spacing: -0.03em;
 }
 .portfolio-hero,
-.visual-panel,
 .positions-panel,
-.portfolio-error {
-  border: 1px solid var(--fz-line);
-  border-radius: 22px;
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.portfolio-hero {
-  position: relative;
-  overflow: hidden;
-  padding: 28px;
-}
-.portfolio-hero::after {
-  content: "";
-  position: absolute;
-  top: -210px;
-  right: -90px;
-  width: 520px;
-  height: 520px;
-  border: 1px solid color-mix(in srgb, var(--portfolio-blue) 18%, transparent);
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 65px color-mix(in srgb, var(--portfolio-blue) 3%, transparent),
-    0 0 0 130px color-mix(in srgb, var(--portfolio-blue) 2%, transparent);
-  pointer-events: none;
-}
-.portfolio-hero > header,
-.visual-panel > header,
-.positions-panel > header,
-.manual-dialog header {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-.portfolio-hero h2,
-.visual-panel h2,
-.positions-panel h2,
-.manual-dialog h2 {
-  margin: 0;
-  color: var(--fz-ink);
-  font-size: 19px;
-  letter-spacing: -0.035em;
-}
-.portfolio-hero > header p:last-child {
-  margin: 5px 0 0;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.manual-action {
-  padding: 10px 14px;
-  border: 1px solid
-    color-mix(in srgb, var(--portfolio-blue) 40%, var(--fz-line));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--portfolio-blue) 9%, var(--fz-surface));
-  color: var(--fz-ink);
-  font-size: 9px;
-  font-weight: 760;
-}
-.manual-action span {
-  margin-right: 4px;
-  color: var(--portfolio-blue);
-  font-size: 13px;
-}
-.hero-grid {
-  position: relative;
-  z-index: 1;
-  margin-top: 27px;
-  display: grid;
-  grid-template-columns: minmax(280px, 0.85fr) minmax(560px, 1.45fr);
-  gap: 34px;
-}
-.portfolio-total > span,
-.portfolio-kpis span {
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.portfolio-total > strong {
-  display: block;
-  margin-top: 5px;
-  font-size: clamp(34px, 4.6vw, 53px);
-  line-height: 1;
-  letter-spacing: -0.065em;
-}
-.portfolio-total > small {
-  display: block;
-  margin-top: 9px;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.portfolio-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
-}
+.portfolio-error,
 .portfolio-kpis > div {
   min-width: 0;
-  padding: 15px;
-  display: grid;
-  align-content: center;
-  gap: 5px;
-  border-right: 1px solid var(--fz-line);
-  border-bottom: 1px solid var(--fz-line);
-  background: color-mix(in srgb, var(--fz-surface-soft) 45%, transparent);
-}
-.portfolio-kpis strong {
-  overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.portfolio-kpis small {
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.composition-band {
-  position: relative;
-  z-index: 1;
-  height: 8px;
-  margin-top: 25px;
-  display: flex;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
-}
-.composition-band i {
-  min-width: 2px;
-  height: 100%;
-  transition: width 0.25s ease;
-}
-.lens-control {
-  position: relative;
-  z-index: 1;
-  margin-top: 18px;
-  display: grid;
-  grid-template-columns: 100px repeat(5, minmax(0, 1fr));
-  align-items: stretch;
   border: 1px solid var(--fz-line);
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.lens-control > span {
-  padding: 12px;
-  display: grid;
-  place-items: center start;
-  color: var(--fz-muted);
-  font-size: 8px;
-  font-weight: 730;
-}
-.lens-control button {
-  padding: 10px 12px;
-  display: grid;
-  gap: 2px;
-  border: 0;
-  border-left: 1px solid var(--fz-line);
-  background: transparent;
-  color: var(--fz-muted);
-  text-align: left;
-  cursor: pointer;
-}
-.lens-control button strong {
-  color: inherit;
-  font-size: 9px;
-}
-.lens-control button small {
-  font-size: 7px;
-}
-.lens-control button.active {
+  border-radius: 20px;
   background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: inset 0 -3px var(--portfolio-blue);
 }
-.visual-grid {
-  margin-top: 20px;
+.portfolio-hero {
+  padding: 24px 28px;
+  background:
+    radial-gradient(
+      ellipse at 95% 0%,
+      color-mix(in srgb, var(--fz-accent) 9%, transparent),
+      transparent 60%
+    ),
+    var(--fz-surface);
+  box-shadow: var(--fz-shadow);
+}
+.portfolio-total {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(380px, 0.92fr);
-  gap: 20px;
+  gap: 8px;
 }
-.visual-panel {
-  min-width: 0;
-  padding: 24px;
-}
-.visual-panel > header > span {
-  padding: 6px 9px;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
+.portfolio-total h2 {
   color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 15px;
+  font-weight: 600;
 }
-.allocation-body {
-  margin-top: 18px;
-  display: grid;
-  grid-template-columns: 205px minmax(0, 1fr);
-  align-items: center;
-  gap: 25px;
+.portfolio-total > strong {
+  font-size: clamp(32px, 3.4vw, 52px);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
 }
-.donut-wrap {
-  position: relative;
-  min-height: 200px;
-  display: grid;
-  place-items: center;
-}
-.donut-wrap :deep(.allocation-chart) {
-  width: 200px;
-  height: 200px;
-}
-.donut-center {
-  position: absolute;
-  width: 104px;
-  display: grid;
-  text-align: center;
-  pointer-events: none;
-}
-.donut-center strong {
-  font-size: 13px;
-  letter-spacing: -0.025em;
-}
-.donut-center span {
-  margin-top: 3px;
+.portfolio-total small,
+.weight-note,
+.filter-status {
+  font-size: 12px;
   color: var(--fz-muted);
-  font-size: 7px;
 }
-.allocation-legend {
-  min-width: 0;
+.portfolio-topbar-actions {
+  display: flex;
 }
-.allocation-legend > div {
-  min-width: 0;
-  padding: 8px 0;
-  display: grid;
-  grid-template-columns: 7px minmax(135px, 1fr) minmax(56px, auto) minmax(
-      105px,
-      auto
-    );
-  align-items: center;
-  gap: 14px;
-  border-bottom: 1px solid var(--fz-line);
-}
-.allocation-legend > div:last-child {
-  border-bottom: 0;
-}
-.allocation-legend i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-.allocation-legend-copy {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.allocation-legend strong {
-  overflow: hidden;
-  font-size: 8px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.allocation-panel .allocation-legend .allocation-legend-label {
-  grid-column: auto;
-  grid-row: auto;
-}
-.allocation-panel .allocation-legend .allocation-legend-share,
-.allocation-panel .allocation-legend .allocation-legend-value {
-  grid-column: auto;
-  grid-row: auto;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.allocation-panel .allocation-legend .allocation-legend-share {
-  color: var(--fz-muted);
-  font-weight: 660;
-}
-.allocation-legend small {
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.exposure-list {
-  margin-top: 18px;
-}
-.exposure-list > div {
-  padding: 9px 0;
-  display: grid;
-  grid-template-columns: 24px minmax(100px, 0.8fr) minmax(100px, 1.2fr) 44px;
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid var(--fz-line);
-}
-.exposure-list > div:last-child {
-  border-bottom: 0;
-}
-.rank {
-  color: var(--portfolio-clay);
-  font-size: 7px;
-  font-weight: 800;
-}
-.exposure-copy {
-  min-width: 0;
-  display: grid;
-}
-.exposure-copy strong {
-  overflow: hidden;
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.exposure-copy small {
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.exposure-track {
-  height: 5px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
-}
-.exposure-track i {
-  height: 100%;
-  display: block;
-  min-width: 2px;
-  border-radius: inherit;
-}
-.exposure-list > div > strong {
-  font-size: 8px;
-  text-align: right;
-}
-.positions-panel {
-  margin-top: 20px;
-  padding: 24px;
-}
-.positions-panel h2 span {
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.clear-filters {
-  padding: 8px 10px;
-  border: 1px solid var(--fz-line);
+.manual-action {
+  min-height: 40px;
+  padding: 9px 13px;
+  border: 1px solid var(--fz-accent);
   border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 8px;
+  background: var(--fz-accent);
+  color: var(--fz-canvas);
+  font-size: 12px;
+  font-weight: 650;
 }
 .filter-bar {
-  margin-top: 18px;
   display: grid;
-  grid-template-columns: minmax(180px, 1.35fr) repeat(5, minmax(105px, 0.7fr));
+  grid-template-columns: minmax(180px, 1.5fr) repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 .filter-bar label {
   min-width: 0;
-  padding: 7px 9px;
   display: grid;
-  gap: 3px;
+  gap: 4px;
+  padding: 8px 10px;
   border: 1px solid var(--fz-line);
   border-radius: 10px;
-  background: var(--fz-surface-soft);
+  background: var(--fz-surface);
 }
 .filter-bar label > span {
+  font-size: 11px;
   color: var(--fz-muted);
-  font-size: 7px;
 }
-.filter-bar select,
-.filter-bar input {
+.filter-bar input,
+.filter-bar select {
   width: 100%;
   min-width: 0;
   border: 0;
-  outline: 0;
   background: transparent;
   color: var(--fz-ink);
   font: inherit;
-  font-size: 8px;
+  font-size: 12px;
 }
-.search-filter {
-  grid-template-columns: 18px 1fr;
+.filter-bar .search-filter {
+  display: flex;
   align-items: center;
+  gap: 8px;
 }
 .search-filter > span {
-  grid-row: 1;
-  color: var(--portfolio-blue) !important;
-  font-size: 15px !important;
+  font-size: 20px !important;
 }
-.search-filter input {
+.filter-status {
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.clear-filters {
+  border: 0;
+  padding: 6px;
+  background: transparent;
+  color: var(--fz-accent);
+  font-size: 12px;
+}
+.lens-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--fz-line);
+}
+.lens-control > span {
+  color: var(--fz-muted);
+  font-size: 11px;
+  margin-right: 6px;
+}
+.lens-control button {
+  padding: 7px 10px;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fz-muted);
+  font-size: 12px;
+}
+.lens-control button strong {
+  font-weight: 600;
+}
+.lens-control button.active {
+  color: var(--fz-accent);
+  background: var(--fz-accent-soft);
+  border-color: var(--fz-line);
+}
+.allocation-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.8fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  margin-top: 22px;
+  min-height: 250px;
+}
+.donut-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+.donut-wrap :deep(.allocation-chart) {
+  width: 100%;
+  height: 250px;
+  max-width: 280px;
+}
+.donut-center {
+  position: absolute;
+  display: grid;
+  gap: 4px;
+  text-align: center;
+  max-width: 100px;
+  pointer-events: none;
+}
+.donut-center strong {
+  font-size: 28px;
+  font-weight: 600;
+}
+.donut-center span {
+  color: var(--fz-muted);
+  font-size: 11px;
+}
+.portfolio-legend {
+  min-width: 0;
+}
+.portfolio-legend > div {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: 5px 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--fz-line);
+}
+.portfolio-legend > div:last-child {
+  border: 0;
+}
+.portfolio-legend i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.portfolio-legend-copy {
   grid-column: 2;
-  grid-row: 1;
+  grid-row: 1 / 3;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
-.position-table {
-  margin-top: 18px;
-  overflow-x: auto;
+.portfolio-legend strong {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.portfolio-legend small {
+  color: var(--fz-muted);
+  font-size: 11px;
+}
+.allocation-panel .portfolio-legend .portfolio-legend-share {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--fz-muted);
+  font-size: 11px;
+  text-align: right;
+}
+.allocation-panel .portfolio-legend .portfolio-legend-value {
+  grid-column: 3;
+  grid-row: 2;
+  text-align: right;
+}
+.portfolio-kpis {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.portfolio-kpis > div {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  padding: 18px 20px;
+  border-radius: 16px;
+}
+.portfolio-kpis span,
+.portfolio-kpis small {
+  color: var(--fz-muted);
+  font-size: 12px;
+}
+.portfolio-kpis strong {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.portfolio-kpis > div:first-child strong {
+  font-size: 18px;
+}
+.positions-panel {
+  padding: 24px;
+  container: positions / inline-size;
+}
+.positions-panel > header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 20px;
+}
+.positions-panel h2 span {
+  margin-left: 8px;
+  color: var(--fz-muted);
+  font-size: 12px;
 }
 .position-head,
 .position-row {
-  min-width: 910px;
   display: grid;
   grid-template-columns:
-    minmax(170px, 1.25fr) minmax(125px, 0.9fr) minmax(115px, 0.8fr)
-    minmax(100px, 0.72fr) minmax(90px, 0.62fr) minmax(90px, 0.62fr) 62px;
+    minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr)
+    minmax(90px, 0.8fr) 65px 72px;
+  gap: 12px;
   align-items: center;
-  gap: 10px;
 }
 .position-head {
-  padding: 0 10px 9px;
+  padding: 0 12px 10px;
   color: var(--fz-muted);
-  font-size: 7px;
+  font-size: 11px;
 }
 .position-head span:nth-last-child(-n + 3) {
   text-align: right;
 }
 .position-row {
-  min-height: 64px;
-  padding: 10px;
+  padding: 13px 12px;
   border-top: 1px solid var(--fz-line);
-  color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 12px;
+}
+.position-row:hover {
+  background: var(--fz-surface-soft);
+}
+.position-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .position-asset {
-  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
 }
 .position-asset > i {
-  width: 32px;
+  flex: 0 0 32px;
   height: 32px;
   display: grid;
   place-items: center;
-  flex: 0 0 auto;
   border-radius: 10px;
-  background: color-mix(
-    in srgb,
-    var(--portfolio-blue) 11%,
-    var(--fz-surface-soft)
-  );
-  color: var(--portfolio-blue);
-  font-style: normal;
-  font-weight: 800;
-}
-.position-asset > i.crypto {
-  color: #d8ae4e;
-  background: color-mix(in srgb, #d8ae4e 12%, var(--fz-surface-soft));
-}
-.position-asset > i.real_estate {
-  color: var(--portfolio-clay);
-  background: color-mix(
-    in srgb,
-    var(--portfolio-clay) 12%,
-    var(--fz-surface-soft)
-  );
-}
-.position-asset > i.fund {
+  background: var(--fz-accent-soft);
   color: var(--fz-accent);
-  background: color-mix(in srgb, var(--fz-accent) 10%, var(--fz-surface-soft));
+  font-style: normal;
 }
 .position-asset > span,
 .classification,
 .account-cell {
-  min-width: 0;
   display: grid;
-}
-.position-row strong {
-  overflow: hidden;
-  color: var(--fz-ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: 4px;
+  min-width: 0;
 }
 .position-row small {
-  overflow: hidden;
   color: var(--fz-muted);
-  font-size: 7px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 11px;
+}
+.numeric,
+.weight-cell,
+.portfolio-legend-value,
+.portfolio-legend-share {
+  font-variant-numeric: tabular-nums;
 }
 .numeric {
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 .weight-cell {
   display: grid;
@@ -1323,307 +1149,169 @@ onMounted(load);
   gap: 5px;
 }
 .weight-cell > i {
-  width: 56px;
+  width: 45px;
   height: 3px;
+  background: var(--fz-line);
   overflow: hidden;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
+  border-radius: 4px;
 }
 .weight-cell b {
-  height: 100%;
   display: block;
-  min-width: 1px;
-  background: var(--portfolio-blue);
+  height: 100%;
+  background: var(--fz-accent);
 }
 .position-row > button {
-  padding: 6px 8px;
+  min-height: 32px;
+  padding: 5px 8px;
   border: 1px solid var(--fz-line);
   border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 7px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 11px;
 }
 .automatic {
-  color: var(--fz-muted);
-  font-size: 7px;
   text-align: right;
+  color: var(--fz-muted);
+  font-size: 11px;
 }
 .empty-positions {
-  min-height: 180px;
   display: grid;
-  place-content: center;
   justify-items: center;
-  gap: 10px;
+  text-align: center;
+  gap: 12px;
+  padding: 44px 16px;
   color: var(--fz-muted);
-  font-size: 9px;
 }
 .empty-positions button {
   border: 0;
   background: transparent;
-  color: var(--portfolio-blue);
-}
-.manual-dialog {
-  width: min(620px, calc(100vw - 32px));
-  padding: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 21px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-}
-.manual-dialog::backdrop {
-  background: rgba(5, 10, 8, 0.7);
-  backdrop-filter: blur(5px);
-}
-.manual-dialog form {
-  padding: 24px;
-}
-.manual-dialog header > button {
-  width: 31px;
-  height: 31px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-}
-.manual-fields {
-  margin-top: 20px;
-  padding: 17px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.manual-fields label {
-  min-width: 0;
-  display: grid;
-  gap: 6px;
-}
-.manual-fields label.wide {
-  grid-column: 1 / -1;
-}
-.manual-fields span {
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.manual-fields input {
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font: inherit;
-  font-size: 9px;
-}
-.manual-dialog footer {
-  margin-top: 19px;
-  display: flex;
-  gap: 9px;
-}
-.manual-dialog footer i {
-  flex: 1;
-}
-.manual-dialog footer button {
-  padding: 9px 12px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-}
-.manual-dialog footer .primary {
-  border-color: var(--portfolio-blue);
-  background: var(--portfolio-blue);
-  color: #fff;
-}
-.manual-dialog footer .danger {
-  color: var(--fz-negative);
-}
-.dialog-error {
-  color: var(--fz-negative);
-  font-size: 9px;
+  color: var(--fz-accent);
 }
 .portfolio-error {
-  padding: 18px;
   display: flex;
   align-items: center;
-  gap: 13px;
-}
-.portfolio-error > span {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--fz-negative) 12%, transparent);
-  color: var(--fz-negative);
+  gap: 16px;
+  padding: 24px;
 }
 .portfolio-error div {
   flex: 1;
 }
-.portfolio-error p {
-  margin: 3px 0 0;
-  color: var(--fz-muted);
-}
 .portfolio-loading {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
 .portfolio-loading div {
-  min-height: 350px;
-  border-radius: 22px;
+  height: 110px;
   background: var(--fz-surface-soft);
+  border-radius: 20px;
 }
 .portfolio-loading div:first-child {
-  grid-column: 1 / -1;
-  min-height: 300px;
+  height: 400px;
 }
-@media (max-width: 1180px) {
-  .hero-grid {
-    grid-template-columns: 1fr;
-  }
-  .portfolio-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .visual-grid {
-    grid-template-columns: 1fr;
-  }
+.manual-dialog h2 {
+  font-size: 20px;
+}
+.manual-dialog .section-label {
+  color: var(--fz-muted);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.manual-dialog .manual-fields :is(span, input),
+.dialog-error {
+  font-size: 13px;
+}
+.manual-dialog footer .primary {
+  background: var(--fz-accent);
+  border-color: var(--fz-accent);
+}
+@container dashboard (width < 1000px) {
   .filter-bar {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .search-filter {
-    grid-column: span 2;
-  }
-}
-@media (max-width: 720px) {
-  .portfolio-page {
-    padding: 4px 18px 32px;
-  }
-  .portfolio-hero,
-  .visual-panel,
-  .positions-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .portfolio-hero > header {
-    flex-direction: column;
-  }
-  .manual-action {
-    width: 100%;
-  }
-  .portfolio-kpis {
-    grid-template-columns: 1fr;
-  }
-  .lens-control {
-    grid-template-columns: repeat(2, 1fr);
-    overflow: hidden;
-  }
-  .lens-control > span {
-    grid-column: 1 / -1;
-  }
-  .lens-control button {
-    border-top: 1px solid var(--fz-line);
   }
   .allocation-body {
     grid-template-columns: 1fr;
   }
+}
+@container dashboard (560px <= width < 760px) {
+  .portfolio-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .allocation-body {
+    grid-template-columns: minmax(180px, 0.8fr) minmax(0, 1fr);
+  }
+}
+@container positions (width < 850px) {
+  .position-head {
+    display: none;
+  }
+  .position-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 16px;
+  }
+  .position-asset {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .numeric {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 15px;
+  }
+  .classification {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .weight-cell {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .account-cell {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .platform-cell {
+    grid-column: 1;
+    grid-row: 4;
+    color: var(--fz-muted);
+  }
+  .position-row > button,
+  .automatic {
+    grid-column: 2;
+    grid-row: 3 / 5;
+  }
+}
+@media (max-width: 720px) {
+  .portfolio-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .portfolio-kpis > div {
+    padding: 16px;
+  }
+  .portfolio-hero,
+  .positions-panel {
+    padding: 20px 16px;
+  }
   .filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-bar .search-filter {
+    grid-column: 1 / -1;
+    min-height: 40px;
+  }
+  .filter-bar label:last-child {
+    grid-column: 1 / -1;
+  }
+  .manual-action {
+    min-height: 44px;
+  }
+  .allocation-body {
     grid-template-columns: 1fr;
-  }
-  .search-filter {
-    grid-column: auto;
-  }
-  .positions-panel > header {
-    align-items: flex-start;
-    flex-direction: column;
   }
   .manual-fields {
     grid-template-columns: 1fr;
   }
-  .manual-fields label.wide {
-    grid-column: auto;
+  .manual-dialog footer {
+    flex-wrap: wrap;
   }
-}
-@media (max-width: 520px) {
-  .allocation-legend > div {
-    grid-template-columns: 7px minmax(0, 1fr) auto;
-    gap: 5px 11px;
-  }
-  .allocation-legend-copy {
-    grid-column: 2;
-    grid-row: 1 / 3;
-  }
-  .allocation-panel .allocation-legend .allocation-legend-share {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .allocation-panel .allocation-legend .allocation-legend-value {
-    grid-column: 3;
-    grid-row: 2;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .composition-band i {
-    transition: none;
-  }
-}
-
-/* Readable type scale: 10 px is the floor for secondary information. */
-.section-label,
-.portfolio-total > span,
-.portfolio-kpis span,
-.portfolio-kpis small,
-.lens-control > span,
-.lens-control button small,
-.visual-panel > header > span,
-.donut-center span,
-.allocation-legend small,
-.rank,
-.exposure-copy small,
-.position-row small,
-.automatic {
-  font-size: 10px;
-}
-.portfolio-hero > header p:last-child,
-.portfolio-total > small,
-.manual-action,
-.lens-control button strong,
-.allocation-legend strong,
-.exposure-list > div > strong,
-.positions-panel h2 span,
-.clear-filters,
-.filter-bar label > span,
-.position-head,
-.position-row > button,
-.manual-fields span,
-.dialog-error {
-  font-size: 11px;
-}
-.portfolio-hero h2,
-.visual-panel h2,
-.positions-panel h2,
-.manual-dialog h2 {
-  font-size: 20px;
-}
-.portfolio-kpis strong,
-.donut-center strong,
-.exposure-copy strong {
-  font-size: 12px;
-}
-.filter-bar select,
-.filter-bar input,
-.position-row,
-.manual-fields input,
-.manual-dialog footer button,
-.empty-positions {
-  font-size: 12px;
-}
-.position-row {
-  min-height: 70px;
-}
-.position-head,
-.position-row {
-  min-width: 980px;
 }
 </style>

@@ -301,6 +301,17 @@ export const viewMessagesA = defineMessageCatalog(
     },
     portfolio: {
       loading: "Consolidating portfolio",
+      redesign: {
+        filters: "Portfolio filters",
+        filterScope: "Filters apply to the whole portfolio view",
+        positions: "Positions",
+        weightScope: "Weights within the current selection",
+        platformsDetail: "platforms represented",
+        emptyTitle: "No valued positions yet",
+        emptyHint:
+          "Add investments in their section or create a manual position.",
+      },
+
       other: "Other",
       unclassified: "Unclassified",
       compositionAria: "Visual portfolio composition",
@@ -712,6 +723,17 @@ export const viewMessagesA = defineMessageCatalog(
     },
     portfolio: {
       loading: "Consolidando portfolio",
+      redesign: {
+        filters: "Filtros del portfolio",
+        filterScope: "Los filtros se aplican a toda la vista",
+        positions: "Posiciones",
+        weightScope: "Pesos sobre la selección actual",
+        platformsDetail: "plataformas representadas",
+        emptyTitle: "Todavía no hay posiciones valoradas",
+        emptyHint:
+          "Añade inversiones desde su sección o crea una posición manual.",
+      },
+
       other: "Otros",
       unclassified: "Sin clasificar",
       compositionAria: "Composición visual de la cartera",

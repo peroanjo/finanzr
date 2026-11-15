@@ -1968,7 +1968,7 @@ th {
   --fz-shadow: 0 14px 38px #1e293614;
   color: var(--fz-ink);
 }
-.app-main:has(> :is(.overview-page, .balance-accounts-page)) {
+.app-main:has(> :is(.overview-page, .balance-accounts-page, .portfolio-page)) {
   --fz-page-grain-opacity: 0.045;
   position: relative;
   isolation: isolate;
@@ -2029,10 +2029,14 @@ th {
   --fz-chart-tooltip-border: #aacbe840;
 }
 .app-shell[data-theme="dark"]
-  .app-main:has(> :is(.overview-page, .balance-accounts-page)) {
+  .app-main:has(
+    > :is(.overview-page, .balance-accounts-page, .portfolio-page)
+  ) {
   --fz-page-grain-opacity: 0.035;
 }
-.app-main:has(> :is(.overview-page, .balance-accounts-page))::before,
+.app-main:has(
+    > :is(.overview-page, .balance-accounts-page, .portfolio-page)
+  )::before,
 .overview-hero.trend-panel::before {
   content: "";
   position: absolute;
@@ -2043,7 +2047,8 @@ th {
   opacity: var(--fz-page-grain-opacity);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23888' filter='url(%23grain)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
 }
-.app-main:has(> :is(.overview-page, .balance-accounts-page)) > .app-topbar {
+.app-main:has(> :is(.overview-page, .balance-accounts-page, .portfolio-page))
+  > .app-topbar {
   border-bottom-color: color-mix(in srgb, var(--fz-ink) 10%, transparent);
 }
 .dashboard-page {
@@ -2580,4 +2585,33 @@ th {
   .app-main:has(> .dashboard-page) .app-topbar h1 {
     font-size: clamp(20px, 6vw, 28px);
   }
+}
+
+/* Portfolio shares dashboard geometry with a restrained lavender palette. */
+.app-main:has(> .portfolio-page) {
+  --fz-page-wash-start: #dedfeb;
+  --fz-page-wash-end: #e3e9ef;
+  --fz-canvas: #f3f3f7;
+  --fz-surface: #fafafd;
+  --fz-surface-soft: #ededf4;
+  --fz-ink: #272735;
+  --fz-muted: #626276;
+  --fz-line: #dfdfe8;
+  --fz-accent: #595779;
+  --fz-accent-soft: #e8e7f0;
+  --fz-shadow: 0 14px 38px #27273510;
+  color: var(--fz-ink);
+}
+.app-shell[data-theme="dark"] .app-main:has(> .portfolio-page) {
+  --fz-page-wash-start: #29293d;
+  --fz-page-wash-end: #202e39;
+  --fz-canvas: #181923;
+  --fz-surface: #222430;
+  --fz-surface-soft: #2c2e3d;
+  --fz-ink: #efedf5;
+  --fz-muted: #b5b3c6;
+  --fz-line: #3d3e50;
+  --fz-accent: #c0b9e2;
+  --fz-accent-soft: #353247;
+  --fz-shadow: 0 14px 38px #00000020;
 }

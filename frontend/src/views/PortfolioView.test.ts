@@ -107,23 +107,21 @@ describe("PortfolioView", () => {
   });
 
   it("shows visualizations and reclassifies by account", async () => {
-    const wrapper = mount(PortfolioView);
+    const wrapper = mount(PortfolioView, {
+      global: { stubs: { Teleport: true } },
+    });
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Una cartera, cinco formas de leerla");
+    expect(wrapper.text()).toContain("Valor de cartera");
     expect(wrapper.text()).toContain("5300,00");
     expect(wrapper.findAll(".position-row")).toHaveLength(3);
     expect(wrapper.get('[data-testid="allocation-chart"]').text()).toContain(
       "Renta Variable",
     );
-    const firstLegendRow = wrapper.findAll(".allocation-legend > div")[0];
-    expect(firstLegendRow.get(".allocation-legend-share").text()).toContain(
-      "%",
-    );
-    expect(firstLegendRow.get(".allocation-legend-value").text()).toContain(
-      "€",
-    );
-    expect(firstLegendRow.get(".allocation-legend-value").text()).not.toContain(
+    const firstLegendRow = wrapper.findAll(".portfolio-legend > div")[0];
+    expect(firstLegendRow.get(".portfolio-legend-share").text()).toContain("%");
+    expect(firstLegendRow.get(".portfolio-legend-value").text()).toContain("€");
+    expect(firstLegendRow.get(".portfolio-legend-value").text()).not.toContain(
       "%",
     );
 
@@ -138,7 +136,9 @@ describe("PortfolioView", () => {
   });
 
   it("combines search and type filters over the list", async () => {
-    const wrapper = mount(PortfolioView);
+    const wrapper = mount(PortfolioView, {
+      global: { stubs: { Teleport: true } },
+    });
     await flushPromises();
 
     await wrapper.get("select").setValue("crypto");
@@ -152,13 +152,48 @@ describe("PortfolioView", () => {
 
   it("renders English text and values", async () => {
     applyLocale("en");
-    const wrapper = mount(PortfolioView);
+    const wrapper = mount(PortfolioView, {
+      global: { stubs: { Teleport: true } },
+    });
     await flushPromises();
 
-    expect(wrapper.text()).toContain("One portfolio, five ways to read it");
+    expect(wrapper.text()).toContain("Portfolio value");
     expect(wrapper.text()).toContain("€5,300.00");
     expect(wrapper.get('input[type="search"]').attributes("aria-label")).toBe(
       "Search the portfolio",
+    );
+  });
+
+  it("keeps group colors stable while filters update every summary", async () => {
+    const wrapper = mount(PortfolioView, {
+      global: { stubs: { Teleport: true } },
+    });
+    await flushPromises();
+    const color = wrapper
+      .findAll(".portfolio-legend > div")
+      .find((row) => row.text().includes("Crypto"))!
+      .get("i")
+      .attributes("style");
+    await wrapper.get("select").setValue("crypto");
+    expect(wrapper.get(".portfolio-total").text()).toContain("800,00");
+    expect(wrapper.get(".portfolio-legend i").attributes("style")).toBe(color);
+    expect(wrapper.get(".portfolio-kpis").text()).toContain("Bitcoin");
+    await wrapper.get(".clear-filters").trigger("click");
+    expect(wrapper.findAll(".position-row")).toHaveLength(3);
+  });
+
+  it("distinguishes an empty portfolio from an empty selection", async () => {
+    apiMock.mockResolvedValue({ total: 0, items: [] });
+    const wrapper = mount(PortfolioView, {
+      global: { stubs: { Teleport: true } },
+    });
+    await flushPromises();
+    expect(wrapper.get(".empty-positions").text()).toContain(
+      "Todavía no hay posiciones valoradas",
+    );
+    expect(wrapper.find(".empty-positions button").exists()).toBe(false);
+    expect(wrapper.get(".portfolio-kpis").text()).not.toContain(
+      "Distribución amplia",
     );
   });
 
@@ -171,7 +206,9 @@ describe("PortfolioView", () => {
       throw new Error(`Unexpected path: ${path}`);
     });
 
-    const wrapper = mount(PortfolioView);
+    const wrapper = mount(PortfolioView, {
+      global: { stubs: { Teleport: true } },
+    });
     await flushPromises();
 
     await wrapper.get(".manual-action").trigger("click");
