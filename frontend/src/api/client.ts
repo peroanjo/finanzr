@@ -34,6 +34,12 @@ function clientMessage(key: ApiClientMessageKey): string {
   return apiMessages[locale].apiClient[key];
 }
 
+function errorText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value === null || typeof value !== "object") return "";
+  return Object.values(value).map(errorText).filter(Boolean).join(" ");
+}
+
 async function csrf(): Promise<string> {
   if (csrfToken) return csrfToken;
   const response = await fetch("/api/auth/csrf", {
@@ -76,9 +82,9 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(
-      body.message ??
-        body.error ??
-        body.detail ??
+      errorText(body?.message) ||
+        errorText(body?.error) ||
+        errorText(body?.detail) ||
         `HTTP error ${response.status}`,
     );
   }

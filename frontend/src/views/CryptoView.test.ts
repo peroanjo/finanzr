@@ -1027,6 +1027,14 @@ describe("CryptoView canonical migration", () => {
       `/account-imports/crypto/${accountOneId}`,
       expect.objectContaining({ method: "POST" }),
     );
+    const [, request] = apiMock.mock.calls.find(
+      ([path, options]) =>
+        path === `/account-imports/crypto/${accountOneId}` &&
+        options?.method === "POST",
+    )!;
+    const body = request?.body as FormData;
+    expect(body.get("file")).toEqual(file);
+    expect(body.has("account_id")).toBe(false);
   });
 
   it("shows translated performance errors and an explicit empty-history state", async () => {

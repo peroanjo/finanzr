@@ -102,6 +102,7 @@ defineExpose({ open });
           :accept="accept"
           :file-hint="fileHint"
           hide-account-selector
+          account-in-path
           @imported="emit('imported')"
         />
 

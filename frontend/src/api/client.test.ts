@@ -50,6 +50,23 @@ describe("API client localization", () => {
     const [, request] = vi.mocked(fetch).mock.calls[1];
     expect(new Headers(request?.headers).get("Accept-Language")).toBe("es-ES");
   });
+
+  it("shows a readable message for multipart validation errors", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ csrfToken: "token" }))
+      .mockResolvedValueOnce(
+        Response.json(
+          { error: { non_field_errors: ["Unknown field(s): account_id"] } },
+          { status: 400 },
+        ),
+      );
+    const { api } = await import("./client");
+    const body = new FormData();
+    body.append("file", new File(["date,type"], "statement.csv"));
+    await expect(
+      api("/account-imports/stocks/selected-account", { method: "POST", body }),
+    ).rejects.toThrow("Unknown field(s): account_id");
+  });
 });
 
 describe("workspace request isolation", () => {
