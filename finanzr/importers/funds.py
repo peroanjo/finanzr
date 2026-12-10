@@ -32,6 +32,7 @@ SUPPORTED_FUND_OPERATION_LABELS = frozenset(
     }
 )
 HTML_TABLE_SECTIONS = frozenset({"thead", "tbody", "tfoot"})
+CUSTODY_FEE_LABEL = re.compile(r"^COMISI[OÓ]N CUSTODIA(?:\s|$)", re.IGNORECASE)
 
 
 def clean_date(value: str) -> str:
@@ -254,7 +255,10 @@ def _is_fund_data_row(cells: list[str]) -> bool:
         or not isin[-1].isdigit()
     ):
         return False
-    order = order_from_cells(cells, 0)
+    return _has_valid_fund_values(order_from_cells(cells, 0))
+
+
+def _has_valid_fund_values(order: dict[str, Any] | None) -> bool:
     if order is None:
         return False
     try:
@@ -266,6 +270,20 @@ def _is_fund_data_row(cells: list[str]) -> bool:
         )
     except (TypeError, ValueError):
         return False
+
+
+def _is_custody_fee_row(cells: list[str]) -> bool:
+    """Recognize an Inversis custody charge, which does not move fund units."""
+    if len(cells) != 11 or not CUSTODY_FEE_LABEL.match(cells[4].strip()):
+        return False
+    order = order_from_cells(cells, 0)
+    return (
+        order is not None
+        and bool(cells[2].strip() and cells[8].strip())
+        and order["titulos"] == 0
+        and order["precio_neto"] == 0
+        and _has_valid_fund_values(order)
+    )
 
 
 def _is_fund_data_candidate(row: _HtmlRow) -> bool:
@@ -442,8 +460,11 @@ class FundBrokerImporter(BaseImporter):
                 not parser.invalid_document
                 and not table.invalid
                 and not table.nested
-                and candidates
-                and all(_is_fund_data_row(row.cells) for row in candidates)
+                and any(_is_fund_data_row(row.cells) for row in candidates)
+                and all(
+                    _is_fund_data_row(row.cells) or _is_custody_fee_row(row.cells)
+                    for row in candidates
+                )
             ):
                 return _canonical_table([row.cells for row in candidates])
         return None
@@ -500,6 +521,16 @@ class FundBrokerImporter(BaseImporter):
 
         result = ImportResult(metadata={"source_format": source_format})
         for row_number, cells in enumerate(rows, start=1):
+            if _is_custody_fee_row(cells):
+                result.skipped += 1
+                result.issues.append(
+                    ImportIssue(
+                        code="fund_custody_fee_skipped",
+                        message=gettext("A custody fee was skipped"),
+                        row_number=row_number,
+                    )
+                )
+                continue
             order = order_from_cells(cells, context.account_id)
             if order:
                 result.records.append(order)
