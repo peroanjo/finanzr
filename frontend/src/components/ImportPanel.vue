@@ -9,6 +9,7 @@ const props = defineProps<{
   accountsEndpoint: string;
   compact?: boolean;
   accountId?: string;
+  accountInPath?: boolean;
   accept?: string;
   fileHint?: string;
   hideAccountSelector?: boolean;
@@ -58,7 +59,7 @@ async function upload() {
   messageKind.value = "";
   const body = new FormData();
   body.append("file", file.value);
-  body.append("account_id", account.value);
+  if (!props.accountInPath) body.append("account_id", account.value);
   try {
     const result = await api<{ imported: number; skipped: number }>(
       props.endpoint,
