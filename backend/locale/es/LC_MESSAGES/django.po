@@ -94,6 +94,9 @@ msgstr "Administrador"
 msgid "Amount"
 msgstr "Importe"
 
+msgid "A custody fee was skipped"
+msgstr "Se ha omitido una comisión de custodia"
+
 msgid "Binary Excel workbooks are not supported; upload the Inversis HTML export saved as .xls or .html"
 msgstr "Los libros Excel binarios no son compatibles; sube la exportación HTML de Inversis guardada como .xls o .html"
 
