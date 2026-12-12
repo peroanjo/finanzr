@@ -28,16 +28,6 @@ const activeCount = computed(
   () => users.value.filter((user) => user.is_active).length,
 );
 
-function initials(user: AdminUser) {
-  const source = user.display_name || user.email;
-  return source
-    .split(/[\s@._-]+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
-}
-
 function roleLabel(role: AdminUser["role"]) {
   return role === "admin"
     ? t("adminUsers.roleAdminShort")
@@ -340,7 +330,6 @@ onMounted(load);
         :class="{ blocked: !user.is_active }"
       >
         <div class="admin-user-identity">
-          <span>{{ initials(user) }}</span>
           <p>
             <strong>{{ user.display_name || t("adminUsers.unnamed") }}</strong
             ><small
@@ -424,7 +413,7 @@ onMounted(load);
 <style scoped>
 .admin-users-panel {
   position: relative;
-  padding: 32px 36px 46px;
+  padding: 28px var(--gutter) 42px;
 }
 .admin-users-header {
   display: flex;
@@ -443,7 +432,7 @@ onMounted(load);
 }
 .admin-users-header h3 {
   margin: 0;
-  font-size: 27px;
+  font-size: 23px;
   letter-spacing: -0.045em;
 }
 .admin-users-header > div > span {
@@ -457,18 +446,15 @@ onMounted(load);
   border: 0;
   border-radius: 10px;
   background: var(--fz-accent);
-  color: #092418;
+  color: var(--fz-surface);
   font-size: 8px;
   font-weight: 790;
   cursor: pointer;
 }
 .admin-create-form {
   margin-top: 20px;
-  padding: 17px;
-  border: 1px solid color-mix(in srgb, var(--fz-accent) 24%, var(--fz-line));
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--fz-accent) 4%, var(--fz-surface-soft));
-  box-shadow: 0 14px 36px rgba(21, 44, 31, 0.06);
+  padding: 18px 0;
+  border-block: 1px solid var(--fz-line);
 }
 .admin-create-form > header {
   display: flex;
@@ -536,7 +522,7 @@ onMounted(load);
   border: 0;
   border-radius: 9px;
   background: var(--fz-accent);
-  color: #092418;
+  color: var(--fz-surface);
   font-size: 8px;
   font-weight: 780;
 }
@@ -603,18 +589,6 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.admin-user-identity > span {
-  flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: var(--fz-accent-soft);
-  color: var(--fz-accent);
-  font-size: 8px;
-  font-weight: 820;
 }
 .admin-user-identity p {
   min-width: 0;
@@ -821,13 +795,12 @@ onMounted(load);
 .admin-create-grid label > span,
 .admin-create-form > footer p,
 .admin-users-list-head,
-.admin-user-identity > span,
 .admin-user-identity small,
 .admin-role,
 .admin-status,
 .admin-self-label,
 .admin-delete-confirm p {
-  font-size: 10px;
+  font-size: 11px;
 }
 .admin-users-header > div > span,
 .admin-users-header > button,
@@ -839,7 +812,7 @@ onMounted(load);
 .admin-user-actions button,
 .admin-delete-confirm > div > span,
 .admin-delete-confirm button {
-  font-size: 11px;
+  font-size: 12px;
 }
 .admin-create-form h4 {
   font-size: 15px;
@@ -851,10 +824,6 @@ onMounted(load);
 }
 .admin-users-list > article {
   min-height: 72px;
-}
-.admin-user-identity > span {
-  width: 38px;
-  height: 38px;
 }
 .admin-delete-confirm h4 {
   font-size: 17px;

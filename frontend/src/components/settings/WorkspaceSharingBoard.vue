@@ -184,9 +184,6 @@ const total = computed(() => incoming.value.length + native.value.length);
               :aria-label="t('workspace.shareAsset', { name: item.name })"
               @click="requestShare([item])"
             >
-              <span class="sharing-kind" aria-hidden="true">{{
-                t(`workspace.kindMarks.${item.kind}`)
-              }}</span>
               <span class="sharing-resource"
                 ><strong>{{ item.name }}</strong
                 ><small
@@ -455,18 +452,6 @@ h5 {
 }
 .sharing-add:hover:not(:disabled) {
   background: var(--fz-accent-soft);
-}
-.sharing-kind {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 28px;
-  flex-shrink: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 6px;
-  color: var(--fz-muted);
-  font-size: 9px;
-  font-weight: 750;
 }
 .sharing-resource {
   min-width: 0;

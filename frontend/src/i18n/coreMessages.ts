@@ -168,10 +168,10 @@ export const coreMessages = defineMessageCatalog(
       regionalPreference: "Regional preference",
       interfacePersonal: "Personal preference",
       interfaceEyebrow: "Your experience",
-      interfaceLanguageTitle: "Choose how Finanzr speaks",
+      interfaceLanguageTitle: "Language and regional formats",
       interfaceLanguageIntro:
         "App copy, dates, amounts and messages adapt to the language you choose.",
-      effectiveLanguage: "Effective language",
+      effectiveLanguage: "Current language",
       personalPreference: "Your account preference",
       chooseLanguage: "Application language",
       personalOverride: "Personal choice",
@@ -210,7 +210,7 @@ export const coreMessages = defineMessageCatalog(
       summarySourcesScopePersonal: "Personal preference",
       summarySourcesScopeInstallation: "Following installation default",
       summarySourcesHint:
-        "Select a source, then use the mint transfer rail to move it between lists.",
+        "Select one or more sources and use the arrows to move them between lists.",
       withholdingsDescription: "Taxes and applied rates",
       withholdingsOptionsAria: "Withholding options",
       crowdfunding: "Crowdfunding",
@@ -454,10 +454,10 @@ export const coreMessages = defineMessageCatalog(
       regionalPreference: "Preferencia regional",
       interfacePersonal: "Preferencia personal",
       interfaceEyebrow: "Tu experiencia",
-      interfaceLanguageTitle: "Elige cómo habla Finanzr",
+      interfaceLanguageTitle: "Idioma y formatos regionales",
       interfaceLanguageIntro:
         "Los textos, fechas, cantidades y mensajes de la aplicación se adaptan al idioma que elijas.",
-      effectiveLanguage: "Idioma efectivo",
+      effectiveLanguage: "Idioma actual",
       personalPreference: "Preferencia de tu cuenta",
       chooseLanguage: "Idioma de la aplicación",
       personalOverride: "Elección personal",
@@ -499,7 +499,7 @@ export const coreMessages = defineMessageCatalog(
       summarySourcesScopeInstallation:
         "Siguiendo el predeterminado de la instalación",
       summarySourcesHint:
-        "Selecciona una fuente y usa el carril mint para moverla entre las listas.",
+        "Selecciona una o varias fuentes y usa las flechas para moverlas entre las listas.",
       withholdingsDescription: "Impuestos y tipos aplicables",
       withholdingsOptionsAria: "Opciones de retenciones",
       crowdfunding: "Crowdfunding",
