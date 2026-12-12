@@ -29,8 +29,6 @@ export const realEstateMessages = defineMessageCatalog(
         completed: "Completed",
       },
       hero: {
-        eyebrow: "Project portfolio",
-        title: "Capital at work before completion",
         activeProjects:
           "No active projects | {count} active project | {count} active projects",
         completedProjects:
@@ -48,12 +46,13 @@ export const realEstateMessages = defineMessageCatalog(
         weightedIrr: "Weighted average IRR",
         onLiveCapital: "On active capital",
       },
-      maturities: { eyebrow: "Exit schedule", title: "Upcoming maturities" },
+      maturities: {
+        empty: "No scheduled maturities",
+        title: "Upcoming maturities",
+      },
       projects: {
-        eyebrow: "Portfolio details",
         title: "Crowdfunding projects",
-        description:
-          "Profits are net; gross amounts remain as a reference on each card.",
+        description: "Net profits with gross amounts below.",
         noPlatform: "Platform not provided",
         ofInitial: "of {amount} initially",
         progressAria: "Project progress for {name}",
@@ -144,8 +143,6 @@ export const realEstateMessages = defineMessageCatalog(
         completed: "Completado",
       },
       hero: {
-        eyebrow: "Cartera de proyectos",
-        title: "Capital trabajando sobre plano",
         activeProjects:
           "Ningún proyecto activo | {count} proyecto activo | {count} proyectos activos",
         completedProjects:
@@ -163,14 +160,12 @@ export const realEstateMessages = defineMessageCatalog(
         onLiveCapital: "Sobre el capital vivo",
       },
       maturities: {
-        eyebrow: "Calendario de salida",
+        empty: "Sin vencimientos programados",
         title: "Próximos vencimientos",
       },
       projects: {
-        eyebrow: "Detalle de cartera",
         title: "Proyectos de crowdfunding",
-        description:
-          "Beneficios en neto; el bruto se conserva como referencia en cada ficha.",
+        description: "Beneficios netos con el importe bruto debajo.",
         noPlatform: "Plataforma sin indicar",
         ofInitial: "de {amount} iniciales",
         progressAria: "Progreso del proyecto {name}",

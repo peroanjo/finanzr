@@ -1968,7 +1968,7 @@ th {
   --fz-shadow: 0 14px 38px #1e293614;
   color: var(--fz-ink);
 }
-.app-main:has(> :is(.overview-page, .balance-accounts-page, .portfolio-page)) {
+.app-main:has(> .dashboard-page) {
   --fz-page-grain-opacity: 0.045;
   position: relative;
   isolation: isolate;
@@ -2028,15 +2028,10 @@ th {
   --fz-chart-tooltip-muted: #b2c3d3;
   --fz-chart-tooltip-border: #aacbe840;
 }
-.app-shell[data-theme="dark"]
-  .app-main:has(
-    > :is(.overview-page, .balance-accounts-page, .portfolio-page)
-  ) {
+.app-shell[data-theme="dark"] .app-main:has(> .dashboard-page) {
   --fz-page-grain-opacity: 0.035;
 }
-.app-main:has(
-    > :is(.overview-page, .balance-accounts-page, .portfolio-page)
-  )::before,
+.app-main:has(> .dashboard-page)::before,
 .overview-hero.trend-panel::before {
   content: "";
   position: absolute;
@@ -2047,8 +2042,7 @@ th {
   opacity: var(--fz-page-grain-opacity);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23888' filter='url(%23grain)' d='M0 0h180v180H0z'/%3E%3C/svg%3E");
 }
-.app-main:has(> :is(.overview-page, .balance-accounts-page, .portfolio-page))
-  > .app-topbar {
+.app-main:has(> .dashboard-page) > .app-topbar {
   border-bottom-color: color-mix(in srgb, var(--fz-ink) 10%, transparent);
 }
 .dashboard-page {
@@ -2613,5 +2607,33 @@ th {
   --fz-line: #3d3e50;
   --fz-accent: #c0b9e2;
   --fz-accent-soft: #353247;
+  --fz-shadow: 0 14px 38px #00000020;
+}
+
+.app-main:has(> .estate-page) {
+  --fz-page-wash-start: #efdace;
+  --fz-page-wash-end: #e7e1da;
+  --fz-canvas: #f7f5f3;
+  --fz-surface: #fffdfb;
+  --fz-surface-soft: #f3efeb;
+  --fz-ink: #302723;
+  --fz-muted: #71635d;
+  --fz-line: #e8dfd9;
+  --fz-accent: #934e36;
+  --fz-accent-soft: #f5e4d9;
+  --fz-shadow: 0 14px 38px #422b2010;
+  color: var(--fz-ink);
+}
+.app-shell[data-theme="dark"] .app-main:has(> .estate-page) {
+  --fz-page-wash-start: #45302a;
+  --fz-page-wash-end: #302d2b;
+  --fz-canvas: #1e1b19;
+  --fz-surface: #292421;
+  --fz-surface-soft: #36302c;
+  --fz-ink: #faf2ed;
+  --fz-muted: #c6b8af;
+  --fz-line: #473d37;
+  --fz-accent: #f1b296;
+  --fz-accent-soft: #483129;
   --fz-shadow: 0 14px 38px #00000020;
 }
