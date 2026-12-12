@@ -46,7 +46,10 @@ select:focus-visible {
   initial-value: transparent;
 }
 
-.app-shell {
+/* Settings always use the overview palette, independent of the current route. */
+.app-shell,
+.settings-overlay,
+.sidebar-settings-button {
   --fz-canvas: #f4f7f5;
   --fz-sidebar-accent: var(--fz-accent);
   --crypto-accent: #7967f2;
@@ -88,6 +91,9 @@ select:focus-visible {
   --fz-chart-tooltip-border: rgba(35, 62, 47, 0.16);
   --fz-chart-tooltip-shadow: rgba(25, 45, 34, 0.16);
   --fz-shadow: 0 14px 38px rgba(25, 45, 34, 0.06);
+}
+
+.app-shell {
   min-height: 100vh;
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
@@ -115,20 +121,22 @@ select:focus-visible {
     color 0.25s ease;
 }
 
-.app-shell[data-theme="dark"] {
+.app-shell[data-theme="dark"],
+.app-shell[data-theme="dark"] :is(.settings-overlay, .sidebar-settings-button) {
   --fz-workspace-private-border: #38785c;
   --fz-workspace-private-bg: #193b2b;
   --fz-workspace-private-ink: #a6e4c7;
   --fz-workspace-shared-border: #405a80;
   --fz-workspace-shared-bg: #203650;
   --fz-workspace-shared-ink: #adcfff;
-  --fz-canvas: #0d1210;
-  --fz-surface: #151c18;
-  --fz-surface-soft: #1d2822;
+  --fz-canvas: #0e120f;
+  --currency-accent: #74a9f5;
+  --fz-surface: #151a16;
+  --fz-surface-soft: #202621;
   --fz-accent-wash: #14271e;
   --fz-ink: #edf3ef;
   --fz-muted: #95a39a;
-  --fz-line: #2a3730;
+  --fz-line: #29302a;
   --fz-accent: #4bd2a0;
   --fz-accent-soft: #173b2e;
   --fz-negative: #ff8585;
@@ -163,6 +171,16 @@ select:focus-visible {
   color-scheme: dark;
 }
 
+.app-sidebar,
+.sidebar-settings-button {
+  --fz-sidebar-muted: color-mix(in srgb, var(--fz-muted) 70%, var(--fz-ink));
+  --fz-sidebar-hover: color-mix(
+    in srgb,
+    var(--fz-sidebar-accent) 8%,
+    transparent
+  );
+}
+
 .app-sidebar {
   position: sticky;
   top: 0;
@@ -170,12 +188,6 @@ select:focus-visible {
   padding: 24px 14px 18px;
   overflow-y: auto;
   scrollbar-width: thin;
-  --fz-sidebar-muted: color-mix(in srgb, var(--fz-muted) 70%, var(--fz-ink));
-  --fz-sidebar-hover: color-mix(
-    in srgb,
-    var(--fz-sidebar-accent) 8%,
-    transparent
-  );
   color: var(--fz-ink);
   display: flex;
   flex-direction: column;
@@ -1774,13 +1786,6 @@ th {
 }
 
 /* Overview: compact balance and allocation above supporting metrics and history. */
-.app-shell[data-theme="dark"] {
-  --fz-canvas: #0e120f;
-  --currency-accent: #74a9f5;
-  --fz-surface: #151a16;
-  --fz-surface-soft: #202621;
-  --fz-line: #29302a;
-}
 .app-topbar {
   min-height: 104px;
   padding-inline: 32px;
