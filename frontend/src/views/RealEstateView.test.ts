@@ -90,6 +90,10 @@ const returnedRiskProject = {
   maturity_date: "2027-11-30",
 };
 
+function mountView() {
+  return mount(RealEstateView, { global: { stubs: { teleport: true } } });
+}
+
 describe("RealEstateView", () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -142,7 +146,7 @@ describe("RealEstateView", () => {
       },
     ];
     apiMock.mockResolvedValue(customProjects);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     // Project 1: net profit 100 (0% of 100), Project 2: net profit 45 (10% of 50) => Total net = 145.00
@@ -152,10 +156,10 @@ describe("RealEstateView", () => {
   });
 
   it("shows overall KPIs, maturities, and project metrics", async () => {
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Capital trabajando sobre plano");
+    expect(wrapper.get(".dashboard-lead h2").text()).toBe("Capital vivo");
     expect(wrapper.text()).toContain("Proyectos de crowdfunding");
     expect(wrapper.get(".live-capital").text()).toContain("2000,00");
     expect(wrapper.get(".general-kpis").text()).toContain("1000,00");
@@ -182,7 +186,7 @@ describe("RealEstateView", () => {
         net_expected_profit: 162,
       },
     ]);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     expect(wrapper.get(".general-kpis").text()).toContain("+81,00");
@@ -190,8 +194,32 @@ describe("RealEstateView", () => {
     expect(wrapper.get(".project-card").text()).toContain("81,00");
   });
 
+  it("opens the earliest project from the maturity timeline", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+
+    const first = wrapper.get(".maturity-list button");
+    expect(first.text()).toContain("Barcelona");
+    await first.trigger("click");
+    expect(wrapper.get(".estate-dialog").attributes("open")).toBeDefined();
+    expect(
+      wrapper.get<HTMLInputElement>(".form-grid input").element.value,
+    ).toBe("Barcelona");
+  });
+
+  it("lets users retry without displaying an empty portfolio on failure", async () => {
+    apiMock.mockRejectedValueOnce(new Error("Loading failed"));
+    const wrapper = mountView();
+    await flushPromises();
+
+    expect(wrapper.find(".empty-estate").exists()).toBe(false);
+    await wrapper.get('[role="alert"] button').trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll(".project-card")).toHaveLength(2);
+  });
+
   it("opens the creation flow from the primary action", async () => {
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     await wrapper.get(".add-project").trigger("click");
@@ -207,7 +235,7 @@ describe("RealEstateView", () => {
         return projects[1];
       throw new Error(`Unexpected path: ${path}`);
     });
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     await wrapper.findAll(".project-actions button")[1].trigger("click");
@@ -245,7 +273,7 @@ describe("RealEstateView", () => {
       if (path === `/real-estate/${undatedProject.id}`) return undatedProject;
       throw new Error(`Unexpected path: ${path}`);
     });
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     await wrapper.get(".project-actions button").trigger("click");
@@ -269,10 +297,10 @@ describe("RealEstateView", () => {
 
   it("translates statuses, actions, and formats into English", async () => {
     applyLocale("en");
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Capital at work before completion");
+    expect(wrapper.get(".dashboard-lead h2").text()).toBe("Active capital");
     expect(wrapper.text()).toContain("Crowdfunding projects");
     expect(wrapper.get(".live-capital").text()).toContain("€2,000.00");
     expect(wrapper.findAll(".status")[0].text()).toBe("Active");
@@ -281,7 +309,7 @@ describe("RealEstateView", () => {
 
   it("separates completed projects into a collapsed section with full progress", async () => {
     apiMock.mockResolvedValue([...projects, completedProject]);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     const activeGrid = wrapper.get(".project-grid--active");
@@ -303,7 +331,7 @@ describe("RealEstateView", () => {
 
   it("allows opening completed projects and editing one of them", async () => {
     apiMock.mockResolvedValue([...projects, completedProject]);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     const completed = wrapper.get("details.completed-projects");
@@ -317,7 +345,7 @@ describe("RealEstateView", () => {
 
   it("treats a risky project with no live capital as completed", async () => {
     apiMock.mockResolvedValue([...projects, returnedRiskProject]);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     expect(wrapper.get(".project-grid--active").text()).not.toContain(
@@ -337,7 +365,7 @@ describe("RealEstateView", () => {
   it("translates the completed-projects area into English", async () => {
     applyLocale("en");
     apiMock.mockResolvedValue([completedProject]);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     expect(wrapper.get(".active-projects-empty").text()).toContain(
@@ -353,7 +381,7 @@ describe("RealEstateView", () => {
 
   it("keeps the global empty state when there are no investments", async () => {
     apiMock.mockResolvedValue([]);
-    const wrapper = mount(RealEstateView);
+    const wrapper = mountView();
     await flushPromises();
 
     expect(wrapper.get(".empty-estate").text()).toContain(
