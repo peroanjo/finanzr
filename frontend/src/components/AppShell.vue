@@ -330,7 +330,7 @@ onMounted(() => {
       <header class="app-topbar">
         <div>
           <p>{{ dateLabel }}</p>
-          <h1>{{ pageTitle }}</h1>
+          <h1 :key="route.path">{{ pageTitle }}</h1>
         </div>
         <div class="app-topbar-actions">
           <div id="app-topbar-page-actions"></div>
