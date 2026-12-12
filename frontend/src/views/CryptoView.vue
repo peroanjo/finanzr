@@ -1434,7 +1434,6 @@ onMounted(loadDashboard);
 
 <style scoped>
 .crypto-page {
-  --crypto-accent: #7967f2;
   --crypto-accent-deep: #5543c7;
   --crypto-signal: #55cbef;
   --crypto-amber: #f7931a;

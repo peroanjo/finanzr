@@ -36,6 +36,9 @@ select:focus-visible {
 
 .app-shell {
   --fz-canvas: #f4f7f5;
+  --fz-sidebar-accent: var(--fz-accent);
+  --crypto-accent: #7967f2;
+  --currency-accent: #3e82d8;
   --fz-surface: #ffffff;
   --fz-surface-soft: #edf2ef;
   --fz-accent-wash: #edf8f3;
@@ -63,9 +66,6 @@ select:focus-visible {
   --fz-source-crypto: #8870c5;
   --fz-source-crowdfunding: #c96f6b;
   --fz-source-manual-assets: #7d8790;
-  --fz-sidebar: #19251e;
-  --fz-sidebar-ink: #f0f5f1;
-  --fz-sidebar-muted: #92a198;
   --fz-chart-grid: rgba(104, 115, 108, 0.13);
   --fz-tooltip: #17221c;
   --fz-tooltip-text: #edf3ef;
@@ -123,9 +123,6 @@ select:focus-visible {
   --fz-source-crypto: #ad95e6;
   --fz-source-crowdfunding: #ef8d87;
   --fz-source-manual-assets: #a7b0b7;
-  --fz-sidebar: #080d0a;
-  --fz-sidebar-ink: #f2f7f4;
-  --fz-sidebar-muted: #839188;
   --fz-chart-grid: rgba(149, 163, 154, 0.13);
   --fz-tooltip: #edf3ef;
   --fz-tooltip-text: #17221c;
@@ -144,11 +141,15 @@ select:focus-visible {
   top: 0;
   height: 100vh;
   padding: 24px 14px 18px;
-  border-right: 1px solid var(--fz-line);
   overflow-y: auto;
   scrollbar-width: thin;
-  background: var(--fz-sidebar);
-  color: var(--fz-sidebar-ink);
+  --fz-sidebar-muted: color-mix(in srgb, var(--fz-muted) 70%, var(--fz-ink));
+  --fz-sidebar-hover: color-mix(
+    in srgb,
+    var(--fz-sidebar-accent) 8%,
+    transparent
+  );
+  color: var(--fz-ink);
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -189,7 +190,7 @@ select:focus-visible {
   line-height: 1;
 }
 .app-brand-dot {
-  color: #4bd2a0;
+  color: var(--fz-sidebar-accent);
   font-weight: 820;
 }
 
@@ -211,8 +212,8 @@ select:focus-visible {
     transform 0.24s ease;
 }
 .sidebar-collapse-button:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--fz-sidebar-ink);
+  background: var(--fz-sidebar-hover);
+  color: var(--fz-ink);
 }
 .sidebar-collapse-button svg {
   width: 16px;
@@ -346,22 +347,23 @@ select:focus-visible {
 }
 .app-nav a:hover,
 .app-nav-button:hover {
-  color: var(--fz-sidebar-ink);
-  background: rgba(255, 255, 255, 0.045);
+  color: var(--fz-ink);
+  background: var(--fz-sidebar-hover);
 }
 .app-nav a.active,
 .app-nav-button.active {
-  color: #4bd2a0;
-  font-weight: 650;
-  box-shadow: inset 2px 0 #4bd2a0;
-  background: rgba(75, 210, 160, 0.13);
+  color: color-mix(in srgb, var(--fz-sidebar-accent) 48%, var(--fz-ink));
+  font-weight: 700;
+  background: color-mix(in srgb, var(--fz-sidebar-accent) 15%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--fz-sidebar-accent) 12%, transparent);
 }
 .app-nav-primary {
   min-height: 40px;
 }
-.app-nav a.active svg,
-.app-nav-button.active svg {
-  color: #4bd2a0;
+.app-sidebar :focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
 }
 
 .app-sidebar-footer {
@@ -420,7 +422,7 @@ select:focus-visible {
 .workspace-copy strong {
   flex: 1;
   min-width: 0;
-  color: var(--fz-sidebar-ink);
+  color: var(--fz-ink);
   font-size: 11px;
   line-height: 17px;
   font-weight: 720;
@@ -428,7 +430,7 @@ select:focus-visible {
 .workspace-copy small {
   flex: 1;
   min-width: 0;
-  color: var(--fz-sidebar-muted);
+  color: var(--fz-muted);
   font-size: 10px;
   line-height: 14px;
 }
@@ -439,7 +441,7 @@ select:focus-visible {
   width: 12px;
   height: 12px;
   flex-shrink: 0;
-  stroke: var(--fz-sidebar-muted);
+  stroke: var(--fz-muted);
   stroke-width: 1.4;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -478,8 +480,8 @@ select:focus-visible {
   cursor: pointer;
 }
 .logout-button:hover {
-  color: var(--fz-sidebar-ink);
-  background: rgba(255, 255, 255, 0.04);
+  color: var(--fz-ink);
+  background: var(--fz-sidebar-hover);
 }
 .logout-button > span:first-child {
   transform: rotate(45deg);
@@ -1740,10 +1742,10 @@ th {
 /* Overview: compact balance and allocation above supporting metrics and history. */
 .app-shell[data-theme="dark"] {
   --fz-canvas: #0e120f;
+  --currency-accent: #74a9f5;
   --fz-surface: #151a16;
   --fz-surface-soft: #202621;
   --fz-line: #29302a;
-  --fz-sidebar: #0e120f;
 }
 .app-topbar {
   min-height: 104px;
@@ -1881,17 +1883,6 @@ th {
   gap: 16px;
   margin: 0 0 22px;
 }
-.app-nav a.active,
-.app-nav-button.active {
-  color: var(--fz-sidebar-ink);
-  box-shadow: inset 0 1px 0 #ffffff0d;
-  background: linear-gradient(145deg, #ffffff12, #ffffff03);
-  outline: 1px solid #ffffff10;
-}
-.app-nav a.active svg,
-.app-nav-button.active svg {
-  color: #4bd2a0;
-}
 .sidebar-collapsed .app-nav a,
 .sidebar-collapsed .app-nav-button {
   width: 48px;
@@ -1917,12 +1908,18 @@ th {
 .app-sidebar-footer {
   border-top: 0;
 }
-.app-main:has(> .overview-page) {
+.app-shell:has(> .app-main > .crypto-page) {
+  --fz-sidebar-accent: var(--crypto-accent);
+}
+.app-shell:has(> .app-main > .currencies-page) {
+  --fz-sidebar-accent: var(--currency-accent);
+}
+.app-shell:has(> .app-main > .overview-page) {
   --fz-page-wash-start: #c6eadb;
   --fz-page-wash-end: #d7e7ed;
   --fz-overview-glow: #e7f2d8;
 }
-.app-main:has(> .savings-page) {
+.app-shell:has(> .app-main > .savings-page) {
   --fz-page-wash-start: #e1dfe8;
   --fz-page-wash-end: #e9e5eb;
   --fz-canvas: #f4f3f5;
@@ -1946,7 +1943,7 @@ th {
   --fz-interest-badge-ink: #59516e;
   color: var(--fz-ink);
 }
-.app-main:has(> .investment-accounts-page) {
+.app-shell:has(> .app-main > .investment-accounts-page) {
   --fz-page-wash-start: #d9e4ee;
   --fz-page-wash-end: #dce7e9;
   --fz-canvas: #f1f4f7;
@@ -1968,7 +1965,7 @@ th {
   --fz-shadow: 0 14px 38px #1e293614;
   color: var(--fz-ink);
 }
-.app-main:has(> .dashboard-page) {
+.app-shell:has(> .app-main > .dashboard-page) {
   --fz-page-grain-opacity: 0.045;
   position: relative;
   isolation: isolate;
@@ -1985,12 +1982,12 @@ th {
     ),
     var(--fz-canvas);
 }
-.app-shell[data-theme="dark"] .app-main:has(> .overview-page) {
+.app-shell[data-theme="dark"]:has(> .app-main > .overview-page) {
   --fz-page-wash-start: #1b4538;
   --fz-page-wash-end: #1b303e;
   --fz-overview-glow: #35452a;
 }
-.app-shell[data-theme="dark"] .app-main:has(> .savings-page) {
+.app-shell[data-theme="dark"]:has(> .app-main > .savings-page) {
   --fz-page-wash-start: #302d3a;
   --fz-page-wash-end: #2d2932;
   --fz-canvas: #19181e;
@@ -2010,7 +2007,7 @@ th {
   --fz-chart-tooltip-border: #b9b1cb40;
   --fz-interest-badge-ink: #d6cfe2;
 }
-.app-shell[data-theme="dark"] .app-main:has(> .investment-accounts-page) {
+.app-shell[data-theme="dark"]:has(> .app-main > .investment-accounts-page) {
   --fz-page-wash-start: #253b4e;
   --fz-page-wash-end: #28363d;
   --fz-canvas: #141d26;
@@ -2028,10 +2025,10 @@ th {
   --fz-chart-tooltip-muted: #b2c3d3;
   --fz-chart-tooltip-border: #aacbe840;
 }
-.app-shell[data-theme="dark"] .app-main:has(> .dashboard-page) {
+.app-shell[data-theme="dark"]:has(> .app-main > .dashboard-page) {
   --fz-page-grain-opacity: 0.035;
 }
-.app-main:has(> .dashboard-page)::before,
+.app-shell:has(> .app-main > .dashboard-page)::before,
 .overview-hero.trend-panel::before {
   content: "";
   position: absolute;
@@ -2582,7 +2579,7 @@ th {
 }
 
 /* Portfolio shares dashboard geometry with a restrained lavender palette. */
-.app-main:has(> .portfolio-page) {
+.app-shell:has(> .app-main > .portfolio-page) {
   --fz-page-wash-start: #dedfeb;
   --fz-page-wash-end: #e3e9ef;
   --fz-canvas: #f3f3f7;
@@ -2596,7 +2593,7 @@ th {
   --fz-shadow: 0 14px 38px #27273510;
   color: var(--fz-ink);
 }
-.app-shell[data-theme="dark"] .app-main:has(> .portfolio-page) {
+.app-shell[data-theme="dark"]:has(> .app-main > .portfolio-page) {
   --fz-page-wash-start: #29293d;
   --fz-page-wash-end: #202e39;
   --fz-canvas: #181923;
@@ -2610,7 +2607,7 @@ th {
   --fz-shadow: 0 14px 38px #00000020;
 }
 
-.app-main:has(> .estate-page) {
+.app-shell:has(> .app-main > .estate-page) {
   --fz-page-wash-start: #efdace;
   --fz-page-wash-end: #e7e1da;
   --fz-canvas: #f7f5f3;
@@ -2624,7 +2621,7 @@ th {
   --fz-shadow: 0 14px 38px #422b2010;
   color: var(--fz-ink);
 }
-.app-shell[data-theme="dark"] .app-main:has(> .estate-page) {
+.app-shell[data-theme="dark"]:has(> .app-main > .estate-page) {
   --fz-page-wash-start: #45302a;
   --fz-page-wash-end: #302d2b;
   --fz-canvas: #1e1b19;
