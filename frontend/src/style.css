@@ -34,6 +34,18 @@ select:focus-visible {
   outline-offset: 3px;
 }
 
+/* Interpolate the gradient stops without animating inherited chart colors. */
+@property --fz-backdrop-start {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+@property --fz-backdrop-end {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
 .app-shell {
   --fz-canvas: #f4f7f5;
   --fz-sidebar-accent: var(--fz-accent);
@@ -79,12 +91,27 @@ select:focus-visible {
   min-height: 100vh;
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
-  background: var(--fz-canvas);
+  --fz-backdrop-start: var(--fz-page-wash-start, transparent);
+  --fz-backdrop-end: var(--fz-page-wash-end, transparent);
+  background:
+    radial-gradient(
+      ellipse at 6% 0%,
+      color-mix(in srgb, var(--fz-backdrop-start) 65%, transparent),
+      transparent 55%
+    ),
+    radial-gradient(
+      ellipse at 100% 42%,
+      color-mix(in srgb, var(--fz-backdrop-end) 55%, transparent),
+      transparent 65%
+    ),
+    var(--fz-canvas);
   color: var(--fz-ink);
   font-weight: 500;
   transition:
     grid-template-columns 0.24s ease,
-    background-color 0.25s ease,
+    background-color 0.42s ease-in-out,
+    --fz-backdrop-start 0.42s ease-in-out,
+    --fz-backdrop-end 0.42s ease-in-out,
     color 0.25s ease;
 }
 
@@ -1719,10 +1746,17 @@ th {
   }
 }
 
-@keyframes hero-in {
+@media (prefers-reduced-motion: no-preference) {
+  .app-topbar h1,
+  .app-main > section {
+    animation: section-in 0.3s cubic-bezier(0.22, 0.75, 0.25, 1);
+  }
+}
+
+@keyframes section-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -1969,18 +2003,6 @@ th {
   --fz-page-grain-opacity: 0.045;
   position: relative;
   isolation: isolate;
-  background:
-    radial-gradient(
-      ellipse at 6% 0%,
-      color-mix(in srgb, var(--fz-page-wash-start) 65%, transparent),
-      transparent 55%
-    ),
-    radial-gradient(
-      ellipse at 100% 42%,
-      color-mix(in srgb, var(--fz-page-wash-end) 55%, transparent),
-      transparent 65%
-    ),
-    var(--fz-canvas);
 }
 .app-shell[data-theme="dark"]:has(> .app-main > .overview-page) {
   --fz-page-wash-start: #1b4538;
