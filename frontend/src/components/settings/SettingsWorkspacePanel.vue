@@ -538,16 +538,21 @@ onMounted(() => run(async () => {}));
 }
 .workspace-panel {
   container-type: inline-size;
-  padding: 28px;
-  font-size: 12px;
+  padding: 28px var(--gutter) 42px;
+  font-size: 13px;
   line-height: 1.6;
+}
+header p {
+  margin: 0 0 4px;
+  font-size: 12px;
 }
 header p,
 small {
   color: var(--fz-muted);
 }
 h3 {
-  font-size: 22px;
+  font-size: 23px;
+  letter-spacing: -0.03em;
   margin: 0;
 }
 h4 {
