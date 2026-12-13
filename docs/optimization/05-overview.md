@@ -64,6 +64,14 @@ La revisión de `93a61a4` no encontró bloqueos. Confirmó el alcance local del 
 - Cuando faltan tipos de cambio locales, una lectura puede consultar al proveedor y persistir la conversión. Los fallos de conversión se pueden repetir por fecha. Medir llamadas externas antes de cambiar esta política.
 - Resumen compara el día de la corrección con el del precio. El lector del último precio compara la marca temporal completa. Antes de optimizar ese lector, caracterizar el caso de una corrección anterior a la hora del cierre en el mismo día.
 
+## Cierre y pruebas de regresión
+
+La fase 1 cumple el criterio de coste y equivalencia. Se añadieron [cinco pruebas de regresión](../../backend/tests/test_overview_query_scope.py) para ambas rutas. Con el lector anterior fallaron las dos pruebas de crecimiento SQL en SQLite, de 104 a 365 sentencias sin correcciones y de 110 a 371 con correcciones. Con el lector integrado pasaron las cinco tanto en SQLite como en PostgreSQL. Cubren también cambios en correcciones manuales, selección de espacio, revocación de acceso y conflictos de precio y divisa entre propietarios.
+
+La primera versión de la prueba en USD solicitaba tipos de cambio externos para fechas sin datos. Se acotó a la fecha con conversión almacenada y se añadió una comprobación que hace fallar cualquier intento de consultar Yahoo desde el conversor en estos casos.
+
+La ejecución completa en PostgreSQL antes de simplificar las pruebas dio 322 aciertos y el fallo preexistente de [la cuenta demo](../../backend/tests/test_demo_seed.py#L49). Se repitieron los cinco casos modificados tras simplificarlos. Pasaron 24 pruebas de dominio, 310 de frontend, compilación web, Ruff, mypy y las comprobaciones de Django sin migraciones pendientes. El contrato de cuentas demo sigue pendiente de revisión independiente de esta mejora.
+
 ## Siguiente fase · una sola lectura de patrimonio
 
 La vista conserva tres GET. Con la misma fixture, sin crear una preferencia personal, se confirmaron 15 consultas de resumen, 15 de histórico y 6 de proyectos tanto con 1 como con 730 días, en ambas revisiones. Los seis JSON de control coincidieron. Las fuentes iniciales son ahorro, inversión manual e inmobiliario.
