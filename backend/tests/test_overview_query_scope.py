@@ -30,7 +30,7 @@ from rest_framework.test import APIClient
 
 pytestmark = pytest.mark.django_db
 
-OVERVIEW_URLS: tuple[str, str] = ("/api/summary", "/api/net-worth-history")
+OVERVIEW_URLS: tuple[str, str, str] = ("/api/overview", "/api/summary", "/api/net-worth-history")
 QUOTED_AT = datetime(2026, 1, 31, 12, tzinfo=UTC)
 RATE_DATE = date(2026, 1, 31)
 
@@ -71,7 +71,7 @@ def overview_context(
 
 
 def _measure_overview(client: APIClient) -> tuple[dict[str, Any], dict[str, int]]:
-    """GET both overview routes and record their JSON payloads and exact SQL counts."""
+    """GET all overview routes and record their JSON payloads and exact SQL counts."""
     payloads: dict[str, Any] = {}
     sql_counts: dict[str, int] = {}
     for url in OVERVIEW_URLS:
@@ -85,11 +85,16 @@ def _measure_overview(client: APIClient) -> tuple[dict[str, Any], dict[str, int]
 
 
 def _get_overview(client: APIClient) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    overview = client.get("/api/overview")
     summary = client.get("/api/summary")
     history = client.get("/api/net-worth-history")
+    assert overview.status_code == 200
     assert summary.status_code == 200
     assert history.status_code == 200
-    return summary.json(), history.json()
+    summary_payload = summary.json()
+    history_payload = history.json()
+    assert overview.json() == {"summary": summary_payload, "history": history_payload}
+    return summary_payload, history_payload
 
 
 def _breakdown(summary: dict[str, Any]) -> dict[str, float]:
@@ -256,8 +261,12 @@ def _assert_overview_total(client: APIClient, expected: float) -> None:
 
 
 def _assert_overview_status(client: APIClient, status_code: int) -> None:
+    payloads: list[Any] = []
     for url in OVERVIEW_URLS:
-        assert client.get(url).status_code == status_code
+        response = client.get(url)
+        assert response.status_code == status_code
+        payloads.append(response.json())
+    assert all(payload == payloads[0] for payload in payloads[1:])
 
 
 @pytest.mark.parametrize(
@@ -279,6 +288,15 @@ def test_overview_sql_count_is_invariant_from_1_to_30_prices_per_instrument(
             _set_price_override(workspace, seed.instrument, close, quoted_at=seed.quoted_at)
 
     baseline_payloads, baseline_sql_counts = _measure_overview(client)
+    assert baseline_payloads["/api/overview"] == {
+        "summary": baseline_payloads["/api/summary"],
+        "history": baseline_payloads["/api/net-worth-history"],
+    }
+    assert (
+        baseline_sql_counts["/api/overview"]
+        == baseline_sql_counts["/api/summary"]
+        == baseline_sql_counts["/api/net-worth-history"]
+    )
     summary_payload = baseline_payloads["/api/summary"]
     breakdown = _breakdown(summary_payload)
     if with_overrides:
@@ -369,7 +387,7 @@ def test_overview_isolates_market_scope_across_workspace_switches_and_revoked_sh
 
 
 def test_overview_enforces_multi_owner_market_scope_conflicts_across_reads() -> None:
-    """Both overview routes must reject conflicting multi-owner settings without stale caching."""
+    """All overview routes must reject conflicting multi-owner settings without stale caching."""
     env = _build_multi_owner_env(
         prefix="multi",
         quote_currency="EUR",
@@ -387,7 +405,7 @@ def test_overview_enforces_multi_owner_market_scope_conflicts_across_reads() -> 
     # Phase 1: Compatible owners succeed (4 + 6 = 10 shares at 25 EUR).
     _assert_overview_total(env.client_b, 250.0)
 
-    # Phase 2: Conflicting price override rejects both overview routes.
+    # Phase 2: Conflicting price override rejects all overview routes.
     override_a.close = Decimal("30")
     override_a.save(update_fields=["close", "updated_at"])
     _assert_overview_status(env.client_b, 400)
@@ -397,7 +415,7 @@ def test_overview_enforces_multi_owner_market_scope_conflicts_across_reads() -> 
     override_b.save(update_fields=["close", "updated_at"])
     _assert_overview_total(env.client_b, 300.0)
 
-    # Phase 4: Conflicting FX override rejects both routes; deleting it restores reads.
+    # Phase 4: Conflicting FX override rejects all routes; deleting it restores reads.
     fx_conflict = _set_fx_override(env.space_a, "0.9")
     _assert_overview_status(env.client_b, 400)
 
