@@ -51,7 +51,7 @@ from .market_views import (
     stock_split_detail,
     stock_splits,
 )
-from .overview_views import net_worth_history, summary
+from .overview_views import net_worth_history, overview, summary
 from .performance_views import investment_performance_view
 from .portfolio_views import portfolio, portfolio_detail
 from .privacy import audit_events, delete_account, export_account
@@ -109,6 +109,7 @@ urlpatterns = [
     path("audit-events", audit_events),
     path("importers", catalog),
     path("account-imports/<str:kind>/<uuid:account_id>", upload_for_account),
+    path("overview", overview),
     path("summary", summary),
     path("net-worth-history", net_worth_history),
     path("savings/accounts", savings_accounts),
