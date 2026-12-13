@@ -36,3 +36,9 @@ En los seis casos la proyección pasó de dos ejecuciones a una. Se compararon e
 - Usar PostgreSQL 17 desechable y la fixture [api_context](../../backend/tests/conftest.py). Ejecutar cada combinación en una base de pruebas limpia, primero sin preferencia personal y luego con las siete fuentes. Replicar los tres cierres en EUR hacia atrás a intervalos diarios según la [sonda inicial](01-baseline.md#sonda-reproducible), con 1, 30 y 730 precios por instrumento.
 - En la misma combinación comparar dos grupos de GET mediante el cliente autenticado. El primero solicita `summary`, `net-worth-history` y `real-estate` bajo `/api/`. El segundo solicita `overview` y `real-estate`. Las rutas antiguas conservan el código de la fase 1.
 - Contar sentencias con `connection.execute_wrapper` y llamadas con `patch.object(overview_views, "_overview_calculation", wraps=overview_views._overview_calculation)`. Comprobar HTTP 200 y comparar el JSON de cada parte, incluidas las listas en orden. Sumar los tamaños de `response.content` en cada grupo.
+
+## Punto de partida para la fase 3 · último precio por instrumento
+
+En una medición aparte con las mismas series y un instrumento de cada clase, `fund-prices`, `stock-prices` y `crypto-prices` ejecutaron 23 consultas por petición en los tres tamaños. Cada ruta devolvió un único precio, pero Django instanció 1, 30 y 730 objetos `MarketPrice`, respectivamente. Se contaron las señales `post_init` del modelo únicamente durante cada GET, después de preparar las series. El número de objetos instanciados mide trabajo del ORM, no filas examinadas por PostgreSQL.
+
+La fase 3 debería seleccionar el último precio en origen. El objetivo inicial para 730 cierres es materializar como máximo un precio del proveedor por instrumento con datos, manteniendo el precio elegido, los empates, las correcciones manuales y el aislamiento. Contrastar el plan SQL y la memoria antes de introducir índices. Esta fase sigue pendiente.

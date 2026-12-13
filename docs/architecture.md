@@ -45,6 +45,9 @@ modules. There is no aggregate `views.py` or compatibility export facade.
   catalogue identities; `market_views.py` handles prices, charts and splits.
 - `analysis_views.py`, `performance_views.py` and `overview_views.py` own position
   analysis, historical investment performance and consolidated overview routes.
+  The overview screen reads `GET /api/overview` for `summary` and `history`
+  from one calculation. The separate `/api/summary` and `/api/net-worth-history`
+  contracts remain available. Projects load independently through `/api/real-estate`.
   Manual portfolio, real estate and budget routes have their own view modules.
 - Domain query modules provide data shared by endpoints and exports. They do not
   import view modules. Projection modules translate between stored records,

@@ -2,7 +2,7 @@
 
 [Mediciones](01-baseline.md) · [Hallazgos](02-current-architecture.md) · [Arquitectura propuesta](03-target-architecture.md)
 
-Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md) con la comparación frente a la referencia y el método de medición. Las prioridades son una propuesta. Esfuerzo bajo equivale a un cambio local, medio a varios módulos y alto a un cambio transversal. El riesgo refleja el coste de una regresión. El impacto se estima salvo donde hay medición explícita.
+Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md) y [mediciones de la fase 2](06-overview-unified.md). Las prioridades son una propuesta. Esfuerzo bajo equivale a un cambio local, medio a varios módulos y alto a un cambio transversal. El riesgo refleja el coste de una regresión. El impacto se estima salvo donde hay medición explícita.
 
 | Orden | Entrega | Impacto | Esfuerzo | Riesgo | Depende de |
 |---|---|---|---|---|---|
