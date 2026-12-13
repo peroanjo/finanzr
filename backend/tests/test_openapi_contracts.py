@@ -786,6 +786,108 @@ class OpenApiMutationContractTests(SimpleTestCase):
         assert "/api/stock-chart/{asset_id}" not in document["paths"]
         assert "/api/crypto-chart/{asset_id}" not in document["paths"]
 
+    def test_overview_summary_and_history_have_typed_response_contracts(self) -> None:
+        output = Path(self._temp_schema())
+        try:
+            document = yaml.safe_load(output.read_text())
+        finally:
+            output.unlink(missing_ok=True)
+
+        overview_ref = document["paths"]["/api/overview"]["get"]["responses"]["200"]["content"][
+            "application/json"
+        ]["schema"]
+        assert overview_ref == {"$ref": "#/components/schemas/OverviewResponse"}
+        overview_schema = self._resolve(document, overview_ref)
+        assert overview_schema["type"] == "object"
+        assert set(overview_schema["properties"]) == {"summary", "history"}
+        assert set(overview_schema["required"]) == {"summary", "history"}
+
+        summary_ref = overview_schema["properties"]["summary"]
+        assert summary_ref == {"$ref": "#/components/schemas/SummaryResponse"}
+        assert (
+            document["paths"]["/api/summary"]["get"]["responses"]["200"]["content"][
+                "application/json"
+            ]["schema"]
+            == summary_ref
+        )
+
+        history_list_schema = overview_schema["properties"]["history"]
+        assert history_list_schema == {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/NetWorthHistoryPoint"},
+        }
+        assert (
+            document["paths"]["/api/net-worth-history"]["get"]["responses"]["200"]["content"][
+                "application/json"
+            ]["schema"]
+            == history_list_schema
+        )
+
+        summary_schema = self._resolve(document, summary_ref)
+        summary_numeric_fields = {
+            "total_savings",
+            "total_investments",
+            "total_real_estate",
+            "net_worth",
+            "net_worth_change",
+            "total_interest",
+        }
+        expected_summary_fields = summary_numeric_fields | {
+            "summary_sources",
+            "summary_sources_scope",
+            "source_breakdown",
+        }
+        assert set(summary_schema["properties"]) == expected_summary_fields
+        assert set(summary_schema["required"]) == expected_summary_fields
+        assert all(
+            summary_schema["properties"][field]["type"] == "number"
+            for field in summary_numeric_fields
+        )
+        assert summary_schema["properties"]["summary_sources"] == {
+            "type": "array",
+            "items": {"type": "string"},
+        }
+        scope_schema = self._resolve(
+            document, summary_schema["properties"]["summary_sources_scope"]
+        )
+        assert scope_schema["type"] == "string"
+        assert scope_schema["enum"] == ["personal", "installation"]
+        breakdown_item = self._resolve(
+            document, summary_schema["properties"]["source_breakdown"]["items"]
+        )
+        assert set(breakdown_item["properties"]) == {"key", "value", "included"}
+        assert set(breakdown_item["required"]) == {"key", "value", "included"}
+        assert breakdown_item["properties"]["key"]["type"] == "string"
+        assert breakdown_item["properties"]["value"]["type"] == "number"
+        assert breakdown_item["properties"]["included"]["type"] == "boolean"
+
+        history_point = self._resolve(document, history_list_schema["items"])
+        history_numeric_fields = {
+            "ahorro",
+            "ahorro_intereses",
+            "balances",
+            "balance_aportes",
+            "inversiones",
+            "total",
+            "inv_aportes",
+        }
+        expected_history_fields = history_numeric_fields | {
+            "fecha",
+            "source_totals",
+            "source_contributions",
+        }
+        assert set(history_point["properties"]) == expected_history_fields
+        assert set(history_point["required"]) == expected_history_fields
+        assert history_point["properties"]["fecha"] == {"type": "string"}
+        assert all(
+            history_point["properties"][field]["type"] == "number"
+            for field in history_numeric_fields
+        )
+        for source_map_field in ("source_totals", "source_contributions"):
+            source_map = history_point["properties"][source_map_field]
+            assert source_map["type"] == "object"
+            assert source_map["additionalProperties"]["type"] == "number"
+
     @staticmethod
     def _temp_schema() -> str:
         import tempfile
