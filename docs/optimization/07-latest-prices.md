@@ -57,6 +57,10 @@ PostgreSQL usó el índice existente de instrumento y fecha descendente y recupe
 
 Como control se añadieron cien movimientos de un mismo fondo. La subconsulta de precio se ejecutó dos veces en el plan observado, sin multiplicarse por los movimientos. Al añadir 730 precios diarios más recientes que el último SPOT, cada recorrido del índice descartó 730 filas antes de encontrar el precio válido. El resultado fue correcto y se materializó una única instancia, pero los aciertos de bloques del plan aumentaron de 242 a 259 frente a la referencia en ese escenario mixto. No se añadió un índice parcial sin evidencia de que esa distribución predomine en el uso real. No hay migraciones ni cambios de contrato.
 
+## Revisión independiente
+
+La revisión de `9d533d9` no encontró bloqueos. Confirmó la visibilidad por espacio, el orden, la prioridad de correcciones y la compatibilidad con los dos motores. Identificó como límites el empate exacto y los históricos mixtos descritos arriba. Se amplió [la prueba de cotizaciones compartidas](../../backend/tests/test_shared_workspaces.py) con dos días de precios y tipos de cambio. El cierre antiguo es mayor que el reciente. La comprobación vincula el importe convertido a cada UUID de instrumento para detectar también un cruce de tipos entre propietarios.
+
 ## Punto de partida para la fase 4 · carga de inversiones
 
 Se probó en Chromium la compilación de producción con una sesión sintética y PostgreSQL desechable. Se retuvo la respuesta de `/api/importers` al abrir Fondos, Acciones y Cripto. Con las cuentas ya cargadas, ninguna vista inició el análisis de posiciones mientras el catálogo estaba pendiente. Al devolver un HTTP 503 simulado del catálogo, las tres mostraron error y ninguna solicitó las posiciones. Con el catálogo disponible las tres iniciaron el análisis. Las llamadas a proveedores externos se sustituyeron por respuestas locales de prueba.

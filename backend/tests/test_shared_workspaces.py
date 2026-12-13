@@ -554,21 +554,22 @@ def test_shared_quotes_history_and_charts_keep_each_owners_fx_context(
             base_unit_price=100 * rate,
             base_net_amount=100 * rate,
         )
-        WorkspaceFxOverride.objects.create(
-            workspace=owner,
-            quote_currency="USD",
-            base_currency="EUR",
-            rate_date="2026-01-31",
-            rate=rate,
-        )
-        MarketPrice.objects.create(
-            instrument=instrument,
-            quoted_at=timezone.now().replace(year=2026, month=1, day=31),
-            close=200,
-            granularity="spot",
-            currency="USD",
-            source="synthetic",
-        )
+        for day, close, fx_rate in ((30, 300, Decimal("0.9")), (31, 200, rate)):
+            WorkspaceFxOverride.objects.create(
+                workspace=owner,
+                quote_currency="USD",
+                base_currency="EUR",
+                rate_date=date(2026, 1, day),
+                rate=fx_rate,
+            )
+            MarketPrice.objects.create(
+                instrument=instrument,
+                quoted_at=timezone.now().replace(year=2026, month=1, day=day),
+                close=close,
+                granularity="spot",
+                currency="USD",
+                source="synthetic",
+            )
         AssetShare.objects.create(target=c["common"], account=account)
         instruments.append(instrument)
     assert (
@@ -581,7 +582,11 @@ def test_shared_quotes_history_and_charts_keep_each_owners_fx_context(
     assert summary.status_code == 200
     assert summary.json()["net_worth"] == 250
     prices = c["cb"].get("/api/stock-prices").json()
-    assert sorted(row["base_close"] for row in prices) == [100, 150]
+    assert len(prices) == 2
+    assert {row["instrument_id"]: row["base_close"] for row in prices} == {
+        str(instruments[0].pk): 100,
+        str(instruments[1].pk): 150,
+    }
     monkeypatch.setattr(market_views, "yahoo_ticker", lambda instrument: "SYNTH")
     monkeypatch.setattr(
         market_views,
