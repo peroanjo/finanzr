@@ -47,6 +47,10 @@ Los GET mantuvieron las 23 sentencias con un instrumento de la clase solicitada 
 
 Se compararon 28 pares de respuestas completas con los mismos registros. Los tres escenarios de una serie por clase cubrieron precios y análisis de las tres clases, análisis de cartera y exportación. El escenario ampliado cubrió precios y análisis de fondos, análisis de cartera y exportación. No hubo diferencias en contenido ni en orden.
 
+### Repetición con diez fondos
+
+Para comprobar la primera serie corta de diez fondos se repitió el escenario con veinte parejas medidas tras dos de calentamiento y tres peticiones independientes por versión para memoria. La mediana de la petición pasó de 301,63 a 53,41 ms (−82,3 %), el tiempo de CPU de Python de 241,40 a 23,91 ms (−90,1 %) y el pico de asignaciones de 30.406 a 242 KiB (−99,2 %). El número de objetos volvió a pasar de 7.300 a 10 (−99,86 %). Son mediciones del GET de precios de fondos. El tiempo total de apertura de la pantalla depende también de las demás rutas.
+
 ## Planes SQL y límites
 
 PostgreSQL usó el índice existente de instrumento y fecha descendente y recuperó el precio elegido por clave primaria. En la consulta de proveedor de diez fondos, la raíz del plan pasó de 7.300 a 10 filas y los aciertos de bloques compartidos de 197 a 182 en la primera ejecución instrumentada. La selección por hora de cotización y luego hora de creación mantiene la regla anterior. Un empate exacto en ambas marcas entre dos fuentes continúa sin un tercer criterio. Una corrección manual gana en igualdad de marca temporal, incluso si es el único precio disponible para ese instrumento.
