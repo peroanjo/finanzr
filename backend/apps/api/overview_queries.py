@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, cast
+from uuid import UUID
 
 from rest_framework.request import Request
 
@@ -107,12 +108,21 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
         .order_by("instrument_id", "quoted_at")
     )
     conversion_cache: dict[tuple[str, str, date], Decimal] = {}
+    # Resolve read-only market scope once per instrument for this read so
+    # historical quotes and overrides reuse the same validated workspace
+    # without keeping scope state beyond this call.
+    market_scope_by_instrument: dict[UUID, Workspace] = {}
     prices_by_month: dict[str, dict[str, tuple[date, Decimal]]] = {}
+
+    def resolve_market_scope(instrument_id: UUID) -> Workspace:
+        if instrument_id not in market_scope_by_instrument:
+            market_scope_by_instrument[instrument_id] = market_scope(request, instrument_id)
+        return market_scope_by_instrument[instrument_id]
 
     def add_price(price: MarketPrice | WorkspaceMarketPriceOverride) -> None:
         key = identity_by_instrument.get(price.instrument_id, "")
         close_value = _market_close_in_base(
-            price, market_scope(request, price.instrument_id), conversion_cache
+            price, resolve_market_scope(price.instrument_id), conversion_cache
         )
         if not key or close_value is None:
             return

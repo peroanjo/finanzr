@@ -26,3 +26,9 @@ Usar la [sonda de la auditoría](01-baseline.md#sonda-reproducible) con PostgreS
 3. Medir cinco GET adicionales por combinación sin instrumentación SQL con `perf_counter` y calcular la mediana. Verificar que todas las respuestas coinciden con la inicial. Usar bases desechables independientes, la misma máquina y el mismo cliente autenticado. La prueba abarca Django, PostgreSQL y serialización. Excluye navegador, proxy y tráfico de Internet.
 
 El indicador de coste es la diferencia de sentencias entre series con igual número de instrumentos. No se fija un total SQL absoluto en CI porque los cambios de sesión o de visibilidad pueden alterar el coste fijo. Las conversiones en otras divisas y los propietarios adicionales se validan funcionalmente y quedan fuera de la cifra de rendimiento en EUR.
+
+## Implementación
+
+En [el lector de Resumen](../../backend/apps/api/overview_queries.py), cada ejecución de `_traded_source_history` mantiene un diccionario local con el espacio validado por UUID de instrumento. La primera cotización o corrección manual llama al mecanismo de autorización existente. Las siguientes del mismo instrumento reutilizan la decisión hasta que finaliza esa lectura. Cada nueva petición vuelve a evaluar el ámbito y los conflictos de propietarios.
+
+Siguen intactos el orden de precios y correcciones, la conversión por fecha y la reconstrucción mensual. El coste de leer filas y reconstruir posiciones puede crecer con el histórico aunque el número de consultas permanezca fijo. El cambio no requiere migración ni invalidación de cachés persistentes.
