@@ -32,3 +32,43 @@ El indicador de coste es la diferencia de sentencias entre series con igual núm
 En [el lector de Resumen](../../backend/apps/api/overview_queries.py), cada ejecución de `_traded_source_history` mantiene un diccionario local con el espacio validado por UUID de instrumento. La primera cotización o corrección manual llama al mecanismo de autorización existente. Las siguientes del mismo instrumento reutilizan la decisión hasta que finaliza esa lectura. Cada nueva petición vuelve a evaluar el ámbito y los conflictos de propietarios.
 
 Siguen intactos el orden de precios y correcciones, la conversión por fecha y la reconstrucción mensual. El coste de leer filas y reconstruir posiciones puede crecer con el histórico aunque el número de consultas permanezca fijo. El cambio no requiere migración ni invalidación de cachés persistentes.
+
+## Resultados de la fase 1
+
+Comparación de `f96bb4c` con `93a61a4`. Cada fila representa dos rutas y tres instrumentos. Las columnas de SQL corresponden a **cada ruta**. Las medianas de tiempo están expresadas en milisegundos.
+
+| Precios por instrumento | SQL antes | SQL después | Resumen antes | Resumen después | Histórico antes | Histórico después |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 104 | 104 | 197,7 | 244,5 | 122,5 | 209,0 |
+| 30 | 365 | 104 | 782,6 | 118,7 | 770,1 | 235,6 |
+| 730 | 6.665 | 104 | 12.043,8 | 206,2 | 12.769,0 | 205,4 |
+
+- **Coste incremental.** Entre 1 y 730 días se pasa de 6.561 sentencias adicionales a cero por ruta. Con 730 días se elimina el 98,44 % de las sentencias y se supera el objetivo del 95 %. Las dos rutas juntas pasan de 13.330 a 208. La petición inmobiliaria queda fuera de esta suma.
+- **Equivalencia.** Coincidieron los seis JSON completos de referencia y todas sus repeticiones. La aplicación conserva los contratos públicos.
+- **Tiempo.** Con 730 días la mediana cayó un 98,29 % para el resumen y un 98,39 % para el histórico. El entorno local tuvo carga variable, incluida otra actividad de pruebas. Los tiempos sirven como referencia local. La cifra más reproducible es el número de consultas. La configuración inicial excluye los activos cotizados y queda fuera de esta mejora.
+
+### Control con un solo precio
+
+En la primera serie la mediana empeoró con un precio por instrumento. Para comprobar si el efecto se repetía, se alternó el orden de ambas versiones dentro de la misma base y proceso, con dos rondas de calentamiento y veinte medidas por versión y ruta. Resumen pasó de 140,1 a 155,4 ms e Histórico de 202,3 a 185,4 ms. Las dos rutas ejecutan el mismo cálculo y la variación tuvo signos opuestos. Con una sola cotización no hay trabajo repetido que eliminar. Se mantienen 104 consultas y no se atribuye al cambio una mejora de latencia en este escenario.
+
+### Alcance del ahorro
+
+La reutilización está limitada al bucle que valora precios. El lector de filas visibles mantiene sus propias comprobaciones de permisos. El recuento fijo incluye esas comprobaciones y puede variar al aumentar el número de instrumentos. No se ha medido el tiempo de renderizado de la pantalla.
+
+## Revisión independiente y límites pendientes
+
+La revisión de `93a61a4` no encontró bloqueos. Confirmó el alcance local del diccionario, la propagación de conflictos y la prioridad de las correcciones. Quedan dos comportamientos previos para evaluar por separado.
+
+- Cuando faltan tipos de cambio locales, una lectura puede consultar al proveedor y persistir la conversión. Los fallos de conversión se pueden repetir por fecha. Medir llamadas externas antes de cambiar esta política.
+- Resumen compara el día de la corrección con el del precio. El lector del último precio compara la marca temporal completa. Antes de optimizar ese lector, caracterizar el caso de una corrección anterior a la hora del cierre en el mismo día.
+
+## Siguiente fase · una sola lectura de patrimonio
+
+La vista conserva tres GET. Con la misma fixture, sin crear una preferencia personal, se confirmaron 15 consultas de resumen, 15 de histórico y 6 de proyectos tanto con 1 como con 730 días, en ambas revisiones. Los seis JSON de control coincidieron. Las fuentes iniciales son ahorro, inversión manual e inmobiliario.
+
+| Perfil | SQL de los tres GET tras la fase 1 | Objetivo para dos GET en fase 2 |
+|---|---:|---:|
+| Fuentes predeterminadas | 36 | 21 |
+| Todas las fuentes, tres instrumentos en EUR | 214 | 110 |
+
+Los objetivos suponen una única ejecución del lector actual más la petición inmobiliaria independiente. Son previsiones pendientes de verificación. La fase 2 debe reducir las ejecuciones del cálculo de dos a una, conservar ambos contratos anteriores, comprobar que el fallo de proyectos no oculta el patrimonio y medir el tiempo hasta que la vista muestra los datos.
