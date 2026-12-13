@@ -15,3 +15,14 @@ Reducir el trabajo de base de datos al abrir Resumen sin modificar el patrimonio
 ## Registro
 
 1. Creada la rama desde la auditoría. El fallo conocido del contrato de cuentas de la prueba demo se registra por separado del coste de Resumen.
+2. Preparada la comparación con el lector original de `f96bb4c`. En la referencia se reproducen las 104 consultas con un día y las 365 con 30 días por instrumento. La implementación y las pruebas de regresión se desarrollan por separado.
+
+## Cómo repetir la medición
+
+Usar la [sonda de la auditoría](01-baseline.md#sonda-reproducible) con PostgreSQL 17 desechable y la misma fixture `api_context`. Para comparar revisiones, sustituir el ensayo simulado por el lector real de cada versión.
+
+1. Guardar el lector anterior en el directorio temporal con `git show f96bb4c:backend/apps/api/overview_queries.py > "$D/reference.py"`. Importar `reference` y `apps.api.overview_views` en la sonda. Para la ejecución de referencia sustituir con `monkeypatch` el símbolo `_overview_calculation` de `overview_views` por `reference._overview_calculation`. En la ejecución actual usar el código sin sustituciones.
+2. En cada ejecución preparar las tres series de 1, 30 y 730 días con el mismo cierre en EUR por instrumento y las siete fuentes activas. Ejecutar por separado los GET de `/api/summary` y `/api/net-worth-history`. Contar SQL con `connection.execute_wrapper` en una primera petición. Guardar temporalmente cada respuesta sintética y comparar el JSON completo entre revisiones.
+3. Medir cinco GET adicionales por combinación sin instrumentación SQL con `perf_counter` y calcular la mediana. Verificar que todas las respuestas coinciden con la inicial. Usar bases desechables independientes, la misma máquina y el mismo cliente autenticado. La prueba abarca Django, PostgreSQL y serialización. Excluye navegador, proxy y tráfico de Internet.
+
+El indicador de coste es la diferencia de sentencias entre series con igual número de instrumentos. No se fija un total SQL absoluto en CI porque los cambios de sesión o de visibilidad pueden alterar el coste fijo. Las conversiones en otras divisas y los propietarios adicionales se validan funcionalmente y quedan fuera de la cifra de rendimiento en EUR.
