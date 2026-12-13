@@ -30,3 +30,10 @@ También se abrió «Gestionar cuenta» antes de entregar el catálogo. En las t
 ## Alcance de la integración
 
 El catálogo pertenece a la vista montada. Cambiar de cuenta usa el mismo catálogo y recalcula el importador compatible. Al salir se descartan respuestas tardías. Las posiciones mantienen la validación previa de cuentas. Se conserva el orden de las solicitudes de rendimiento y detalle de cada vista para aislar el efecto de separar el catálogo. Paralelizar consultas a proveedores requiere medir antes su concurrencia.
+
+## Revisión independiente y casos límite
+
+La revisión no encontró bloqueos para mostrar posiciones. Sí señaló dos interacciones que se reprodujeron por separado.
+
+- En la primera implementación, al editar con el catálogo caído, elegir «Sin importador» eliminaba la opción original de la lista en las tres vistas. Se necesita conservar la opción de la cuenta guardada mientras se edita, aunque cambie la selección provisional.
+- En la referencia `63c741c`, al guardar un activo en Acciones o Cripto se podía solicitar su gráfico después de cambiar de cuenta. Para reproducirlo, se retuvo el rendimiento de la recarga posterior al guardado, se seleccionó otra cuenta y se liberó la respuesta anterior. En cada vista apareció una petición de gráfico del activo anterior. La recarga vigente debe tener la última palabra.
