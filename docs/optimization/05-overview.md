@@ -47,9 +47,11 @@ Comparación de `f96bb4c` con `93a61a4`. Cada fila representa dos rutas y tres i
 - **Equivalencia.** Coincidieron los seis JSON completos de referencia y todas sus repeticiones. La aplicación conserva los contratos públicos.
 - **Tiempo.** Con 730 días la mediana cayó un 98,29 % para el resumen y un 98,39 % para el histórico. El entorno local tuvo carga variable, incluida otra actividad de pruebas. Los tiempos sirven como referencia local. La cifra más reproducible es el número de consultas. La configuración inicial excluye los activos cotizados y queda fuera de esta mejora.
 
-### Control con un solo precio
+### Controles alternando versiones
 
 En la primera serie la mediana empeoró con un precio por instrumento. Para comprobar si el efecto se repetía, se alternó el orden de ambas versiones dentro de la misma base y proceso, con dos rondas de calentamiento y veinte medidas por versión y ruta. Resumen pasó de 140,1 a 155,4 ms e Histórico de 202,3 a 185,4 ms. Las dos rutas ejecutan el mismo cálculo y la variación tuvo signos opuestos. Con una sola cotización no hay trabajo repetido que eliminar. Se mantienen 104 consultas y no se atribuye al cambio una mejora de latencia en este escenario.
+
+Con 30 precios por instrumento se repitió el mismo control alternado de 20 medidas por ruta y versión. Resumen pasó de 758,8 a 219,5 ms (−71,1 %) e Histórico de 787,2 a 218,8 ms (−72,2 %). Los JSON coincidieron en todas las repeticiones.
 
 ### Alcance del ahorro
 
