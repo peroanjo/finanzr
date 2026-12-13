@@ -24,3 +24,9 @@ Se mide desde el inicio de la navegación hasta el primer fotograma en el que un
 Las 18 pruebas nuevas se ejecutaron primero con el código de referencia. Fallaron 15, cinco por vista. Además del bloqueo, al resolver el catálogo después de salir de la vista, el lector anterior iniciaba cinco solicitudes adicionales en Fondos y Cripto y seis en Acciones. El rechazo tardío tras salir ya se gestionaba sin solicitudes adicionales.
 
 En la primera integración se comprobó también el reintento en Chromium. Con el catálogo pendiente se eligió una cuenta con importador, se esperó la solicitud de rendimiento de esa cuenta y se devolvió un 503 al catálogo. Tras pulsar «Reintentar» se recuperó «Importar extracto» en las tres vistas. La única solicitud adicional fue `/api/importers`. Se conservaron la cuenta seleccionada, su identificador en la URL y el contenido de la fila. Esperar al rendimiento permite distinguir las solicitudes propias del cambio de cuenta de las del reintento.
+
+También se abrió «Gestionar cuenta» antes de entregar el catálogo. En las tres vistas el selector conservó el importador configurado durante la espera, tras el fallo y después de reintentar desde el diálogo. Al recuperarse había una sola opción para ese identificador. Se probó sin guardar cambios en la cuenta.
+
+## Alcance de la integración
+
+El catálogo pertenece a la vista montada. Cambiar de cuenta usa el mismo catálogo y recalcula el importador compatible. Al salir se descartan respuestas tardías. Las posiciones mantienen la validación previa de cuentas. Se conserva el orden de las solicitudes de rendimiento y detalle de cada vista para aislar el efecto de separar el catálogo. Paralelizar consultas a proveedores requiere medir antes su concurrencia.
