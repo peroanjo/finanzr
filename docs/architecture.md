@@ -4,6 +4,9 @@ Finanzr is a self-hosted application intended for one household or a small
 team. The public application uses Vue for the frontend, Django REST Framework
 for the API and PostgreSQL for operational data.
 
+The [technical audit](optimization/01-baseline.md) records the performance baseline,
+current bottlenecks, proposed architecture and staged optimization plan.
+
 ## Runtime components
 
 ```text
