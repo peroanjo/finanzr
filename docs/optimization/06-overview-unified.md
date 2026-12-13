@@ -21,6 +21,8 @@ El tiempo hasta mostrar el patrimonio se medirá por separado. Las peticiones an
 1. Confirmadas la rama y la referencia. Se separó la implementación del contrato Django de la adaptación de la vista Vue y se preparó la compilación anterior para comparar ambas versiones con los mismos datos sintéticos.
 2. La [vista de Django](../../backend/apps/api/overview_views.py) ya entrega las dos partes del resultado en una única llamada al lector. Se mantienen los GET de resumen e histórico y la exportación sigue invocando al lector directamente. La comparación de seis escenarios en PostgreSQL confirmó los objetivos SQL y la igualdad de las respuestas.
 
+3. La [vista Vue](../../frontend/src/views/OverviewView.vue) solicita el agregado y los proyectos en paralelo. Se añadió control de las recargas para que una petición antigua no sustituya la selección actual. La primera serie de navegación repetida alcanzó el límite de solicitudes de autenticación y se descartó. Para aislar la pantalla se reutilizó la respuesta de sesión sintética en el navegador de pruebas. Los GET de la vista siguen llegando a Django y PostgreSQL. Se mantuvo la configuración de la aplicación.
+
 ## Resultados de la API
 
 | Fuentes | Precios por instrumento | SQL antes | SQL ahora | Reducción | Bytes JSON antes y ahora |
@@ -36,6 +38,21 @@ En los seis casos la proyección pasó de dos ejecuciones a una. Se compararon e
 - Usar PostgreSQL 17 desechable y la fixture [api_context](../../backend/tests/conftest.py). Ejecutar cada combinación en una base de pruebas limpia, primero sin preferencia personal y luego con las siete fuentes. Replicar los tres cierres en EUR hacia atrás a intervalos diarios según la [sonda inicial](01-baseline.md#sonda-reproducible), con 1, 30 y 730 precios por instrumento.
 - En la misma combinación comparar dos grupos de GET mediante el cliente autenticado. El primero solicita `summary`, `net-worth-history` y `real-estate` bajo `/api/`. El segundo solicita `overview` y `real-estate`. Las rutas antiguas conservan el código de la fase 1.
 - Contar sentencias con `connection.execute_wrapper` y llamadas con `patch.object(overview_views, "_overview_calculation", wraps=overview_views._overview_calculation)`. Comprobar HTTP 200 y comparar el JSON de cada parte, incluidas las listas en orden. Sumar los tamaños de `response.content` en cada grupo.
+
+## Tiempo hasta mostrar el patrimonio
+
+| Perfil | Mediana anterior | Mediana nueva | Cambio | p95 anterior | p95 nuevo |
+|---|---:|---:|---:|---:|---:|
+| Fuentes predeterminadas | 67,2 ms | 61,1 ms | −9,1 % | 89,9 ms | 87,7 ms |
+| Todas las fuentes | 212,25 ms | 185,1 ms | −12,8 % | 240,9 ms | 237,9 ms |
+
+Se realizaron tres tandas con 30 cargas medidas por versión y perfil, tras dos de calentamiento en cada tanda. Se alternó el orden de las versiones en cada pareja de cargas. Los resultados agrupan 90 muestras por celda, con 730 cierres por instrumento y 360 navegaciones medidas en total. El percentil 95 corresponde a la posición 86 en orden creciente. En la primera tanda con todas las fuentes, el p95 subió de 245,4 a 253,5 ms. La pequeña diferencia agrupada del p95 es sensible a la variabilidad local.
+
+Se usó Chromium sin interfaz con Playwright, compilaciones de producción de Vite servidas desde archivos locales mediante interceptación de peticiones y Django en el servidor de pruebas con PostgreSQL 17. El navegador abrió `/app/` con una sesión sintética y la respuesta de `auth/me` previamente obtenida para ese usuario. En cada carga se verificaron las rutas solicitadas y el mismo importe visible por perfil. Un `MutationObserver` registró `performance.now()` desde la navegación hasta que `.overview-hero .net-worth` apareció con ancho positivo. Esta medida aproxima la disponibilidad del dato en el DOM. No mide la pintura final de los gráficos ni incluye un inicio de sesión o el proxy de producción.
+
+## Revisión y comprobaciones de interacción
+
+La revisión independiente confirmó la compatibilidad de las lecturas e identificó un fallo en la primera implementación. Cancelar cualquiera de las dos solicitudes sin cambiar de espacio dejaba la vista en estado de carga. Se reprodujo en Chromium inyectando una señal ya cancelada una vez en cada ruta. En un ensayo aparte se retuvo una de las dos peticiones y se seleccionó otro espacio sin activos. En ambos casos se anuló la solicitud antigua y solo apareció el total del espacio nuevo.
 
 ## Punto de partida para la fase 3 · último precio por instrumento
 
