@@ -16,6 +16,8 @@ El lector de precios actuales recupera todo el histórico SPOT para elegir en Py
 1. Confirmada la referencia y separadas la implementación del lector y la preparación de pruebas de regresión. El cambio se limita al último precio. Las series de Resumen, gráficos e históricos deben seguir leyendo las observaciones que necesitan.
 2. La referencia en PostgreSQL 17 confirmó 23 sentencias por GET con una serie de 1, 30 o 730 cierres. En el caso de diez fondos con 730 cierres por fondo se ejecutaron 50 sentencias y se crearon 7.300 objetos de proveedor para devolver diez resultados. El plan de referencia ordenaba y entregaba al proceso Django todas esas filas.
 
+3. [El lector](../../backend/apps/api/market_queries.py) ahora parte de los identificadores de instrumentos visibles, elimina duplicados antes de buscar el último precio y selecciona su clave primaria mediante una subconsulta limitada a una fila. La consulta exterior carga únicamente las cotizaciones seleccionadas y conserva el orden por instrumento. Las correcciones de cada espacio siguen pasando por el lector de permisos existente.
+
 ## Protocolo de comparación
 
 - Usar una instancia desechable de PostgreSQL 17 y la fixture [api_context](../../backend/tests/conftest.py). Replicar hacia atrás los cierres en EUR de un fondo, una acción y una criptomoneda a intervalos diarios. Sumar al cierre el número de días de antigüedad para comprobar que se elige el más reciente y no el máximo. Usar series de 1, 30 y 730 días. En el caso ampliado añadir nueve fondos visibles mediante `WorkspaceInstrument` con identificadores sintéticos y 730 cierres por fondo.
@@ -23,6 +25,33 @@ El lector de precios actuales recupera todo el histórico SPOT para elegir en Py
 - Tras `ANALYZE` sobre la tabla de precios, contar sentencias con `connection.execute_wrapper` y objetos de proveedor con la señal `post_init` de `MarketPrice`, conectada solo durante el GET. Ejecutar por separado `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` con el SQL y los parámetros de la consulta de proveedor. Distinguir las filas del resultado de las examinadas por el motor.
 - Alternar el orden de las versiones en cada pareja de GET. Descartar dos parejas de calentamiento. Medir con `perf_counter` y `process_time` en la misma petición. Calcular medianas de diez muestras por versión y clase, y cuatro por versión en el escenario de diez fondos. En otras tres peticiones por versión medir la mediana del pico de `tracemalloc` iniciándolo tras `gc.collect()` y deteniéndolo en cada repetición.
 - El cliente autenticado de Django incluye en el tiempo de respuesta el acceso a PostgreSQL y la serialización. La CPU corresponde al proceso Python y el pico de memoria a las asignaciones rastreadas por Python. Se excluyen navegador, proxy, CPU del servidor de base de datos y memoria residente total. Estas cifras son referencias locales con datos sintéticos.
+
+## Resultados por GET de precios
+
+Cada celda muestra la mediana anterior y la nueva. La columna de objetos cuenta instancias de proveedor creadas por el ORM. La memoria se expresa en KiB.
+
+| Clase | Días | Objetos | Latencia (ms) | CPU Python (ms) | Pico Python (KiB) |
+|---|---:|---:|---:|---:|---:|
+| Fondo | 1 | 1 → 1 | 22,88 → 24,05 | 9,00 → 8,99 | 160 → 197 |
+| Acción | 1 | 1 → 1 | 19,35 → 20,10 | 9,90 → 10,34 | 161 → 196 |
+| Cripto | 1 | 1 → 1 | 40,18 → 40,07 | 17,92 → 19,54 | 161 → 196 |
+| Fondo | 30 | 30 → 1 | 33,50 → 32,74 | 13,53 → 12,95 | 288 → 196 |
+| Acción | 30 | 30 → 1 | 35,13 → 30,93 | 15,79 → 13,95 | 279 → 196 |
+| Cripto | 30 | 30 → 1 | 27,11 → 25,20 | 17,61 → 15,79 | 279 → 196 |
+| Fondo | 730 | 730 → 1 | 47,85 → 29,40 | 28,16 → 11,06 | 3.394 → 197 |
+| Acción | 730 | 730 → 1 | 50,12 → 22,94 | 28,37 → 11,33 | 3.167 → 198 |
+| Cripto | 730 | 730 → 1 | 45,88 → 19,66 | 27,14 → 10,29 | 3.170 → 197 |
+| Diez fondos | 730 | 7.300 → 10 | 298,85 → 73,15 | 250,08 → 26,90 | 30.577 → 241 |
+
+Los GET mantuvieron las 23 sentencias con un instrumento de la clase solicitada y las 50 con diez fondos. La reducción se concentra en el volumen de filas y su transformación en objetos. Con un solo cierre el pico aumentó entre 35 y 37 KiB y la latencia de fondos y acciones subió aproximadamente un milisegundo. Con 30 cierres ya se redujo la memoria en las tres clases. La variabilidad de la máquina limita la precisión de las diferencias pequeñas.
+
+Se compararon 28 pares de respuestas completas con los mismos registros. Los tres escenarios de una serie por clase cubrieron precios y análisis de las tres clases, análisis de cartera y exportación. El escenario ampliado cubrió precios y análisis de fondos, análisis de cartera y exportación. No hubo diferencias en contenido ni en orden.
+
+## Planes SQL y límites
+
+PostgreSQL usó el índice existente de instrumento y fecha descendente y recuperó el precio elegido por clave primaria. En la consulta de proveedor de diez fondos, la raíz del plan pasó de 7.300 a 10 filas y los aciertos de bloques compartidos de 197 a 182 en la primera ejecución instrumentada. La selección por hora de cotización y luego hora de creación mantiene la regla anterior. Un empate exacto en ambas marcas entre dos fuentes continúa sin un tercer criterio. Una corrección manual gana en igualdad de marca temporal, incluso si es el único precio disponible para ese instrumento.
+
+Como control se añadieron cien movimientos de un mismo fondo. La subconsulta de precio se ejecutó dos veces en el plan observado, sin multiplicarse por los movimientos. Al añadir 730 precios diarios más recientes que el último SPOT, cada recorrido del índice descartó 730 filas antes de encontrar el precio válido. El resultado fue correcto y se materializó una única instancia, pero los aciertos de bloques del plan aumentaron de 242 a 259 frente a la referencia en ese escenario mixto. No se añadió un índice parcial sin evidencia de que esa distribución predomine en el uso real. No hay migraciones ni cambios de contrato.
 
 ## Punto de partida para la fase 4 · carga de inversiones
 
