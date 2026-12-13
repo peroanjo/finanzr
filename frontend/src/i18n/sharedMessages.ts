@@ -89,6 +89,13 @@ export const sharedMessages = defineMessageCatalog(
         activeImporter: "Active importer",
         localProcessing: "Local and private processing.",
       },
+      importerCatalog: {
+        loading: "Loading available importers…",
+        loadingAction: "Loading importer…",
+        unavailable: "Import unavailable",
+        loadError: "The importer catalog could not be loaded.",
+        retry: "Retry",
+      },
       candlestick: {
         rise: "Increase",
         fall: "Decrease",
@@ -306,6 +313,13 @@ export const sharedMessages = defineMessageCatalog(
         destinationAccount: "Cuenta de destino",
         activeImporter: "Importador activo",
         localProcessing: "Procesamiento local y privado.",
+      },
+      importerCatalog: {
+        loading: "Cargando importadores disponibles…",
+        loadingAction: "Cargando importador…",
+        unavailable: "Importación no disponible",
+        loadError: "No se pudo cargar el catálogo de importadores.",
+        retry: "Reintentar",
       },
       candlestick: {
         rise: "Subida",

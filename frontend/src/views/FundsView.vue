@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
 import type { AssetReturnMode } from "../components/AssetReturnToggle.vue";
@@ -10,6 +10,7 @@ import FundPerformancePanel, {
 } from "../components/funds/FundPerformancePanel.vue";
 import FundMovementsPanel from "../components/funds/FundMovementsPanel.vue";
 import FundPositionsPanel from "../components/funds/FundPositionsPanel.vue";
+import ImporterCatalogStatus from "../components/investments/ImporterCatalogStatus.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
 import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
@@ -33,7 +34,6 @@ import type {
   FundOrder,
   FundPosition,
   FundPrice,
-  ImporterCatalogItem,
   InvestmentPerformanceResponse,
   PriceFetchResponse,
 } from "../types/api";
@@ -42,6 +42,10 @@ import {
   useFundsPortfolio,
   type FundPositionSortKey,
 } from "../composables/useFundsPortfolio";
+import {
+  buildImporterOptions,
+  useImporterCatalog,
+} from "../composables/useImporterCatalog";
 import {
   instrumentById,
   instrumentCurrency,
@@ -54,7 +58,6 @@ import {
 const { t, n, d, locale } = useI18n();
 
 const accounts = ref<FundAccount[]>([]);
-const importerCatalog = ref<ImporterCatalogItem[]>([]);
 const positions = ref<FundPosition[]>([]);
 const orders = ref<FundOrder[]>([]);
 const reportedRealizedPnl = ref(0);
@@ -173,14 +176,25 @@ const selectedAccountRow = computed(
     accounts.value.find((item) => String(item.id) === selectedAccount.value) ??
     null,
 );
-const compatibleImporters = computed(() =>
-  importerCatalog.value.filter((item) => item.target === "fund_orders"),
+const {
+  compatibleImporters,
+  loading: importerCatalogLoading,
+  error: importerCatalogError,
+  load: loadImporterCatalog,
+} = useImporterCatalog("fund_orders", () =>
+  t("shared.importerCatalog.loadError"),
 );
 const selectedImporter = computed(
   () =>
     compatibleImporters.value.find(
       (item) => item.slug === selectedAccountRow.value?.importer_slug,
     ) ?? null,
+);
+const accountImporterOptions = computed(() =>
+  buildImporterOptions(
+    compatibleImporters.value,
+    accountDialogMode.value === "edit" ? selectedAccountRow.value : null,
+  ),
 );
 const selectedAccountLabel = computed(() =>
   selectedAccount.value === "all"
@@ -449,13 +463,9 @@ async function loadDashboard(showLoading = true) {
   if (showLoading) loading.value = true;
   error.value = "";
   try {
-    const [nextAccounts, nextImporterCatalog] = await Promise.all([
-      api<FundAccount[]>("/fund-accounts"),
-      api<ImporterCatalogItem[]>("/importers"),
-    ]);
+    const nextAccounts = await api<FundAccount[]>("/fund-accounts");
     if (generation !== dashboardGeneration) return;
     accounts.value = nextAccounts;
-    importerCatalog.value = nextImporterCatalog;
     if (
       selectedAccount.value !== "all" &&
       !accounts.value.some((item) => String(item.id) === selectedAccount.value)
@@ -895,7 +905,16 @@ function openEditMovement(order: FundOrder) {
   movementEditor.value?.openEdit(order);
 }
 
-onMounted(loadDashboard);
+function loadView() {
+  void loadImporterCatalog();
+  void loadDashboard();
+}
+onMounted(loadView);
+onBeforeUnmount(() => {
+  dashboardGeneration += 1;
+  performanceRequestGeneration += 1;
+  fundChartRequestGeneration += 1;
+});
 </script>
 
 <template>
@@ -915,7 +934,7 @@ onMounted(loadDashboard);
         <strong>{{ t("funds.errors.load") }}</strong>
         <p>{{ error }}</p>
       </div>
-      <button type="button" @click="loadDashboard()">
+      <button type="button" @click="loadView()">
         {{ t("funds.actions.retry") }}
       </button>
     </div>
@@ -927,10 +946,13 @@ onMounted(loadDashboard);
         :selected-account-label="selectedAccountLabel"
         :labels="accountBarLabels"
         :import-config="importConfig"
+        :importer-catalog-loading="importerCatalogLoading"
+        :importer-catalog-error="importerCatalogError"
         @change-account="changeAccount"
         @open-account-dialog="openAccountDialog"
         @open-account-editor="openEditAccountDialog"
         @imported="loadDashboard"
+        @retry-importers="loadImporterCatalog"
       />
 
       <InvestmentOverview
@@ -1257,7 +1279,16 @@ onMounted(loadDashboard);
             </label>
             <label>
               <span>{{ t("funds.accounts.importer") }}</span>
-              <select v-model="accountImporter" required>
+              <select
+                v-model="accountImporter"
+                :aria-busy="importerCatalogLoading"
+                :aria-describedby="
+                  importerCatalogLoading || importerCatalogError
+                    ? 'catalog-status'
+                    : undefined
+                "
+                required
+              >
                 <option value="" disabled>
                   {{ t("funds.accounts.chooseImporter") }}
                 </option>
@@ -1265,15 +1296,20 @@ onMounted(loadDashboard);
                   {{ t("funds.accounts.noImporter") }}
                 </option>
                 <option
-                  v-for="item in compatibleImporters"
+                  v-for="item in accountImporterOptions"
                   :key="item.slug"
                   :value="item.slug"
                 >
-                  {{ item.display_name }}
+                  {{ item.label }}
                 </option>
               </select>
             </label>
           </div>
+          <ImporterCatalogStatus
+            :loading="importerCatalogLoading"
+            :error="importerCatalogError"
+            @retry="loadImporterCatalog"
+          />
           <p v-if="accountError" class="fund-dialog-error" role="alert">
             {{ accountError }}
           </p>

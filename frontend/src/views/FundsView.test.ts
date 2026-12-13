@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import ImportStatementDialog from "../components/ImportStatementDialog.vue";
 import { fundsMessages } from "../i18n/fundsMessages";
 import { applyLocale, applyReportingCurrency, registerMessages } from "../i18n";
+import { defineImporterCatalogResilienceTests } from "../test/importerCatalogResilience";
 import type { FundAnalysisResponse, FundPosition } from "../types/api";
 import FundsView from "./FundsView.vue";
 
@@ -16,12 +17,9 @@ vi.stubGlobal("localStorage", {
   setItem: (key: string, value: string) => storage.set(key, value),
 });
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
   api: vi.fn(),
-  json: (method: string, body: unknown) => ({
-    method,
-    body: JSON.stringify(body),
-  }),
 }));
 vi.mock("../components/FundPerformanceChart.vue", () => ({
   default: {
@@ -1634,5 +1632,26 @@ describe("FundsView", () => {
     );
     expect(window.location.search).toBe(`?account=${accountThreeId}`);
     expect(wrapper.get(".fund-account-copy").text()).toContain("Nueva cartera");
+  });
+
+  defineImporterCatalogResilienceTests({
+    view: FundsView,
+    apiMock,
+    basePath: "/app/fondos",
+    accountOneId,
+    accountTwoId,
+    secondAccountName: "Cartera Indexada",
+    importer: fundImporter,
+    importEndpointFor: (accountId) => `/account-imports/funds/${accountId}`,
+    primaryPositionName: "Fondo global",
+    accountOneOnlyPositionName: "Test fund 0",
+    expectedPositionCount: positions.length,
+    secondAccountPositionName: "Fondo cuenta dos",
+    expectedSecondAccountPositionCount: accountTwoPositions.length,
+    movementTypeSelector: 'select[aria-label="Filtrar por tipo"]',
+    movementFilterValue: "out",
+    expectedFilteredMovementCount: 1,
+    accountDialogSelector:
+      'dialog[aria-labelledby="fund-account-dialog-title"]',
   });
 });

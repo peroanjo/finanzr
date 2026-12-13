@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
 import AssetEditorDialog from "../components/AssetEditorDialog.vue";
@@ -9,6 +9,7 @@ import CryptoPositionsPanel, {
 } from "../components/crypto/CryptoPositionsPanel.vue";
 import CryptoMovementsPanel from "../components/crypto/CryptoMovementsPanel.vue";
 import FundPerformanceChart from "../components/FundPerformanceChart.vue";
+import ImporterCatalogStatus from "../components/investments/ImporterCatalogStatus.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
 import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
@@ -23,6 +24,10 @@ import {
   useCryptoPortfolio,
   type CryptoPositionSortKey as PositionSortKey,
 } from "../composables/useCryptoPortfolio";
+import {
+  buildImporterOptions,
+  useImporterCatalog,
+} from "../composables/useImporterCatalog";
 import type {
   MovementDeleteHandle,
   MovementEditorHandle,
@@ -175,7 +180,6 @@ const orders = ref<CryptoOrder[]>([]);
 const instruments = ref<CryptoInstrument[]>([]);
 const prices = ref<CryptoPrice[]>([]);
 const accounts = ref<CryptoAccount[]>([]);
-const importerCatalog = ref<ImporterCatalogItem[]>([]);
 const performance = ref<InvestmentPerformanceResponse | null>(null);
 const chart = ref<CryptoChartResponse | null>(null);
 const selectedAccount = ref(
@@ -217,7 +221,6 @@ const chartCalendarDialog = ref<HTMLDialogElement>();
 let dashboardGeneration = 0;
 let performanceRequestGeneration = 0;
 let chartRequestGeneration = 0;
-let assetSaveGeneration = 0;
 
 const customStart = ref(cryptoPreferences.customStart);
 const customEnd = ref(cryptoPreferences.customEnd);
@@ -347,14 +350,25 @@ const selectedAccountRow = computed(
     accounts.value.find((item) => String(item.id) === selectedAccount.value) ??
     null,
 );
-const compatibleImporters = computed(() =>
-  importerCatalog.value.filter((item) => item.target === "crypto_orders"),
+const {
+  compatibleImporters,
+  loading: importerCatalogLoading,
+  error: importerCatalogError,
+  load: loadImporterCatalog,
+} = useImporterCatalog("crypto_orders", () =>
+  t("shared.importerCatalog.loadError"),
 );
 const selectedImporter = computed(
   () =>
     compatibleImporters.value.find(
       (item) => item.slug === selectedAccountRow.value?.importer_slug,
     ) ?? null,
+);
+const accountImporterOptions = computed(() =>
+  buildImporterOptions(
+    compatibleImporters.value,
+    accountDialogMode.value === "edit" ? selectedAccountRow.value : null,
+  ),
 );
 const displayedRange = computed(() => {
   const points = performancePoints.value;
@@ -543,13 +557,9 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
   if (showLoading) loading.value = true;
   error.value = "";
   try {
-    const [nextAccounts, nextImporters] = await Promise.all([
-      api<CryptoAccount[]>("/crypto-accounts"),
-      api<ImporterCatalogItem[]>("/importers"),
-    ]);
+    const nextAccounts = await api<CryptoAccount[]>("/crypto-accounts");
     if (generation !== dashboardGeneration) return;
     accounts.value = nextAccounts;
-    importerCatalog.value = nextImporters;
     if (
       selectedAccount.value !== "all" &&
       !accounts.value.some((item) => String(item.id) === selectedAccount.value)
@@ -588,6 +598,7 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
     await loadPerformance(generation);
     if (loadSelectedChart && selectedInstrumentId.value)
       await loadChart(generation);
+    return generation;
   }
 }
 
@@ -958,16 +969,24 @@ async function refreshPrices() {
 }
 
 async function handleAssetSaved(asset: EditableAsset) {
-  const generation = ++assetSaveGeneration;
   const targetInstrumentId = asset.id;
   if (targetInstrumentId) selectedInstrumentId.value = targetInstrumentId;
-  await loadDashboard(true, false);
-  if (generation !== assetSaveGeneration || !targetInstrumentId) return;
+  const generation = await loadDashboard(true, false);
+  if (generation !== dashboardGeneration || !targetInstrumentId) return;
   selectedInstrumentId.value = targetInstrumentId;
   await loadChart();
 }
 
-onMounted(loadDashboard);
+function loadView() {
+  void loadImporterCatalog();
+  void loadDashboard();
+}
+onMounted(loadView);
+onBeforeUnmount(() => {
+  dashboardGeneration += 1;
+  performanceRequestGeneration += 1;
+  chartRequestGeneration += 1;
+});
 </script>
 
 <template>
@@ -988,7 +1007,7 @@ onMounted(loadDashboard);
         <strong>{{ t("crypto.errors.loadTitle") }}</strong>
         <p>{{ error }}</p>
       </div>
-      <button type="button" @click="loadDashboard()">
+      <button type="button" @click="loadView()">
         {{ t("crypto.actions.retry") }}
       </button>
     </div>
@@ -1000,10 +1019,13 @@ onMounted(loadDashboard);
         :selected-account-label="selectedAccountLabel"
         :labels="accountBarLabels"
         :import-config="importConfig"
+        :importer-catalog-loading="importerCatalogLoading"
+        :importer-catalog-error="importerCatalogError"
         @change-account="changeAccount"
         @open-account-dialog="openAccountDialog"
         @open-account-editor="openEditAccountDialog"
         @imported="loadDashboard"
+        @retry-importers="loadImporterCatalog"
       />
       <InvestmentOverview
         :top-positions="normalizedTopPositions"
@@ -1345,7 +1367,16 @@ onMounted(loadDashboard);
             </label>
             <label class="importer-field">
               <span>{{ t("crypto.accounts.importer") }}</span>
-              <select v-model="accountImporter" required>
+              <select
+                v-model="accountImporter"
+                :aria-busy="importerCatalogLoading"
+                :aria-describedby="
+                  importerCatalogLoading || importerCatalogError
+                    ? 'catalog-status'
+                    : undefined
+                "
+                required
+              >
                 <option value="" disabled>
                   {{ t("crypto.accounts.chooseImporter") }}
                 </option>
@@ -1353,15 +1384,20 @@ onMounted(loadDashboard);
                   {{ t("crypto.accounts.noImporter") }}
                 </option>
                 <option
-                  v-for="item in compatibleImporters"
+                  v-for="item in accountImporterOptions"
                   :key="item.slug"
                   :value="item.slug"
                 >
-                  {{ item.display_name }}
+                  {{ item.label }}
                 </option>
               </select>
             </label>
           </div>
+          <ImporterCatalogStatus
+            :loading="importerCatalogLoading"
+            :error="importerCatalogError"
+            @retry="loadImporterCatalog"
+          />
           <p class="account-dialog-note">
             {{ t("crypto.accounts.importerNote") }}
           </p>
