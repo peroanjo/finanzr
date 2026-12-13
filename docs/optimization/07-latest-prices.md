@@ -61,6 +61,14 @@ Como control se añadieron cien movimientos de un mismo fondo. La subconsulta de
 
 La revisión de `9d533d9` no encontró bloqueos. Confirmó la visibilidad por espacio, el orden, la prioridad de correcciones y la compatibilidad con los dos motores. Identificó como límites el empate exacto y los históricos mixtos descritos arriba. Se amplió [la prueba de cotizaciones compartidas](../../backend/tests/test_shared_workspaces.py) con dos días de precios y tipos de cambio. El cierre antiguo es mayor que el reciente. La comprobación vincula el importe convertido a cada UUID de instrumento para detectar también un cruce de tipos entre propietarios.
 
+## Cierre de la fase 3
+
+Se cumplió el objetivo de cargar como máximo una cotización de proveedor por instrumento visible con SPOT. Los 28 pares de respuestas coincidieron y el número de consultas se mantuvo estable. La mejora medida afecta a precios actuales y a los consumidores de ese lector. El cálculo histórico del Resumen sigue usando su propia serie.
+
+Las [siete pruebas HTTP](../../backend/tests/test_latest_market_prices.py) pasaron con el lector nuevo. Al sustituir únicamente el selector por el de `1a7eca7`, las seis pruebas de precios y análisis detectaron la creación de objetos sobrantes. El caso sin cotizaciones SPOT pasó con ambas versiones. Las pruebas cubren visibilidad, orden, fechas, correcciones manuales y conversión con tipos locales.
+
+En PostgreSQL 17 pasaron 334 pruebas de backend y en SQLite pasaron 332 con dos omitidas. En ambos motores persistió el mismo fallo previo en [la prueba de datos de demostración](../../backend/tests/test_demo_seed.py#L49), que comprueba las claves de las cuentas de inversión. Pasaron también las 24 pruebas de dominio y las 322 de frontend, la compilación de producción, Ruff y la comprobación de tipos de los tres archivos Python modificados.
+
 ## Punto de partida para la fase 4 · carga de inversiones
 
 Se probó en Chromium la compilación de producción con una sesión sintética y PostgreSQL desechable. Se retuvo la respuesta de `/api/importers` al abrir Fondos, Acciones y Cripto. Con las cuentas ya cargadas, ninguna vista inició el análisis de posiciones mientras el catálogo estaba pendiente. Al devolver un HTTP 503 simulado del catálogo, las tres mostraron error y ninguna solicitó las posiciones. Con el catálogo disponible las tres iniciaron el análisis. Las llamadas a proveedores externos se sustituyeron por respuestas locales de prueba.
