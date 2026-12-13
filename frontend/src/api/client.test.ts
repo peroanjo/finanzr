@@ -108,6 +108,154 @@ describe("workspace request isolation", () => {
     );
     await rejected;
   });
+
+  it("translates a fetch AbortError into WorkspaceContextChangedError on workspace switch", async () => {
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(
+              new DOMException("The operation was aborted.", "AbortError"),
+            );
+          });
+        }),
+    );
+    const { api, setWorkspaceContext } = await import("./client");
+    setWorkspaceContext("synthetic-private");
+    const pending = api("/savings/accounts");
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "WorkspaceContextChangedError",
+    });
+    setWorkspaceContext("synthetic-shared");
+    await assertion;
+  });
+
+  it("preserves an ordinary fetch AbortError when the workspace does not change", async () => {
+    vi.mocked(fetch).mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(
+              new DOMException("The operation was aborted.", "AbortError"),
+            );
+          });
+        }),
+    );
+    const { api, setWorkspaceContext } = await import("./client");
+    setWorkspaceContext("synthetic-private");
+    const callerController = new AbortController();
+    const pending = api("/savings/accounts", {
+      signal: callerController.signal,
+    });
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    callerController.abort();
+    await assertion;
+  });
+
+  it("preserves fetch errors on unscoped auth paths even if the workspace changes", async () => {
+    let rejectFetch!: (reason?: unknown) => void;
+    vi.mocked(fetch).mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectFetch = reject;
+        }),
+    );
+    const { api, setWorkspaceContext } = await import("./client");
+    setWorkspaceContext("synthetic-private");
+    const pending = api("/auth/logout");
+    const assertion = expect(pending).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    setWorkspaceContext("synthetic-shared");
+    rejectFetch(new DOMException("The operation was aborted.", "AbortError"));
+    await assertion;
+  });
+
+  it("translates body parsing errors to WorkspaceContextChangedError only after a workspace switch", async () => {
+    vi.mocked(fetch).mockImplementation(async (_url, init) => {
+      return {
+        ok: true,
+        status: 200,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(
+                new DOMException("The operation was aborted.", "AbortError"),
+              );
+            });
+          }),
+      } as unknown as Response;
+    });
+    const { api, setWorkspaceContext } = await import("./client");
+    setWorkspaceContext("synthetic-private");
+    const switched = api("/savings/accounts");
+    const switchedAssertion = expect(switched).rejects.toMatchObject({
+      name: "WorkspaceContextChangedError",
+    });
+    await Promise.resolve();
+    setWorkspaceContext("synthetic-shared");
+    await switchedAssertion;
+
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.reject(
+          new DOMException("The operation was aborted.", "AbortError"),
+        ),
+    } as unknown as Response);
+    await expect(api("/savings/accounts")).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+
+  it("translates HTTP error body processing to WorkspaceContextChangedError after a workspace switch", async () => {
+    let resolveErrorBody!: (value: unknown) => void;
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      json: () =>
+        new Promise((resolve) => {
+          resolveErrorBody = resolve;
+        }),
+    } as unknown as Response);
+    const { api, setWorkspaceContext } = await import("./client");
+    setWorkspaceContext("synthetic-private");
+    const resolvedDuringSwitch = api("/savings/accounts");
+    const resolvedAssertion = expect(
+      resolvedDuringSwitch,
+    ).rejects.toMatchObject({
+      name: "WorkspaceContextChangedError",
+    });
+    await Promise.resolve();
+    setWorkspaceContext("synthetic-shared");
+    resolveErrorBody({ detail: "Server failed" });
+    await resolvedAssertion;
+
+    vi.mocked(fetch).mockImplementationOnce(async (_url, init) => {
+      return {
+        ok: false,
+        status: 500,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(
+                new DOMException("The operation was aborted.", "AbortError"),
+              );
+            });
+          }),
+      } as unknown as Response;
+    });
+    const abortedDuringSwitch = api("/savings/accounts");
+    const abortedAssertion = expect(abortedDuringSwitch).rejects.toMatchObject({
+      name: "WorkspaceContextChangedError",
+    });
+    await Promise.resolve();
+    setWorkspaceContext("synthetic-third");
+    await abortedAssertion;
+  });
 });
 
 describe("workspace-bound session responses", () => {

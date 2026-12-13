@@ -95,6 +95,10 @@ export interface NetWorthPoint {
   source_totals?: Partial<Record<SummarySourceKey, number>>;
   source_contributions?: Partial<Record<SummarySourceKey, number>>;
 }
+export interface OverviewResponse {
+  summary: Summary;
+  history: NetWorthPoint[];
+}
 export interface RealEstateInvestment {
   id: string;
   name: string;
