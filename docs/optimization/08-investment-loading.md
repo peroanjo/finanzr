@@ -37,3 +37,62 @@ La revisión no encontró bloqueos para mostrar posiciones. Sí señaló dos int
 
 - En la primera implementación, al editar con el catálogo caído, elegir «Sin importador» eliminaba la opción original de la lista en las tres vistas. Se necesita conservar la opción de la cuenta guardada mientras se edita, aunque cambie la selección provisional.
 - En la referencia `63c741c`, al guardar un activo en Acciones o Cripto se podía solicitar su gráfico después de cambiar de cuenta. Para reproducirlo, se retuvo el rendimiento de la recarga posterior al guardado, se seleccionó otra cuenta y se liberó la respuesta anterior. En cada vista apareció una petición de gráfico del activo anterior. La recarga vigente debe tener la última palabra.
+
+Ambos casos se corrigieron en `7b88a21`. El selector conserva la opción del importador guardado mientras se edita, aunque cambie la elección provisional o falle el catálogo. Acciones y Cripto descartan la petición de gráfico si otra recarga ha tomado el relevo. Las cinco pruebas nuevas fallaron antes de las correcciones y pasan después. La lógica común quedó en [useImporterCatalog.ts](../../frontend/src/composables/useImporterCatalog.ts), [ImporterCatalogStatus.vue](../../frontend/src/components/investments/ImporterCatalogStatus.vue) y una [batería de pruebas compartida](../../frontend/src/test/importerCatalogResilience.ts) que ejecutan las tres vistas.
+
+## Resultados en Chromium
+
+Compilación de producción de `7b88a21` frente a `63c741c`. Cada celda muestra la mediana anterior y la nueva desde el inicio de la navegación hasta la primera fila visible. Se descarta la primera apertura de cada serie como calentamiento.
+
+| Vista | Catálogo +800 ms (6 + 6) | Catálogo 503 | Sin retraso (20 + 20) |
+|---|---:|---:|---:|
+| Fondos | 943,5 → 130,5 ms (−86,2 %) | sin posiciones → 118 ms | 112,0 → 112,0 ms |
+| Acciones | 967,0 → 136,5 ms (−85,9 %) | sin posiciones → 129 ms | 126,0 → 128,0 ms |
+| Cripto | 936,0 → 126,0 ms (−86,5 %) | sin posiciones → 113 ms | 112,0 → 111,5 ms |
+
+| KPI | Referencia | Fase 4 | Objetivo |
+|---|---:|---:|---:|
+| Vistas con posiciones antes de recibir el catálogo lento | 0/3 | **3/3** | 3/3 |
+| Aperturas con la fila visible antes de entregar el catálogo | 0/21 | **21/21** | — |
+| Vistas con posiciones si el catálogo devuelve 503 | 0/3 | **3/3** | 3/3 |
+| Solicitudes por apertura (Fondos/Acciones/Cripto) | 8/9/8 | **8/9/8** (mismo conjunto) | Sin duplicados |
+| Solicitudes por apertura con catálogo 503 | 3 (sin análisis) | **8/9/8** | Análisis solicitado |
+| Solicitudes al salir antes del catálogo | 5–6 | **0** | 0 |
+| Solicitudes al reintentar el catálogo | — | **1** (`/api/importers`) | Solo catálogo |
+
+Sin retraso añadido no hay diferencia apreciable. Los tiempos se agrupan en fotogramas de unos 16,7 ms, por lo que los 2 ms de Acciones están por debajo de la resolución de la medida. En la primera serie sin retraso, con otras pruebas en paralelo, Fondos mostró 9,5 ms más. La repetición aislada con 20 parejas alternadas por vista no lo confirmó. El contenido de la fila y el conjunto de solicitudes coincidieron en las 126 aperturas de esa serie y en las 90 de la serie con catálogo lento y fallido.
+
+## Validación
+
+| Comprobación | Resultado |
+|---|---:|
+| Vitest | 345/345 (322 en la fase 3) |
+| `vue-tsc`, ESLint y Prettier | Correctos |
+| Compilación de producción | Correcta |
+| Chromium: reintento y diálogo de cuenta en las tres vistas | 9/9 |
+| Backend y dominio | Sin cambios en esta fase |
+
+Los fragmentos de las vistas pesan 58,6 kB en Fondos, 41,5 kB en Acciones y 43,5 kB en Cripto sin comprimir. No hay migraciones ni cambios de API.
+
+## Revisión final
+
+Una revisión independiente de `7b88a21` concluyó sin hallazgos. Confirmó la conservación del importador guardado durante la edición, el descarte de recargas superadas tras guardar un activo, una sola petición de catálogo por vista montada, la ausencia de escrituras tras desmontar y el reinicio del estado al cambiar de espacio. También comprobó los textos en español e inglés, los roles accesibles del aviso y el reintento, y la devolución del foco al selector.
+
+## Cierre de la fase 4
+
+Se cumplieron los tres criterios de aceptación. Las tres vistas muestran posiciones sin esperar al catálogo y mantienen el análisis si este falla. El reintento afecta solo a la importación. La mejora es perceptible cuando el catálogo es lento o falla. Con un catálogo rápido el tiempo de apertura no cambia, porque el cuello de botella era la dependencia y no el trabajo de las vistas. Además se corrigió un problema previo de gráficos solicitados tras cambiar de cuenta.
+
+Persisten fuera de alcance el fallo previo de la prueba de datos demo y la carga secuencial de rendimiento y detalle en Acciones y Cripto. Paralelizarla requiere medir antes la concurrencia contra proveedores.
+
+## Punto de partida para la fase 5 · peso del arranque
+
+En la compilación de `7b88a21`, `index.html` carga de entrada 160,8 kB de aplicación y 132,3 kB del fragmento `vue-i18n`, 293,1 kB de JavaScript sin comprimir y 93,5 kB con gzip. A esto se suman 53,3 kB de CSS. Los catálogos de español e inglés de todas las vistas viajan en el fragmento de entrada, aunque solo se usa un idioma. El fragmento de gráficos ocupa 190,4 kB y se comparte con varias vistas.
+
+| KPI propuesto | Referencia | Objetivo inicial |
+|---|---:|---:|
+| JavaScript de entrada (gzip) | 93,5 kB | −20 % o más |
+| Catálogos de idioma no usados en la entrada | 1 | 0 |
+| Claves sin traducir en ambos idiomas | 0 | 0 |
+| Tiempo hasta la primera pantalla útil en Chromium | Por medir | Sin empeorar |
+
+La fase 5 medirá antes qué carga cada ruta en frío y en caliente en ambos idiomas, y después evaluará cargar bajo demanda el idioma inactivo, los mensajes por vista, la versión de `vue-i18n` sin compilador y los gráficos.

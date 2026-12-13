@@ -10,7 +10,7 @@ Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [medicion
 | 1 | A1. Resolver el ámbito una vez por instrumento y lectura | Alto medido en históricos con activos cotizados | Bajo | Alto | 0 |
 | 2 | A2. Entregar resumen e histórico juntos | Eliminar una de dos ejecuciones, incluso con fuentes iniciales | Medio | Alto | 1 para comparar aisladamente |
 | 3 | A3. Seleccionar el último precio en origen | Menos filas materializadas con históricos largos | Medio | Alto | 0 y planes SQL |
-| 4 | A4. Aislar cargas auxiliares y controlar respuestas tardías | Posiciones disponibles antes ante catálogo lento | Medio | Medio | 0 y pruebas de interacción |
+| 4 | A4. Aislar cargas auxiliares y controlar respuestas tardías | Medido: −86 % hasta ver posiciones con catálogo lento y 3/3 vistas operativas con catálogo caído ([fase 4](08-investment-loading.md)) | Medio | Medio | 0 y pruebas de interacción |
 | 5 | A5. Medir carga diferida de traducciones y gráficos | Potencial reducción del arranque | Medio | Bajo | Trazas de navegación |
 | 6 | A2–A5. Simplificar series mensuales, cartera, schemas e importación | Mantenimiento y CPU según perfil | Alto | Alto | Perfil posterior y casos de referencia |
 
