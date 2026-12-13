@@ -19,3 +19,20 @@ El tiempo hasta mostrar el patrimonio se medirá por separado. Las peticiones an
 ## Registro de trabajo
 
 1. Confirmadas la rama y la referencia. Se separó la implementación del contrato Django de la adaptación de la vista Vue y se preparó la compilación anterior para comparar ambas versiones con los mismos datos sintéticos.
+2. La [vista de Django](../../backend/apps/api/overview_views.py) ya entrega las dos partes del resultado en una única llamada al lector. Se mantienen los GET de resumen e histórico y la exportación sigue invocando al lector directamente. La comparación de seis escenarios en PostgreSQL confirmó los objetivos SQL y la igualdad de las respuestas.
+
+## Resultados de la API
+
+| Fuentes | Precios por instrumento | SQL antes | SQL ahora | Reducción | Bytes JSON antes y ahora |
+|---|---|---:|---:|---:|---:|
+| Predeterminadas | 1, 30 o 730 | 36 | 21 | 41,67 % | 1.428 → 1.451 |
+| Todas | 1 o 30 | 214 | 110 | 48,60 % | 1.600 → 1.623 |
+| Todas | 730 | 214 | 110 | 48,60 % | 11.173 → 11.196 |
+
+En los seis casos la proyección pasó de dos ejecuciones a una. Se compararon el resumen completo, la serie histórica y los proyectos con sus equivalentes en las rutas anteriores. Coincidieron todos. El objeto que agrupa los dos resultados añade 23 bytes al cuerpo JSON sin comprimir. Estas cifras excluyen cabeceras, compresión y la restauración de sesión.
+
+### Reproducción
+
+- Usar PostgreSQL 17 desechable y la fixture [api_context](../../backend/tests/conftest.py). Ejecutar cada combinación en una base de pruebas limpia, primero sin preferencia personal y luego con las siete fuentes. Replicar los tres cierres en EUR hacia atrás a intervalos diarios según la [sonda inicial](01-baseline.md#sonda-reproducible), con 1, 30 y 730 precios por instrumento.
+- En la misma combinación comparar dos grupos de GET mediante el cliente autenticado. El primero solicita `summary`, `net-worth-history` y `real-estate` bajo `/api/`. El segundo solicita `overview` y `real-estate`. Las rutas antiguas conservan el código de la fase 1.
+- Contar sentencias con `connection.execute_wrapper` y llamadas con `patch.object(overview_views, "_overview_calculation", wraps=overview_views._overview_calculation)`. Comprobar HTTP 200 y comparar el JSON de cada parte, incluidas las listas en orden. Sumar los tamaños de `response.content` en cada grupo.
