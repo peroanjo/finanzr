@@ -66,3 +66,32 @@ Se desactivaron la API heredada y los componentes y directivas globales de `vue-
 | Divisas | 164.341 | 136.825 | 16,7 % | 4 → 3 |
 
 Cada ruta incluye la entrada y sus dependencias al abrirla directamente con caché vacía. Las filas no se suman. Los tamaños fueron iguales en español e inglés. Al recargar las diez rutas con caché válida, ambas versiones reutilizaron todo el JavaScript. Esta comparación usa Node 26.5.0, Python 3.12.13 y zlib 1.2.12.
+
+## Tiempo hasta el primer contenido útil
+
+Se alternó el orden de las dos versiones en 30 parejas por ruta e idioma. Cada apertura en frío se siguió de una recarga con caché. Se registraron 720 navegaciones. Los valores son milisegundos de mediana y percentil 95 por el método del rango más próximo. Los tiempos se toman en el primer fotograma que cumple la condición de visibilidad, con la variación propia del refresco de pantalla.
+
+| Ruta e idioma | Frío, mediana | Frío, p95 | Recarga, mediana | Recarga, p95 |
+|---|---:|---:|---:|---:|
+| Acceso ES | 32,8 → 31,4 | 35,0 → 32,9 | 26,3 → 27,4 | 27,6 → 30,0 |
+| Acceso EN | 33,0 → 31,6 | 34,2 → 32,2 | 26,6 → 26,8 | 28,9 → 28,7 |
+| Resumen ES | 65,1 → 67,8 | 77,2 → 70,1 | 60,5 → 26,8 | 62,1 → 27,6 |
+| Resumen EN | 65,5 → 68,2 | 71,6 → 71,2 | 61,0 → 26,9 | 63,2 → 29,2 |
+| Fondos ES | 74,9 → 73,5 | 78,4 → 89,5 | 31,8 → 29,1 | 43,2 → 34,3 |
+| Fondos EN | 77,5 → 74,3 | 96,1 → 88,2 | 35,2 → 29,7 | 44,2 → 31,2 |
+
+En local, Resumen en frío tardó 2,7 ms más en ambos idiomas. Su p95 bajó y la recarga fue más rápida en esta serie. En Fondos el p95 en frío subió 11,1 ms en español y bajó 7,9 ms en inglés. No se puede afirmar que todas las aperturas sean más rápidas. Estas diferencias se volverán a contrastar si cambia el reparto de módulos.
+
+En 15 recorridos internos por versión e idioma, el primer clic desde Resumen a Fondos pasó de 87,6 a 56,1 ms en español y de 87,0 a 45,3 ms en inglés. Esa transición descarga 6.047 bytes más, de 26.405 a 32.452. El total de ambas pantallas baja de 196.148 a 175.057 bytes. Volver a Resumen y repetir la visita a Fondos no descargó más JavaScript. La segunda entrada a Fondos pasó de 15,4 a 15,1 ms en español y de 17,0 a 16,3 ms en inglés.
+
+## Control con red limitada
+
+En Chromium se simularon 5 Mb/s de bajada, 2 Mb/s de subida y 50 ms de latencia. Se ejecutaron seis parejas por ruta e idioma, tanto en frío como con caché. Es una comprobación de sensibilidad a la red local simulada, con una muestra menor que la serie principal.
+
+| Mediana en frío (ms) | Español | Inglés |
+|---|---:|---:|
+| Acceso | 459,4 → 409,9 | 465,0 → 432,9 |
+| Resumen | 657,9 → 614,9 | 675,4 → 617,8 |
+| Fondos | 767,6 → 727,3 | 774,7 → 744,4 |
+
+La reducción en frío fue de 30,3 a 57,6 ms en estas seis combinaciones. En caliente la variación de medianas fue de −6,6 a +4,6 ms. En Fondos, 40 ms después de aparecer la fila aún podía cambiar el texto de la página mientras se resolvía la petición posterior de rendimiento. Se repitieron tres parejas por idioma y condición, conservando el instante de medición de la fila y leyendo el texto tras 450 ms. Todas las huellas de texto coincidieron al estabilizarse la vista.
