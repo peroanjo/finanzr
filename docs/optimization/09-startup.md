@@ -46,3 +46,23 @@ Se hicieron compilaciones exploratorias sobre `f7531f7` con Vite y gzip de nivel
 Con el registro por vista, antes de ajustar las opciones de compilación, la entrada pasó de 93.507 a 66.287 bytes de JavaScript con gzip. En la primera apertura de Resumen, contando también los módulos dinámicos, pasó de 169.743 a 144.904 bytes. El navegador solicitó seis módulos en lugar de cinco en esta ruta, por lo que también hay que medir el tiempo de apertura.
 
 Se compararon los catálogos de `f7531f7` con los nuevos módulos, aplanando los objetos por idioma y clave completa. Las 3.200 cadenas coincidieron sin conflictos. En Chromium se comparó el texto visible de cada ruta mediante una huella SHA-256 en las dos condiciones de caché y los dos idiomas. Las 40 comparaciones coincidieron. Las 18 comprobaciones adicionales tras alternar el idioma en Configuración también coincidieron.
+
+## Resultado de la compilación con la API de composición
+
+Se desactivaron la API heredada y los componentes y directivas globales de `vue-i18n`. Finanzr utiliza `useI18n()` y `legacy: false`. Si una vista pasa a usar componentes como `i18n-t` o la directiva `v-t`, habrá que revisar estas opciones. Los dos ajustes ahorran otros 2.303 bytes comprimidos. Se mantienen los textos dinámicos, la interpolación y los formatos de fechas e importes.
+
+| JavaScript con gzip | Referencia (B) | Fase 5 (B) | Ahorro | Módulos antes → después |
+|---|---:|---:|---:|---:|
+| Entrada HTML | 93.507 | 63.984 | 31,6 % | 2 → 1 |
+| Acceso | 96.181 | 67.752 | 29,6 % | 3 → 2 |
+| Resumen | 169.743 | 142.605 | 16,0 % | 5 → 6 |
+| Fondos | 184.967 | 161.491 | 12,7 % | 5 → 4 |
+| Acciones | 187.133 | 163.872 | 12,4 % | 6 → 5 |
+| Cripto | 187.827 | 164.539 | 12,4 % | 6 → 5 |
+| Ahorro | 170.766 | 143.732 | 15,8 % | 6 → 6 |
+| Inversiones manuales | 170.987 | 144.080 | 15,7 % | 6 → 6 |
+| Cartera | 164.322 | 137.468 | 16,3 % | 4 → 4 |
+| Inmobiliario | 98.610 | 71.050 | 27,9 % | 3 → 2 |
+| Divisas | 164.341 | 136.825 | 16,7 % | 4 → 3 |
+
+Cada ruta incluye la entrada y sus dependencias al abrirla directamente con caché vacía. Las filas no se suman. Los tamaños fueron iguales en español e inglés. Al recargar las diez rutas con caché válida, ambas versiones reutilizaron todo el JavaScript. Esta comparación usa Node 26.5.0, Python 3.12.13 y zlib 1.2.12.
