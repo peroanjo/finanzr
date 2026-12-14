@@ -108,3 +108,7 @@ La reducción en frío fue de 30,3 a 57,6 ms en estas seis combinaciones. En cal
 Empezar por perfilar la [reconstrucción mensual](../../backend/apps/api/overview_queries.py) de Resumen y el [análisis de cartera](../../backend/apps/api/analysis_views.py). La auditoría inicial identificó barridos repetidos por mes y por cuenta. Falta medir cuánto pesan después de las fases 1 a 3. Variar por separado meses de historial, movimientos y número de cuentas, manteniendo fijas las otras dimensiones y las respuestas de mercado.
 
 Registrar mediana, p95, CPU de Python, memoria máxima asignada, sentencias SQL y filas procesadas. Elegir primero el recorrido que más contribuya al tiempo total. Conservar solo cambios con mejora medible y paridad exacta de importes, series, divisas, preferencias y visibilidad por espacio. Introducir cada cambio de cálculo de forma aislada y con revisión independiente.
+
+## Comprobaciones automáticas
+
+Las [pruebas de catálogos](../../frontend/src/i18n/messages.test.ts) descubren los 22 módulos por nombre de archivo. Comprueban las claves de inglés y español y que una clave compartida tenga el mismo texto en todos los módulos de un idioma. Así el orden de apertura de las vistas no determina qué traducción aparece. En una copia temporal se modificó solo la etiqueta inglesa `workspace.private` de un catálogo. Falló la comprobación de solapamiento en inglés e identificó ambos módulos. Las 25 pruebas pasaron con los textos del repositorio.

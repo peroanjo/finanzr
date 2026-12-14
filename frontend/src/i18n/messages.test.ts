@@ -1,35 +1,62 @@
 import { describe, expect, it } from "vitest";
-import { coreMessages } from "./coreMessages";
-import { cryptoMessages } from "./cryptoMessages";
-import { fundsMessages } from "./fundsMessages";
-import { stocksMessages } from "./stocksMessages";
-import { viewMessagesA } from "./viewMessagesA";
-import { realEstateMessages } from "./realEstateMessages";
-import { sharedMessages } from "./sharedMessages";
-import { apiMessages } from "./apiMessages";
+import { SUPPORTED_LOCALES, type MessageCatalog } from "./index";
 
-function keys(value: unknown, prefix = ""): string[] {
-  if (!value || typeof value !== "object") return [prefix];
+const catalogModules = import.meta.glob<Record<string, MessageCatalog>>(
+  ["./*Messages*.ts", "!./*.test.ts"],
+  { eager: true },
+);
+
+const catalogs = Object.entries(catalogModules)
+  .sort(([a], [b]) => a.localeCompare(b))
+  .flatMap(([, mod]) => Object.entries(mod));
+
+function flattenEntries(value: unknown, prefix = ""): Array<[string, unknown]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return [[prefix, value]];
+  }
   return Object.entries(value).flatMap(([key, child]) =>
-    keys(child, prefix ? `${prefix}.${key}` : key),
+    flattenEntries(child, prefix ? `${prefix}.${key}` : key),
   );
 }
 
 describe("translation catalogs", () => {
-  for (const [name, catalog] of Object.entries({
-    coreMessages,
-    viewMessagesA,
-    realEstateMessages,
-    fundsMessages,
-    stocksMessages,
-    cryptoMessages,
-    sharedMessages,
-    apiMessages,
-  })) {
+  it("discovers message catalog modules", () => {
+    expect(catalogs.length).toBeGreaterThan(0);
+  });
+
+  for (const [name, catalog] of catalogs) {
     it(`${name} uses English as its source and has a complete Spanish translation`, () => {
-      const englishSourceKeys = keys(catalog.en).sort();
+      const englishSourceKeys = flattenEntries(catalog.en)
+        .map(([key]) => key)
+        .sort();
       expect(Object.keys(catalog)[0]).toBe("en");
-      expect(keys(catalog["es-ES"]).sort()).toEqual(englishSourceKeys);
+      expect(
+        flattenEntries(catalog["es-ES"])
+          .map(([key]) => key)
+          .sort(),
+      ).toEqual(englishSourceKeys);
+    });
+  }
+
+  for (const locale of SUPPORTED_LOCALES) {
+    it(`keeps overlapping ${locale} keys identical across catalogs`, () => {
+      const seen = new Map<string, { catalog: string; value: unknown }>();
+      const conflicts: string[] = [];
+
+      for (const [name, catalog] of catalogs) {
+        for (const [key, value] of flattenEntries(catalog[locale])) {
+          const existing = seen.get(key);
+          if (!existing) {
+            seen.set(key, { catalog: name, value });
+          } else if (existing.value !== value) {
+            conflicts.push(
+              `${key}: ${existing.catalog}=${JSON.stringify(existing.value)} vs ${name}=${JSON.stringify(value)}`,
+            );
+          }
+        }
+      }
+
+      expect(conflicts).toEqual([]);
     });
   }
 });
