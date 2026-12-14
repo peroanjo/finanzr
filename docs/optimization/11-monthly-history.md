@@ -29,3 +29,11 @@ Con 600 compras y una cuenta, Resumen procesó 3.900 filas en doce meses y 36.30
 La sonda anterior contaba entradas al cálculo de posiciones. La nueva cuenta aplicaciones reales de una operación al estado de la posición. Para comprobar que son comparables, se ejecutó el recorrido anterior con el acumulador ya extraído, antes de optimizar los cierres. En los siete escenarios y ambas rutas coincidieron los recuentos de filas, SQL, bytes y huellas con el método anterior. En PostgreSQL las dos pruebas de coste fallaron en esa versión intermedia. Detectaron 36.300 aplicaciones en lugar de 600 sin ajustes y 15 en lugar de 5 para un segundo instrumento sin desdoblamientos.
 
 La serie adicional para aislar la variabilidad local alterna el orden de las dos versiones en una misma base de pruebas. Tras calentar ambas rutas de cálculo, se toman 21 parejas por escenario. Se compara el cuerpo completo de cada respuesta con el primero. El tiempo de APIClient incluye Django y la conexión local a PostgreSQL, sin navegador ni red exterior.
+
+## Primer recorrido incremental
+
+La API prepara los movimientos y sus aportaciones por mes en una sola pasada. La nueva función de dominio recibe los datos ya filtrados y convertidos a la divisa del espacio. El estado de cada instrumento empieza vacío en cada lectura. Al llegar un nuevo ajuste de acciones se parte de las operaciones originales del instrumento, respetando el orden de los ajustes que emplea la calculadora puntual.
+
+En la primera implementación, 30 historiales sintéticos de seis instrumentos coincidieron con la versión anterior en las tres series internas y en la respuesta HTTP completa. Otro control de dominio con cien semillas, tres clases y ocho cortes por combinación dio 2.400 valoraciones idénticas. La comprobación de PostgreSQL con 2.400 movimientos por clase conservó las tres huellas completas. Se repetirán estos controles tras simplificar el recorrido.
+
+Se eliminó una rama de compatibilidad que repetía la lógica anterior si se sustituía la calculadora en pruebas. La prueba de proyección debe observar la interfaz real del dominio. Así las pruebas y la aplicación ejecutan el mismo recorrido.
