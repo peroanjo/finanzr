@@ -52,3 +52,57 @@ Ejecutar en cada revisión desde la raíz con las dependencias de desarrollo ins
 ```
 
 El segundo comando corresponde a la fase 7. Para reproducir el control sin ajustes en la revisión anterior, eliminar los desdoblamientos de la base de pruebas tras sembrar el escenario de 120 meses. La opción `MEASURE_HISTORY_RUNS=1` permite comprobar recuentos sin una serie de tiempos. Las pruebas automáticas aplican límites al número de movimientos procesados y verifican los cierres sin imponer tiempos dependientes de la máquina.
+
+## Resultado de la fase 7
+
+La [valoración mensual](../../finanzr/domain/traded_history.py) agrupa compras, ventas y ajustes por el primer cierre observado al que pertenecen. Aplica las operaciones del mes en orden cronológico estable. Cuando hay un desdoblamiento, recalcula únicamente el activo afectado, con las filas y el orden de ajustes originales. Los fondos conservan la calculadora de coste medio y reutilizan el último resultado cuando no cambian precios ni movimientos.
+
+Se detectó una diferencia de precisión al simplificar la suma de las posiciones. En Python 3.12, sumar mediante `sum()` puede dar un resultado distinto de la suma secuencial original. Por ejemplo, 0,01 + 0,02 + 0,005 puede redondearse a 0,03 o a 0,04 según el método. Se mantuvo la suma secuencial. Las pruebas de dominio fijan el resultado exacto en las tres clases, así como la diferencia entre un precio cero y la ausencia de precio.
+
+### Medición por parejas en PostgreSQL
+
+Una cuenta, 600 compras, 21 parejas por escenario. La referencia es `91ef61d` y la comparación usa el recorrido simplificado de `eb2bd83`. El ajuste de la fábrica es anterior a todas las compras en el caso de doce meses. La columna de ahorro se refiere a la mediana. Todas las respuestas de cada pareja coincidieron byte a byte.
+
+| Meses | Ajuste incluido | Mediana (ms) | p95 (ms) | CPU mediana (ms) | Ahorro |
+|---:|---|---:|---:|---:|---:|
+| 12 | Sí | 70,02 → 58,71 | 94,65 → 87,09 | 46,54 → 40,67 | 16,2 % |
+| 120 | Sí | 134,25 → 69,55 | 169,25 → 94,28 | 105,70 → 41,91 | 48,2 % |
+| 120 | No | 142,97 → 93,13 | 173,35 → 105,27 | 97,13 → 41,46 | 34,9 % |
+
+Con 120 meses, la CPU de la versión optimizada se situó alrededor de 42 ms en ambos escenarios. La latencia local varió entre series. No se debe deducir que añadir un desdoblamiento acelere el cálculo. El recuento de operaciones permite distinguir el trabajo adicional de la variabilidad del entorno.
+
+### Comparación por clase de activo
+
+2.400 movimientos en 120 meses, once lecturas por versión y clase. La última columna mide el ahorro de CPU. Los recuentos SQL y las huellas SHA-256 completas se conservaron.
+
+| Clase | SQL | Mediana (ms) | CPU mediana (ms) | Ahorro CPU |
+|---|---:|---:|---:|---:|
+| Fondos | 33 | 377,07 → 281,15 | 315,03 → 220,83 | 29,9 % |
+| Acciones | 41 | 442,21 → 206,37 | 365,01 → 139,66 | 61,7 % |
+| Cripto | 33 | 376,56 → 187,05 | 321,88 → 133,59 | 58,5 % |
+
+### Sonda completa de la versión final
+
+Resultados de `beca62f` contra `91ef61d`. En esta serie cada versión se ejecuta por separado. P indica proveedor vinculado y D indica que la fábrica conserva el desdoblamiento. El valor 1 significa sí. La columna SQL es igual en ambas revisiones. La memoria se expresa en MB decimales y los tiempos en ms.
+
+| Cuentas | Meses | Compras | P | D | SQL | Operaciones procesadas | Mediana | p95 | CPU mediana | Pico MB |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 12 | 600 | 0 | 1 | 41 | 3900 → 600 | 100,68 → 90,38 | 119,35 → 113,80 | 49,44 → 43,98 | 5,83 → 5,56 |
+| 12 | 12 | 600 | 0 | 1 | 41 | 3900 → 600 | 101,75 → 97,36 | 119,20 → 121,65 | 49,27 → 45,46 | 5,83 → 5,55 |
+| 1 | 120 | 600 | 0 | 1 | 41 | 36300 → 1080 | 145,99 → 86,20 | 166,59 → 105,61 | 98,74 → 45,09 | 5,89 → 5,81 |
+| 1 | 12 | 120 | 0 | 1 | 41 | 780 → 120 | 48,97 → 49,88 | 65,36 → 68,76 | 24,79 → 25,28 | 1,26 → 1,22 |
+| 1 | 12 | 12 | 1 | 1 | 42 | 78 → 12 | 54,33 → 68,30 | 70,81 → 80,20 | 24,42 → 35,92 | 0,26 → 0,26 |
+| 1 | 12 | 120 | 1 | 1 | 42 | 780 → 120 | 68,76 → 68,95 | 75,38 → 76,28 | 34,09 → 32,82 | 1,27 → 1,23 |
+| 1 | 120 | 600 | 0 | 0 | 40 | 36300 → 600 | 147,22 → 86,17 | 166,59 → 112,78 | 94,41 → 44,13 | 5,86 → 5,56 |
+
+Se cumple el objetivo de una aplicación por compra sin ajustes. De las 36.300 aplicaciones anteriores quedan 600 sin desdoblamiento (−98,3 %) y 1.080 con él (−97,0 %). Las 480 aplicaciones adicionales corresponden a las compras de los 96 meses anteriores al ajuste. Los demás activos no se vuelven a procesar. En las catorce respuestas de Resumen y Cartera se mantuvieron SQL, tamaño y prefijo de doce caracteres hexadecimales de SHA-256. En Cartera se mantuvo el número de operaciones procesadas.
+
+Con doce cuentas, el p95 de la sonda subió 2,45 ms aunque la mediana mejoró. Al alternar versiones, la mediana pasó de 97,63 a 91,45 ms y el p95 de 120,69 a 115,02 ms. El coste fijo del ORM y la variabilidad local pesan más en historiales cortos. La serie separada de doce compras con proveedor aumentó de 54,33 a 68,30 ms.
+
+En las 21 parejas adicionales de doce compras con proveedor, la mediana apenas varió (60,38 → 59,76 ms) y el p95 empeoró (73,70 → 97,73 ms). Con 120 compras, las medianas de las parejas fueron 66,89 → 64,72 ms con proveedor y 65,42 → 61,48 ms sin él. Los resultados justifican el cambio por el ahorro en historiales largos. No acreditan una mejora general de latencia en historiales cortos.
+
+## Validación y siguiente fase
+
+La revisión independiente final no encontró bloqueos. Se repitieron las 2.400 valoraciones mensuales, 500 comparaciones de posiciones puntuales y 30 historiales mixtos sin diferencias. Pasaron 26 pruebas unitarias, Ruff, formato y el análisis de tipos de los módulos afectados. PostgreSQL registró 342 pruebas de backend superadas y el [fallo previo de datos de demostración](../../backend/tests/test_demo_seed.py#L49), reproducido en la referencia. Las pruebas nuevas preparan las preferencias directamente para no consumir la cuota compartida de escrituras de sesión.
+
+**Fase 8 propuesta · coste medio de fondos.** En el control de 2.400 movimientos, los fondos consumen 220,83 ms de CPU frente a 139,66 ms en acciones y 133,59 ms en cripto. Antes de sustituir la reconstrucción de fondos, medir por separado la selección de movimientos y la valoración por ISIN. Explorar la reutilización del coste de los fondos sin movimientos nuevos, con controles de liquidación fuera de orden, traspasos, reaperturas, umbral de participaciones y orden de suma. Mantener la calculadora vigente como referencia hasta demostrar paridad.
