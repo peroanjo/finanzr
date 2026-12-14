@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from apps.accounts.models import Account
@@ -19,6 +20,7 @@ from apps.workspaces.models import Workspace
 from rest_framework.test import APIClient
 
 from finanzr.domain.stocks import calculate_stock_positions
+from finanzr.domain.traded_history import monthly_traded_values
 
 
 @pytest.mark.django_db
@@ -258,19 +260,8 @@ def test_overview_passes_identifierless_split_to_stock_calculator(
         ratio=Decimal("2"),
         source="synthetic-overview-blank",
     )
-    projected: list[list[dict[str, Any]]] = []
-
-    def capture_overview(
-        _rows: Any, _prices: Any, splits: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        projected.append(splits)
-        return []
-
-    monkeypatch.setattr(
-        overview_queries,
-        "calculate_stock_positions",
-        capture_overview,
-    )
+    spy = MagicMock(wraps=monthly_traded_values)
+    monkeypatch.setattr(overview_queries, "monthly_traded_values", spy)
     monkeypatch.setattr(
         overview_queries,
         "effective_summary_sources",
@@ -284,7 +275,15 @@ def test_overview_passes_identifierless_split_to_stock_calculator(
     response = client.get("/api/net-worth-history")
 
     assert response.status_code == 200
-    assert projected == [[{"isin": "", "fecha": "2026-02-01", "ratio": 2.0}]]
+    spy.assert_called_once()
+    assert spy.call_args.kwargs["kind"] == "stock"
+    assert spy.call_args.kwargs["ordered_months"] == ["2026-03"]
+    assert spy.call_args.kwargs["split_rows"] == [{"isin": "", "fecha": "2026-02-01", "ratio": 2.0}]
+    history = response.json()
+    assert len(history) == 1
+    assert history[0]["fecha"] == "2026-03"
+    assert history[0]["total"] == 20.0
+    assert history[0]["source_totals"]["stocks"] == 20.0
 
 
 @pytest.mark.django_db

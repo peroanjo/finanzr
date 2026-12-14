@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 from typing import Any, cast
 from uuid import UUID
@@ -41,11 +42,9 @@ from apps.market_data.models import (
 from apps.transactions.models import Transaction
 from apps.users.models import User
 from apps.workspaces.models import Workspace
-from finanzr.domain.crypto import calculate_crypto_positions
-from finanzr.domain.funds import calculate_fund_positions
 from finanzr.domain.net_worth import current_total, monthly_history
 from finanzr.domain.real_estate import live_capital
-from finanzr.domain.stocks import calculate_stock_positions
+from finanzr.domain.traded_history import monthly_traded_values
 
 
 def _market_close_in_base(
@@ -202,24 +201,34 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
             return item.settlement_date
         return item.trade_date
 
-    transaction_rows = []
-    for item in valid_transactions:
-        row = _transaction_calculation_row(item)
-        row["importe_base"] = number(base_amounts[item.pk])
-        transaction_rows.append(row)
+    transaction_rows: list[dict[str, Any]] = []
     months = set(prices_by_month)
-    months.update(effective_date(item).isoformat()[:7] for item in valid_transactions)
+    contributions_by_month: dict[str, float] = defaultdict(float)
+    for item in valid_transactions:
+        item_month = effective_date(item).isoformat()[:7]
+        months.add(item_month)
+        amount = number(base_amounts[item.pk])
+        row = _transaction_calculation_row(item)
+        row["importe_base"] = amount
+        transaction_rows.append(row)
+        if item.is_saveback:
+            continue
+        if item.cash_flow_type == Transaction.CashFlowType.CONTRIBUTION:
+            contributions_by_month[item_month] += amount
+        elif item.cash_flow_type == Transaction.CashFlowType.WITHDRAWAL:
+            contributions_by_month[item_month] -= amount
+        elif item.operation_type == Transaction.OperationType.BUY:
+            contributions_by_month[item_month] += amount
+        elif item.operation_type == Transaction.OperationType.SELL:
+            contributions_by_month[item_month] -= amount
     if not months:
         return []
 
-    fund_map = (
-        {
-            instrument_calculation_row(item)["isin"]: instrument_calculation_row(item)
-            for item in instruments
-        }
-        if kind == "fund"
-        else {}
-    )
+    fund_map: dict[str, dict[str, Any]] = {}
+    if kind == "fund":
+        for instrument in instruments:
+            instrument_row = instrument_calculation_row(instrument)
+            fund_map[instrument_row["isin"]] = instrument_row
     split_rows: list[StockSplitCalculationRow] = (
         stock_split_calculation_rows(
             visible_market_rows(request, StockSplit)
@@ -231,79 +240,27 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
         else []
     )
     ordered_months = sorted(months)
-    result: list[dict[str, Any]] = []
-    for month in ordered_months:
-        month_end = date.fromisoformat(f"{month}-01")
-        if month_end.month == 12:
-            month_end = date(month_end.year, 12, 31)
-        else:
-            month_end = date(month_end.year, month_end.month + 1, 1) - timedelta(days=1)
-        prices_as_of: dict[str, Decimal] = {}
-        for price_month in ordered_months:
-            if price_month > month:
-                break
-            prices_as_of.update(
-                {key: value for key, (_date, value) in prices_by_month.get(price_month, {}).items()}
-            )
-        rows_as_of = [
-            row
-            for row in transaction_rows
-            if str(
-                (
-                    row.get("fecha_liquidacion")
-                    if kind == "fund" and row.get("fecha_liquidacion")
-                    else row.get("fecha_operacion")
-                )
-                or ""
-            )[:10]
-            <= month_end.isoformat()
-        ]
-        if kind == "fund":
-            positions = calculate_fund_positions(rows_as_of, fund_map, prices_as_of)
-        elif kind == "stock":
-            positions = calculate_stock_positions(
-                rows_as_of,
-                prices_as_of,
-                [item for item in split_rows if item["fecha"] <= month_end.isoformat()],
-            )
-        else:
-            positions = calculate_crypto_positions(rows_as_of, prices_as_of)
-        # A missing close is not a zero valuation.  Keep the open position at
-        # its base cost until a valid close (or FX conversion) is available;
-        # this is conservative and avoids manufacturing a P&L loss.
-        value = 0.0
-        for position in positions:
-            marked_value = position.get("valor_actual")
-            if marked_value not in (None, ""):
-                value += number(marked_value)
-            elif kind == "fund":
-                value += number(position.get("total_invertido"))
-            else:
-                value += number(position.get("coste_total"))
-        contribution = 0.0
-        for item in valid_transactions:
-            if effective_date(item).isoformat()[:7] != month:
-                continue
-            amount = number(base_amounts[item.pk])
-            if item.is_saveback:
-                continue
-            if item.cash_flow_type == Transaction.CashFlowType.CONTRIBUTION:
-                contribution += amount
-            elif item.cash_flow_type == Transaction.CashFlowType.WITHDRAWAL:
-                contribution -= amount
-            elif item.operation_type == Transaction.OperationType.BUY:
-                contribution += amount
-            elif item.operation_type == Transaction.OperationType.SELL:
-                contribution -= amount
-        result.append(
-            {
-                "fecha": month,
-                "cuenta_id": f"summary:{kind}",
-                "valor": value,
-                "aporte": contribution,
-            }
-        )
-    return result
+    monthly_prices = {
+        month: {key: value for key, (_date, value) in values.items()}
+        for month, values in prices_by_month.items()
+    }
+    monthly_values = monthly_traded_values(
+        kind=kind,
+        ordered_months=ordered_months,
+        transaction_rows=transaction_rows,
+        prices_by_month=monthly_prices,
+        fund_map=fund_map,
+        split_rows=split_rows,
+    )
+    return [
+        {
+            "fecha": month,
+            "cuenta_id": f"summary:{kind}",
+            "valor": value,
+            "aporte": contributions_by_month.get(month, 0.0),
+        }
+        for month, value in zip(ordered_months, monthly_values, strict=True)
+    ]
 
 
 def _summary_snapshot_row(snapshot: AccountSnapshot) -> dict[str, Any]:
