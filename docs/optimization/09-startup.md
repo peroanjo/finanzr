@@ -32,3 +32,17 @@ python3 scripts/measure_frontend_entry.py
 ```
 
 Para comparar otra compilación se puede pasar como argumento el directorio que contiene su `index.html`. Usar las mismas versiones de Node, Python y zlib para comparar tamaños pequeños. El medidor cuenta cada archivo local de entrada una sola vez. La referencia incluye 46.285 bytes comprimidos de la aplicación y 47.222 del fragmento compartido que Vite denomina `vue-i18n`. El nombre del archivo no identifica el peso exclusivo de la biblioteca de traducción. Para medir también las importaciones dinámicas hace falta abrir cada ruta.
+
+## Alternativas evaluadas
+
+Se hicieron compilaciones exploratorias sobre `f7531f7` con Vite y gzip de nivel 6. Estas cifras orientan la selección de variantes y se comparan solo entre sí. Para los KPI finales se usa el nivel 9 del medidor.
+
+- Separar solo el idioma redujo la entrada de 93,57 a 81,83 kB. Tras dividir los mensajes por ruta en el prototipo, separar además el idioma ahorraba otros 1,32 kB (69,44 a 68,12 kB). Se mantienen ambos idiomas de las secciones visitadas. Así la preferencia devuelta por la sesión y el cambio manual pueden aplicarse sin esperar a otra descarga y se conserva la traducción inglesa de respaldo. El objetivo inicial de cero idiomas inactivos en la entrada queda sin cumplir.
+- Usar únicamente el alias de ejecución de `vue-i18n` no redujo el paquete. La precompilación a árboles de sintaxis y la retirada del compilador apenas ahorraron 0,98 kB con todos los mensajes. Se conserva el compilador estándar. Deshabilitar la API heredada y la instalación de componentes globales no usados ahorró unos 2,5 kB en la prueba aislada.
+- Aplazar solo la variación mensual ahorró 2,82 kB en el conjunto estático de Resumen. Aplazar también la línea del patrimonio lo redujo de 169,95 a 100,03 kB, pero esa cuenta excluye la descarga dinámica necesaria para pintar la gráfica visible. No se contabiliza como ahorro efectivo. Se conserva la carga actual de gráficos para evitar añadir una dependencia tras recibir el patrimonio.
+
+## Comprobación intermedia por ruta
+
+Con el registro por vista, antes de ajustar las opciones de compilación, la entrada pasó de 93.507 a 66.287 bytes de JavaScript con gzip. En la primera apertura de Resumen, contando también los módulos dinámicos, pasó de 169.743 a 144.904 bytes. El navegador solicitó seis módulos en lugar de cinco en esta ruta, por lo que también hay que medir el tiempo de apertura.
+
+Se compararon los catálogos de `f7531f7` con los nuevos módulos, aplanando los objetos por idioma y clave completa. Las 3.200 cadenas coincidieron sin conflictos. En Chromium se comparó el texto visible de cada ruta mediante una huella SHA-256 en las dos condiciones de caché y los dos idiomas. Las 40 comparaciones coincidieron. Las 18 comprobaciones adicionales tras alternar el idioma en Configuración también coincidieron.
