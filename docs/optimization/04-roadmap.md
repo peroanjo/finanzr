@@ -2,7 +2,7 @@
 
 [Mediciones](01-baseline.md) · [Hallazgos](02-current-architecture.md) · [Arquitectura propuesta](03-target-architecture.md)
 
-Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [mediciones de la fase 2](06-overview-unified.md), [selección de precios de la fase 3](07-latest-prices.md), [carga de inversiones de la fase 4](08-investment-loading.md) y [arranque de la fase 5](09-startup.md). Las prioridades son una propuesta. Esfuerzo bajo equivale a un cambio local, medio a varios módulos y alto a un cambio transversal. El riesgo refleja el coste de una regresión. El impacto se estima salvo donde hay medición explícita.
+Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [mediciones de la fase 2](06-overview-unified.md), [selección de precios de la fase 3](07-latest-prices.md), [carga de inversiones de la fase 4](08-investment-loading.md), [arranque de la fase 5](09-startup.md) y [perfil de la fase 6](10-history.md). Las prioridades son una propuesta. Esfuerzo bajo equivale a un cambio local, medio a varios módulos y alto a un cambio transversal. El riesgo refleja el coste de una regresión. El impacto se estima salvo donde hay medición explícita.
 
 | Orden | Entrega | Impacto | Esfuerzo | Riesgo | Depende de |
 |---|---|---|---|---|---|
@@ -12,7 +12,7 @@ Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [medicion
 | 3 | A3. Seleccionar el último precio en origen | Menos filas materializadas con históricos largos | Medio | Alto | 0 y planes SQL |
 | 4 | A4. Aislar cargas auxiliares y controlar respuestas tardías | Medido: −86 % hasta ver posiciones con catálogo lento y 3/3 vistas operativas con catálogo caído ([fase 4](08-investment-loading.md)) | Medio | Medio | 0 y pruebas de interacción |
 | 5 | A5. Medir carga diferida de traducciones y gráficos | −31,6 % de JavaScript inicial con gzip y −16,0 % al abrir Resumen ([fase 5](09-startup.md)) | Medio | Bajo | Trazas de navegación |
-| 6 | A2–A5. Simplificar series mensuales, cartera, schemas e importación | Mantenimiento y CPU según perfil | Alto | Alto | Perfil posterior y casos de referencia |
+| 6 | Medir series mensuales y Cartera. Reducir lecturas repetidas por cuenta | [Perfil en PostgreSQL](10-history.md) | Medio | Alto | Casos de referencia y revisión independiente |
 
 ## Primera entrega propuesta
 
