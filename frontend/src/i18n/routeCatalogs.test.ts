@@ -1,21 +1,22 @@
 import { flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SupportedLocale } from "./index";
+import type { SupportedLocale as Locale } from "./index";
+
+const noop = () => {};
 
 vi.mock("chart.js", () => {
   const names =
     "ArcElement BarController BarElement CategoryScale DoughnutController Filler Legend LineController LineElement LinearScale PointElement ScatterController Tooltip";
   class Chart {
-    static register() {}
-    destroy() {}
-    update() {}
+    static register = noop;
+    destroy = noop;
+    update = noop;
   }
   return { ...Object.fromEntries(names.split(" ").map((n) => [n, {}])), Chart };
 });
 
-const LOCALES: readonly SupportedLocale[] = ["es-ES", "en"];
-const noop = () => {};
+const LOCALES: readonly Locale[] = ["es-ES", "en"];
 
 function createStorage(initial: Record<string, string> = {}) {
   const store = new Map(Object.entries(initial));
@@ -27,19 +28,14 @@ function createStorage(initial: Record<string, string> = {}) {
   };
 }
 
-function minimalApiPayload(
-  path: string,
-  multiWs: boolean,
-  language: SupportedLocale,
-): unknown {
+function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
   if (path === "/auth/me") {
-    const ws = (id: string, name: string, shared: boolean) => ({
+    const ws = (id: string, name: string, is_shared: boolean) => ({
       id,
       name,
-      is_personal: !shared,
-      is_shared: shared,
+      is_personal: !is_shared,
+      is_shared,
       base_currency: "EUR",
-      role: shared ? "editor" : "owner",
     });
     return {
       id: "u1",
@@ -55,14 +51,15 @@ function minimalApiPayload(
     };
   }
   if (path === "/overview") {
-    const z =
-      "total_savings total_investments total_real_estate net_worth total_interest";
-    const summary = {
-      ...Object.fromEntries(z.split(" ").map((k) => [k, 0])),
-      summary_sources: [],
-      source_breakdown: [],
+    const zeros = Object.fromEntries(
+      "total_savings total_investments total_real_estate net_worth total_interest"
+        .split(" ")
+        .map((k) => [k, 0]),
+    );
+    return {
+      summary: { ...zeros, summary_sources: [], source_breakdown: [] },
+      history: [],
     };
-    return { summary, history: [] };
   }
   if (path === "/portfolio-analysis") return { total: 0, items: [] };
   if (path.startsWith("/fund-analysis"))
@@ -102,6 +99,7 @@ function attachStrictMissing(i18n: typeof import("./index").i18n) {
   return missing;
 }
 
+type VueRoot = HTMLElement & { __vue_app__?: { unmount: () => void } };
 let activeCleanup: (() => void) | null = null;
 let warnSpy: ReturnType<typeof vi.spyOn> | null = null;
 
@@ -109,14 +107,15 @@ async function bootRoute(
   path: string,
   auth = true,
   multiWs = false,
-  language: SupportedLocale = "es-ES",
+  lang: Locale = "es-ES",
 ) {
   vi.resetModules();
-  const json = (body: unknown, status = 200) => ({
+  const res = (body: unknown, status = 200) => ({
     ok: status < 400,
     status,
     json: async () => body,
   });
+  const obs = { observe: noop, unobserve: noop, disconnect: noop };
   vi.stubGlobal("localStorage", createStorage({ "finanzr-language": "es-ES" }));
   vi.stubGlobal("sessionStorage", createStorage());
   vi.stubGlobal("matchMedia", () => ({
@@ -125,16 +124,15 @@ async function bootRoute(
     removeEventListener: noop,
   }));
   vi.stubGlobal("ResizeObserver", function () {
-    return { observe: noop, unobserve: noop, disconnect: noop };
+    return obs;
   });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      const apiPath = url.startsWith("/api") ? url.slice(4) : url;
+      const apiPath = String(input).replace(/^\/api/, "");
       return apiPath === "/auth/me" && !auth
-        ? json({ detail: "Unauthenticated" }, 401)
-        : json(minimalApiPayload(apiPath, multiWs, language));
+        ? res({ detail: "Unauthenticated" }, 401)
+        : res(apiPayload(apiPath, multiWs, lang));
     }),
   );
 
@@ -148,10 +146,9 @@ async function bootRoute(
 
   const missing = attachStrictMissing(i18n);
   const warnings: string[] = [];
-  warnSpy?.mockRestore();
-  warnSpy = vi.spyOn(console, "warn").mockImplementation((...args) => {
-    warnings.push(args.map(String).join(" "));
-  });
+  warnSpy = vi
+    .spyOn(console, "warn")
+    .mockImplementation((...a) => void warnings.push(a.map(String).join(" ")));
 
   await import("../main");
   const { router } = await import("../router");
@@ -159,28 +156,23 @@ async function bootRoute(
   await settle();
   expect(router.currentRoute.value.path).toBe(path);
 
-  const root = document.getElementById("app")!;
+  const root = document.getElementById("app") as VueRoot;
   activeCleanup = () => {
-    (
-      root as HTMLElement & { __vue_app__?: { unmount: () => void } }
-    ).__vue_app__?.unmount();
+    root.__vue_app__?.unmount();
     router.options.history.destroy();
     document.body.innerHTML = "";
   };
   return {
     root,
     text: (sel: string) => root.querySelector(sel)?.textContent ?? "",
-    expectClean: () => {
-      expect(missing).toEqual([]);
-      expect(warnings).toEqual([]);
-    },
+    expectClean: () =>
+      expect({ missing, warnings }).toEqual({ missing: [], warnings: [] }),
     expectKeys: (registered: boolean, ...keys: string[]) => {
-      for (const key of keys) {
+      for (const key of keys)
         for (const loc of LOCALES)
           expect(i18n.global.te(key, loc), `${loc}:${key}`).toBe(registered);
-      }
     },
-    switchLocale: async (loc: SupportedLocale) => {
+    switchLocale: async (loc: Locale) => {
       applyLocale(loc, false);
       await settle(2);
       expect(document.documentElement.lang).toBe(loc);
@@ -188,14 +180,13 @@ async function bootRoute(
   };
 }
 
-const INV_DIALOG_KEYS = [
+const INV_KEYS = [
   "shared.movementEditor.addTitle",
   "shared.movementEditor.buy",
   "shared.movementDelete.title",
   "shared.importDialog.title",
   "shared.importPanel.importStatement",
-] as const;
-
+];
 const DIALOG_KEYS: Record<string, readonly string[]> = {
   "/inmobiliario": [
     "realEstate.editor.createTitle",
@@ -203,9 +194,9 @@ const DIALOG_KEYS: Record<string, readonly string[]> = {
     "common.type",
     "common.confirmDeletion",
   ],
-  "/fondos": INV_DIALOG_KEYS,
-  "/acciones": ["shared.assetEditor.addInvestment", ...INV_DIALOG_KEYS],
-  "/crypto": ["shared.assetEditor.addCrypto", ...INV_DIALOG_KEYS],
+  "/fondos": INV_KEYS,
+  "/acciones": ["shared.assetEditor.addInvestment", ...INV_KEYS],
+  "/crypto": ["shared.assetEditor.addCrypto", ...INV_KEYS],
 };
 
 const DIRECT_ROUTES: readonly [string, string, string, string, boolean?][] = [
@@ -301,32 +292,20 @@ describe("route i18n catalogs on direct entry", () => {
 
   it("loads Settings and overview.sources lazily from /divisas without preloading Overview", async () => {
     const app = await bootRoute("/divisas");
-    const settingsKeys = [
-      "settings.title",
-      "overview.sources.savings",
-      "version.title",
-      "workspace.title",
-    ];
-    app.expectKeys(
-      false,
-      "settings.title",
-      "overview.sources.savings",
-      "overview.netWorth",
-    );
+    const q = (sel: string) => app.root.querySelector<HTMLElement>(sel);
+    app.expectKeys(false, "settings.title", "overview.sources.savings");
+    app.expectKeys(false, "overview.netWorth");
 
-    (app.root.querySelector(".sidebar-settings-button") as HTMLElement).click();
-    const dialog = await waitFor(() =>
-      app.root.querySelector('[role="dialog"]'),
-    );
+    q(".sidebar-settings-button")!.click();
+    const dialog = await waitFor(() => q('[role="dialog"]'));
 
-    app.expectKeys(true, ...settingsKeys);
+    app.expectKeys(true, "settings.title", "overview.sources.savings");
+    app.expectKeys(true, "version.title", "workspace.title");
     app.expectKeys(false, "overview.netWorth", "funds.accounts.all");
 
-    const areas = dialog.querySelectorAll<HTMLElement>(
-      ".settings-primary button",
-    );
+    const areas = dialog.querySelectorAll(".settings-primary button");
     expect(areas.length).toBe(7);
-    areas[1].click();
+    (areas[1] as HTMLElement).click();
     await settle();
     expect(dialog.textContent).toContain("Cuentas de ahorro");
     app.expectClean();
