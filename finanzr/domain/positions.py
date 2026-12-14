@@ -86,11 +86,11 @@ class PositionAccumulator:
             realized_pnl=self.realized_pnl,
         )
 
-    def value_or_cost(self, price: Any) -> float:
+    def value_or_cost(self, price: Decimal | None) -> float:
         """Return marked-to-market value when priced, otherwise clamped cost basis."""
         if price is None:
             return as_float(max(ZERO, self.cost))
-        return as_float(max(ZERO, self.quantity) * decimal(price))
+        return as_float(max(ZERO, self.quantity) * price)
 
 
 def calculate_positions(

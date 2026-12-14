@@ -10,6 +10,7 @@ from finanzr.domain.investments import monthly_pnl
 from finanzr.domain.net_worth import current_total, monthly_history
 from finanzr.domain.real_estate import live_capital, live_capital_for_month, new_capital
 from finanzr.domain.stocks import apply_splits, calculate_stock_positions
+from finanzr.domain.traded_history import monthly_traded_values
 
 
 class TestNetWorthDomain(unittest.TestCase):
@@ -308,6 +309,51 @@ class TestPositionDomain(unittest.TestCase):
                 }
             ],
         )
+
+    def test_monthly_zero_price_replaces_cost_and_carries_forward(self):
+        order = {
+            "fecha_operacion": "2026-01-15",
+            "symbol": "SYN",
+            "tipo_operacion": "Compra",
+            "titulos": "2",
+            "importe_neto": "15",
+        }
+        values = monthly_traded_values(
+            kind="crypto",
+            ordered_months=["2026-01", "2026-02", "2026-03"],
+            transaction_rows=[order],
+            prices_by_month={"2026-02": {"SYN": Decimal("0")}},
+        )
+        self.assertEqual(values, [15.0, 0.0, 0.0])
+
+    def test_monthly_traded_values_preserves_sequential_float_accumulation(self):
+        assets = [("A", Decimal("0.1")), ("B", Decimal("0.2")), ("C", Decimal("0.3"))]
+        prices_by_month = {"2026-01": dict(assets)}
+        cases = [
+            ("fund", "isin", "SUSCRIPCION"),
+            ("stock", "isin", "Compra"),
+            ("crypto", "symbol", "Compra"),
+        ]
+
+        for kind, asset_key, operation in cases:
+            rows = [
+                {
+                    "fecha_operacion": "2026-01-15",
+                    asset_key: asset_id,
+                    "tipo_operacion": operation,
+                    "titulos": "1",
+                    "importe_neto": str(price),
+                }
+                for asset_id, price in assets
+            ]
+            with self.subTest(kind=kind):
+                result = monthly_traded_values(
+                    kind=kind,
+                    ordered_months=["2026-01"],
+                    transaction_rows=rows,
+                    prices_by_month=prices_by_month,
+                )
+                self.assertEqual(result, [0.6000000000000001])
 
 
 if __name__ == "__main__":

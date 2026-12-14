@@ -146,6 +146,8 @@ def monthly_traded_values(
         return _monthly_fund_values(
             ordered_months, transaction_rows, prices_by_month, fund_map or {}
         )
+    if kind not in ("stock", "crypto"):
+        raise ValueError(f"Unknown traded source: {kind}")
     return _monthly_position_values(
         ordered_months,
         transaction_rows,
