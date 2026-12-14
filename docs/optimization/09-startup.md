@@ -102,3 +102,9 @@ La reducción en frío fue de 30,3 a 57,6 ms en estas seis combinaciones. En cal
 - Cada vista importa sus catálogos estáticamente dentro del módulo que el router carga bajo demanda. Llamar a `registerMessages` antes de usar los textos. La [función de registro](../../frontend/src/i18n/index.ts) recuerda cada objeto ya incorporado a la instancia de i18n. Una segunda visita reutiliza las traducciones.
 - Si varias rutas utilizan un panel o diálogo, importar el catálogo compartido desde todas las entradas necesarias. Por ejemplo, Configuración puede mostrar las fuentes de patrimonio sin que el usuario haya abierto Resumen. Por eso [esas etiquetas](../../frontend/src/i18n/overviewSourcesMessages.ts) están separadas del resto de la vista.
 - Los módulos agregados `coreMessages`, `viewMessagesA` y `sharedMessages` mantienen compatibilidad con las pruebas existentes. Evitar importarlos desde el código de arranque porque volverían a incluir vistas completas. Verificar una entrada directa en frío y alternar ambos idiomas al añadir rutas o mover componentes.
+
+## Punto de partida para la fase 6 · series mensuales y cartera
+
+Empezar por perfilar la [reconstrucción mensual](../../backend/apps/api/overview_queries.py) de Resumen y el [análisis de cartera](../../backend/apps/api/analysis_views.py). La auditoría inicial identificó barridos repetidos por mes y por cuenta. Falta medir cuánto pesan después de las fases 1 a 3. Variar por separado meses de historial, movimientos y número de cuentas, manteniendo fijas las otras dimensiones y las respuestas de mercado.
+
+Registrar mediana, p95, CPU de Python, memoria máxima asignada, sentencias SQL y filas procesadas. Elegir primero el recorrido que más contribuya al tiempo total. Conservar solo cambios con mejora medible y paridad exacta de importes, series, divisas, preferencias y visibilidad por espacio. Introducir cada cambio de cálculo de forma aislada y con revisión independiente.
