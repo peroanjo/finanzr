@@ -47,7 +47,7 @@ def transaction_queryset(
 ) -> QuerySet[Transaction]:
     queryset = (
         Transaction.objects.select_related("account", "instrument")
-        .prefetch_related("instrument__identifiers")
+        .prefetch_related("account__provider", "instrument__identifiers")
         .filter(account__in=visible_accounts(request), instrument__kind=kind)
     )
     if selected_account is not None:

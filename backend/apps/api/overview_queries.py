@@ -140,7 +140,7 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
     transactions = list(
         Transaction.objects.filter(account__in=visible_accounts(request), instrument__kind=kind)
         .select_related("account", "instrument")
-        .prefetch_related("instrument__identifiers")
+        .prefetch_related("account__provider", "instrument__identifiers")
     )
     transaction_conversion_cache: dict[tuple[str, str, str, date], Decimal | None] = {}
     base_amounts: dict[Any, float | None] = {}
