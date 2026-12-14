@@ -33,6 +33,7 @@ SCENARIOS = (
     (12, 12, 600, False),
     (1, 120, 600, False),
     (1, 12, 120, False),
+    (1, 12, 12, True),
     (1, 12, 120, True),
 )
 
@@ -56,7 +57,7 @@ def _seed_control(accounts: int, months: int, tx_count: int, linked_provider: bo
     if linked_provider:
         provider = FinancialProvider.objects.create(
             slug="synth-stock-broker",
-            name="Synthetic Stock Broker",
+            name="Synthetic broker",
             provider_type=FinancialProvider.ProviderType.BROKER,
         )
     pool: list[Account] = []

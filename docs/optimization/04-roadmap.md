@@ -12,7 +12,8 @@ Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [medicion
 | 3 | A3. Seleccionar el último precio en origen | Menos filas materializadas con históricos largos | Medio | Alto | 0 y planes SQL |
 | 4 | A4. Aislar cargas auxiliares y controlar respuestas tardías | Medido: −86 % hasta ver posiciones con catálogo lento y 3/3 vistas operativas con catálogo caído ([fase 4](08-investment-loading.md)) | Medio | Medio | 0 y pruebas de interacción |
 | 5 | A5. Medir carga diferida de traducciones y gráficos | −31,6 % de JavaScript inicial con gzip y −16,0 % al abrir Resumen ([fase 5](09-startup.md)) | Medio | Bajo | Trazas de navegación |
-| 6 | Medir series mensuales y Cartera. Reducir lecturas repetidas por cuenta | [Perfil en PostgreSQL](10-history.md) | Medio | Alto | Casos de referencia y revisión independiente |
+| 6 | Reducir lecturas repetidas por cuenta y proveedor | Con doce cuentas, −96,0 % SQL en Cartera y −61,7 % en Resumen ([fase 6](10-history.md)) | Medio | Alto | Casos de referencia y revisión independiente |
+| 7 | Reducir recorridos mensuales de Resumen | 36.300 filas acumuladas para 600 compras en 120 meses ([perfil](10-history.md)) | Alto | Alto | Paridad de cierres y revisión financiera |
 
 ## Primera entrega propuesta
 
