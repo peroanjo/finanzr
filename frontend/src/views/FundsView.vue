@@ -19,7 +19,9 @@ import type {
   InvestmentImportConfig,
 } from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentOverviewLabels } from "../components/investments/InvestmentOverview.vue";
-import { reportingCurrency } from "../i18n";
+import { registerMessages, reportingCurrency } from "../i18n";
+import { fundsMessages } from "../i18n/fundsMessages";
+import { investmentSharedMessages } from "../i18n/investmentSharedMessages";
 import MovementDeleteDialog from "../components/MovementDeleteDialog.vue";
 import MovementEditorDialog from "../components/MovementEditorDialog.vue";
 import type {
@@ -54,6 +56,9 @@ import {
   instrumentTicker,
   primaryIdentifier,
 } from "../domain/instruments";
+
+registerMessages(fundsMessages);
+registerMessages(investmentSharedMessages);
 
 const { t, n, d, locale } = useI18n();
 

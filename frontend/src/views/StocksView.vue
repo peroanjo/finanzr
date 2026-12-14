@@ -45,7 +45,9 @@ import {
   buildImporterOptions,
   useImporterCatalog,
 } from "../composables/useImporterCatalog";
-import { reportingCurrency } from "../i18n";
+import { registerMessages, reportingCurrency } from "../i18n";
+import { investmentSharedMessages } from "../i18n/investmentSharedMessages";
+import { stocksMessages } from "../i18n/stocksMessages";
 import type {
   StockAccount,
   StockChartResponse,
@@ -66,6 +68,8 @@ import {
 } from "../domain/instruments";
 
 type Range = StockPerformanceRange;
+registerMessages(stocksMessages);
+registerMessages(investmentSharedMessages);
 const { t, n, d, locale } = useI18n();
 const accounts = ref<StockAccount[]>([]);
 const positions = ref<StockPosition[]>([]);

@@ -2,6 +2,10 @@
 import { computed, nextTick, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { SummarySourceKey } from "../../types/api";
+import { registerMessages } from "../../i18n";
+import { overviewSourcesMessages } from "../../i18n/overviewSourcesMessages";
+
+registerMessages(overviewSourcesMessages);
 
 const props = defineProps<{
   summarySources: SummarySourceKey[];

@@ -95,3 +95,10 @@ En Chromium se simularon 5 Mb/s de bajada, 2 Mb/s de subida y 50 ms de latencia.
 | Fondos | 767,6 → 727,3 | 774,7 → 744,4 |
 
 La reducción en frío fue de 30,3 a 57,6 ms en estas seis combinaciones. En caliente la variación de medianas fue de −6,6 a +4,6 ms. En Fondos, 40 ms después de aparecer la fila aún podía cambiar el texto de la página mientras se resolvía la petición posterior de rendimiento. Se repitieron tres parejas por idioma y condición, conservando el instante de medición de la fila y leyendo el texto tras 450 ms. Todas las huellas de texto coincidieron al estabilizarse la vista.
+
+## Dónde registrar nuevos textos
+
+- El [arranque](../../frontend/src/main.ts) registra solo [mensajes comunes y de navegación](../../frontend/src/i18n/shellMessages.ts). El cliente HTTP lee sus mensajes de error directamente. Reservar la entrada para textos necesarios antes de abrir una vista.
+- Cada vista importa sus catálogos estáticamente dentro del módulo que el router carga bajo demanda. Llamar a `registerMessages` antes de usar los textos. La [función de registro](../../frontend/src/i18n/index.ts) recuerda cada objeto ya incorporado a la instancia de i18n. Una segunda visita reutiliza las traducciones.
+- Si varias rutas utilizan un panel o diálogo, importar el catálogo compartido desde todas las entradas necesarias. Por ejemplo, Configuración puede mostrar las fuentes de patrimonio sin que el usuario haya abierto Resumen. Por eso [esas etiquetas](../../frontend/src/i18n/overviewSourcesMessages.ts) están separadas del resto de la vista.
+- Los módulos agregados `coreMessages`, `viewMessagesA` y `sharedMessages` mantienen compatibilidad con las pruebas existentes. Evitar importarlos desde el código de arranque porque volverían a incluir vistas completas. Verificar una entrada directa en frío y alternar ambos idiomas al añadir rutas o mover componentes.

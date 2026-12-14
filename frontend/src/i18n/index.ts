@@ -1,7 +1,7 @@
 import { computed, ref } from "vue";
 import { createI18n } from "vue-i18n";
 import { api } from "../api/client";
-import { coreMessages } from "./coreMessages";
+import { shellMessages } from "./shellMessages";
 
 export const SOURCE_LOCALE = "en" as const;
 export const DEFAULT_LOCALE = "es-ES" as const;
@@ -16,8 +16,8 @@ export const supportedLocales: ReadonlyArray<{
   code: SupportedLocale;
   label: string;
 }> = [
-  { code: SOURCE_LOCALE, label: coreMessages.en.locales.english },
-  { code: DEFAULT_LOCALE, label: coreMessages.en.locales.spanish },
+  { code: SOURCE_LOCALE, label: shellMessages.en.locales.english },
+  { code: DEFAULT_LOCALE, label: shellMessages.en.locales.spanish },
 ];
 
 export function normalizeLocale(
@@ -90,10 +90,14 @@ export const i18n = createI18n({
 
 export type MessageCatalog = Record<SupportedLocale, Record<string, unknown>>;
 
+const registeredCatalogs = new WeakSet<MessageCatalog>();
+
 export function registerMessages(catalog: MessageCatalog) {
+  if (registeredCatalogs.has(catalog)) return;
   for (const locale of SUPPORTED_LOCALES) {
     i18n.global.mergeLocaleMessage(locale, catalog[locale]);
   }
+  registeredCatalogs.add(catalog);
 }
 
 function applyDocumentLanguage(locale: SupportedLocale) {

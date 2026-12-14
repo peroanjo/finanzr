@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useI18n } from "vue-i18n";
 import { registerMessages } from "../i18n";
-import { workspaceMessages } from "../i18n/workspaceMessages";
+import { shellMessages } from "../i18n/shellMessages";
 
 defineProps<{ shared: boolean; sidebar?: boolean }>();
-registerMessages(workspaceMessages);
+registerMessages(shellMessages);
 const { t } = useI18n();
 </script>
 

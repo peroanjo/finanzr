@@ -45,7 +45,9 @@ import {
   marketChartIntervalForRange,
   type CandleIntervalSelection,
 } from "../domain/investments/marketChartInterval";
-import { reportingCurrency } from "../i18n";
+import { registerMessages, reportingCurrency } from "../i18n";
+import { cryptoMessages } from "../i18n/cryptoMessages";
+import { investmentSharedMessages } from "../i18n/investmentSharedMessages";
 import type {
   CryptoChartResponse,
   CryptoAccount,
@@ -172,6 +174,9 @@ function persistCryptoPreferences(preferences: {
 }
 
 const cryptoPreferences = readCryptoPreferences();
+
+registerMessages(cryptoMessages);
+registerMessages(investmentSharedMessages);
 
 const { t, n, d, locale } = useI18n();
 

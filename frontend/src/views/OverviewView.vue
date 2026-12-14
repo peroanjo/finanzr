@@ -8,6 +8,9 @@ import type { LineChartSeries } from "../components/LineChart.vue";
 import MonthlyVariationChart from "../components/MonthlyVariationChart.vue";
 import type { MonthlyVariationSeries } from "../components/MonthlyVariationChart.vue";
 import NavIcon from "../components/NavIcon.vue";
+import { registerMessages } from "../i18n";
+import { balanceChartMessages } from "../i18n/balanceChartMessages";
+import { overviewMessages } from "../i18n/overviewMessages";
 import type {
   NetWorthPoint,
   OverviewResponse,
@@ -15,6 +18,9 @@ import type {
   Summary,
   SummarySourceKey,
 } from "../types/api";
+
+registerMessages(overviewMessages);
+registerMessages(balanceChartMessages);
 
 type Period = "6m" | "1y" | "2y" | "all";
 
