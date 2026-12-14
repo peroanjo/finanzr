@@ -1,0 +1,18 @@
+# 11 · Reconstrucción mensual de Resumen
+
+Fase 7 en `perf/overview-query-scope` · referencia `91ef61d` · [Fase 6](10-history.md) · [Plan](04-roadmap.md)
+
+## Objetivo y límites
+
+Evitar que cada cierre vuelva a procesar todas las compras y ventas anteriores. El indicador principal es el número de movimientos que entran al cálculo de posiciones. Con 600 operaciones sin desdoblamientos, el objetivo es procesar 600, tanto si se reparten en doce meses como si se reparten en 120. Los meses observados, las aportaciones, los importes, el orden de las operaciones y la visibilidad por espacio deben coincidir con la referencia.
+
+- Conservar el último precio válido y agrupar aportaciones por mes efectivo, excluyendo las bonificaciones de las aportaciones como hasta ahora.
+- Para acciones y cripto, compartir la regla de coste proporcional entre la valoración puntual y la histórica. El estado se limita a la petición. Una posición negativa intermedia no debe perderse al mostrar un cierre.
+- Los desdoblamientos ajustan compras y ventas anteriores a su fecha. Para conservar los redondeos, recalcular el instrumento afectado desde sus operaciones originales cuando haga falta. Un desdoblamiento por sí solo no añade un mes al resultado.
+- Los fondos se rigen por la liquidación y su propio coste medio. Conservar su calculadora y el orden de suma original, incluso cuando las fechas de liquidación cambian el orden de las operaciones.
+
+## Medición inicial
+
+Se ejecutó la [sonda de la fase 6](../../backend/tests/measure_history.py) sobre PostgreSQL 17 desechable. Cada caso usa una petición instrumentada, 21 GET consecutivos y otra petición para el pico de memoria de Python. El p95 corresponde a la vigésima observación ordenada. Se comparan CPU, tiempo de respuesta, SQL, filas, tamaño y huella del JSON en las mismas condiciones. Cartera sirve de control porque consume el mismo cálculo de posiciones.
+
+Con 600 compras y una cuenta, Resumen procesó 3.900 filas en doce meses y 36.300 en 120. En la serie larga se midieron 145,99 ms de mediana, 166,59 ms de p95, 98,74 ms de CPU, 5,89 MB de pico y 41 sentencias SQL. La fábrica incluye un desdoblamiento 2:1 el 1 de enero de 2025. Se comprobará también la serie larga sin él.
