@@ -37,3 +37,18 @@ La API prepara los movimientos y sus aportaciones por mes en una sola pasada. La
 En la primera implementación, 30 historiales sintéticos de seis instrumentos coincidieron con la versión anterior en las tres series internas y en la respuesta HTTP completa. Otro control de dominio con cien semillas, tres clases y ocho cortes por combinación dio 2.400 valoraciones idénticas. La comprobación de PostgreSQL con 2.400 movimientos por clase conservó las tres huellas completas. Se repetirán estos controles tras simplificar el recorrido.
 
 Se eliminó una rama de compatibilidad que repetía la lógica anterior si se sustituía la calculadora en pruebas. La prueba de proyección debe observar la interfaz real del dominio. Así las pruebas y la aplicación ejecutan el mismo recorrido.
+
+## Resultado intermedio y criterio de simplificación
+
+En `f96bbbc`, la mediana de la serie por parejas con 600 movimientos y 120 meses bajó de 155,36 a 89,06 ms con ajuste y de 141,54 a 88,41 ms sin él. Diez de los historiales mixtos también se probaron en PostgreSQL con igualdad exacta frente a la referencia. Para evitar mantener cursores paralelos, se evaluará agrupar directamente por mes. Solo se conservará la simplificación si mantiene los mismos importes y el trabajo lineal en ausencia de ajustes.
+
+## Cómo repetir la sonda
+
+Ejecutar en cada revisión desde la raíz con las dependencias de desarrollo instaladas. Por defecto pytest utiliza SQLite en memoria. Para comparar con este informe, usar la configuración de pruebas con PostgreSQL 17 desechable y mantenerla idéntica en ambas versiones.
+
+```sh
+.venv/bin/pytest -q -s backend/tests/measure_history.py
+.venv/bin/pytest -q backend/tests/test_monthly_history_cost.py backend/tests/test_monthly_traded_history.py
+```
+
+El segundo comando corresponde a la fase 7. Para reproducir el control sin ajustes en la revisión anterior, eliminar los desdoblamientos de la base de pruebas tras sembrar el escenario de 120 meses. La opción `MEASURE_HISTORY_RUNS=1` permite comprobar recuentos sin una serie de tiempos. Las pruebas automáticas aplican límites al número de movimientos procesados y verifican los cierres sin imponer tiempos dependientes de la máquina.
