@@ -21,3 +21,14 @@ La primera intervención consiste en sacar de la entrada los mensajes exclusivos
 
 2. Verificadas las diez entradas directas en los dos idiomas. La recarga con caché válida reutilizó todos los módulos de JavaScript. Desde Configuración se alternó español → inglés → español en cada una de las nueve rutas autenticadas, con la escritura de preferencias simulada. En el acceso se utilizó el selector público.
 3. En una navegación interna desde Resumen a Fondos, la referencia descarga otros 26.405 bytes de JavaScript. Volver a Resumen y entrar por segunda vez en Fondos reutiliza los módulos descargados. Se comprobará si el trabajo aplazado añade peticiones o espera en ese recorrido.
+
+## Cómo repetir la medición de entrada
+
+Desde la raíz, con las dependencias de frontend instaladas, compilar y ejecutar el [medidor](../../scripts/measure_frontend_entry.py).
+
+```sh
+npm --prefix frontend run build
+python3 scripts/measure_frontend_entry.py
+```
+
+Para comparar otra compilación se puede pasar como argumento el directorio que contiene su `index.html`. Usar las mismas versiones de Node, Python y zlib para comparar tamaños pequeños. El medidor cuenta cada archivo local de entrada una sola vez. La referencia incluye 46.285 bytes comprimidos de la aplicación y 47.222 del fragmento compartido que Vite denomina `vue-i18n`. El nombre del archivo no identifica el peso exclusivo de la biblioteca de traducción. Para medir también las importaciones dinámicas hace falta abrir cada ruta.
