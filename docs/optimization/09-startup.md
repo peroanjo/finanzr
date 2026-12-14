@@ -18,3 +18,6 @@ La primera intervención consiste en sacar de la entrada los mensajes exclusivos
 ## Registro de trabajo
 
 1. Confirmadas las nueve llamadas iniciales a `registerMessages` y la carga diferida existente de vistas. La primera apertura de Resumen requiere 169.743 bytes comprimidos de JavaScript frente a 96.181 del acceso. El fragmento de gráficos se descarga en Resumen y queda fuera del acceso.
+
+2. Verificadas las diez entradas directas en los dos idiomas. La recarga con caché válida reutilizó todos los módulos de JavaScript. Desde Configuración se alternó español → inglés → español en cada una de las nueve rutas autenticadas, con la escritura de preferencias simulada. En el acceso se utilizó el selector público.
+3. En una navegación interna desde Resumen a Fondos, la referencia descarga otros 26.405 bytes de JavaScript. Volver a Resumen y entrar por segunda vez en Fondos reutiliza los módulos descargados. Se comprobará si el trabajo aplazado añade peticiones o espera en ese recorrido.
