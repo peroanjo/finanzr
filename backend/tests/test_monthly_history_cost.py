@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 from apps.accounts.models import Account
+from apps.common.models import SummaryPreference
 from apps.market_data.models import (
     Instrument,
     InstrumentIdentifier,
@@ -54,9 +55,9 @@ def test_overview_applies_each_order_once_without_splits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Overview applies each stock buy once across 120 split-free months."""
-    client, _ = traded_context
-    pref = client.patch("/api/auth/preferences", {"summary_sources": ["stocks"]}, format="json")
-    assert pref.status_code == 200
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    SummaryPreference.objects.create(user=user, workspace=workspace, included_sources=["stocks"])
     _seed_control(1, 120, 600, False, include_splits=False)
 
     payload, counts = _get_overview_with_apply_counts(client, monkeypatch)
@@ -82,8 +83,7 @@ def test_split_replays_only_affected_instrument(
     """A stock split on one instrument must not replay orders of unrelated stocks."""
     client, user = traded_context
     workspace = user.memberships.get().workspace
-    pref = client.patch("/api/auth/preferences", {"summary_sources": ["stocks"]}, format="json")
-    assert pref.status_code == 200
+    SummaryPreference.objects.create(user=user, workspace=workspace, included_sources=["stocks"])
 
     template_tx = Transaction.objects.get(account__kind=Account.Kind.STOCKS)
     split_stock = template_tx.instrument
