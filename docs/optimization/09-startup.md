@@ -20,7 +20,7 @@ La primera intervención consiste en sacar de la entrada los mensajes exclusivos
 1. Confirmadas las nueve llamadas iniciales a `registerMessages` y la carga diferida existente de vistas. La primera apertura de Resumen requiere 169.743 bytes comprimidos de JavaScript frente a 96.181 del acceso. El fragmento de gráficos se descarga en Resumen y queda fuera del acceso.
 
 2. Verificadas las diez entradas directas en los dos idiomas. La recarga con caché válida reutilizó todos los módulos de JavaScript. Desde Configuración se alternó español → inglés → español en cada una de las nueve rutas autenticadas, con la escritura de preferencias simulada. En el acceso se utilizó el selector público.
-3. En una navegación interna desde Resumen a Fondos, la referencia descarga otros 26.405 bytes de JavaScript. Volver a Resumen y entrar por segunda vez en Fondos reutiliza los módulos descargados. Se comprobará si el trabajo aplazado añade peticiones o espera en ese recorrido.
+3. En una navegación interna desde Resumen a Fondos, la referencia descarga otros 26.405 bytes de JavaScript. Volver a Resumen y entrar por segunda vez en Fondos reutiliza los módulos descargados. La serie de navegación interna mide el coste de aplazar esos textos.
 
 ## Cómo repetir la medición de entrada
 
@@ -49,27 +49,27 @@ Se compararon los catálogos de `f7531f7` con los nuevos módulos, aplanando los
 
 ## Resultado de la compilación con la API de composición
 
-Se desactivaron la API heredada y los componentes y directivas globales de `vue-i18n`. Finanzr utiliza `useI18n()` y `legacy: false`. Si una vista pasa a usar componentes como `i18n-t` o la directiva `v-t`, habrá que revisar estas opciones. Los dos ajustes ahorran otros 2.303 bytes comprimidos. Se mantienen los textos dinámicos, la interpolación y los formatos de fechas e importes.
+Se desactivaron la API heredada y los componentes y directivas globales de `vue-i18n`. Finanzr utiliza `useI18n()` y `legacy: false`. Si una vista pasa a usar componentes como `i18n-t` o la directiva `v-t`, habrá que revisar estas opciones. Los dos ajustes ahorraron otros 2.303 bytes comprimidos. La revisión final eliminó el registro duplicado de las etiquetas de fuentes en Configuración y reutilizó los textos de visibilidad del espacio. Al recompilar, la entrada varió en 9 bytes. Se mantienen los textos dinámicos, la interpolación y los formatos de fechas e importes.
 
 | JavaScript con gzip | Referencia (B) | Fase 5 (B) | Ahorro | Módulos antes → después |
 |---|---:|---:|---:|---:|
-| Entrada HTML | 93.507 | 63.984 | 31,6 % | 2 → 1 |
-| Acceso | 96.181 | 67.752 | 29,6 % | 3 → 2 |
-| Resumen | 169.743 | 142.605 | 16,0 % | 5 → 6 |
-| Fondos | 184.967 | 161.491 | 12,7 % | 5 → 4 |
-| Acciones | 187.133 | 163.872 | 12,4 % | 6 → 5 |
-| Cripto | 187.827 | 164.539 | 12,4 % | 6 → 5 |
-| Ahorro | 170.766 | 143.732 | 15,8 % | 6 → 6 |
-| Inversiones manuales | 170.987 | 144.080 | 15,7 % | 6 → 6 |
-| Cartera | 164.322 | 137.468 | 16,3 % | 4 → 4 |
-| Inmobiliario | 98.610 | 71.050 | 27,9 % | 3 → 2 |
-| Divisas | 164.341 | 136.825 | 16,7 % | 4 → 3 |
+| Entrada HTML | 93.507 | 63.993 | 31,6 % | 2 → 1 |
+| Acceso | 96.181 | 67.761 | 29,5 % | 3 → 2 |
+| Resumen | 169.743 | 142.609 | 16,0 % | 5 → 6 |
+| Fondos | 184.967 | 161.436 | 12,7 % | 5 → 4 |
+| Acciones | 187.133 | 163.838 | 12,4 % | 6 → 5 |
+| Cripto | 187.827 | 164.489 | 12,4 % | 6 → 5 |
+| Ahorro | 170.766 | 143.756 | 15,8 % | 6 → 6 |
+| Inversiones manuales | 170.987 | 144.107 | 15,7 % | 6 → 6 |
+| Cartera | 164.322 | 137.482 | 16,3 % | 4 → 4 |
+| Inmobiliario | 98.610 | 71.074 | 27,9 % | 3 → 2 |
+| Divisas | 164.341 | 136.836 | 16,7 % | 4 → 3 |
 
 Cada ruta incluye la entrada y sus dependencias al abrirla directamente con caché vacía. Las filas no se suman. Los tamaños fueron iguales en español e inglés. Al recargar las diez rutas con caché válida, ambas versiones reutilizaron todo el JavaScript. Esta comparación usa Node 26.5.0, Python 3.12.13 y zlib 1.2.12.
 
 ## Tiempo hasta el primer contenido útil
 
-Se alternó el orden de las dos versiones en 30 parejas por ruta e idioma. Cada apertura en frío se siguió de una recarga con caché. Se registraron 720 navegaciones. Los valores son milisegundos de mediana y percentil 95 por el método del rango más próximo. Los tiempos se toman en el primer fotograma que cumple la condición de visibilidad, con la variación propia del refresco de pantalla.
+Las series de tiempos y la navegación interna corresponden a la compilación `14d70b0`, anterior a la limpieza de Configuración. La tabla de tamaños recoge la compilación final `fb38d7e`. Se alternó el orden de las dos versiones en 30 parejas por ruta e idioma. Cada apertura en frío se siguió de una recarga con caché. Se registraron 720 navegaciones. Los valores son milisegundos de mediana y percentil 95 por el método del rango más próximo. Los tiempos se toman en el primer fotograma que cumple la condición de visibilidad, con la variación propia del refresco de pantalla.
 
 | Ruta e idioma | Frío, mediana | Frío, p95 | Recarga, mediana | Recarga, p95 |
 |---|---:|---:|---:|---:|
@@ -112,3 +112,11 @@ Registrar mediana, p95, CPU de Python, memoria máxima asignada, sentencias SQL 
 ## Comprobaciones automáticas
 
 Las [pruebas de catálogos](../../frontend/src/i18n/messages.test.ts) descubren los 22 módulos por nombre de archivo. Comprueban las claves de inglés y español y que una clave compartida tenga el mismo texto en todos los módulos de un idioma. Así el orden de apertura de las vistas no determina qué traducción aparece. En una copia temporal se modificó solo la etiqueta inglesa `workspace.private` de un catálogo. Falló la comprobación de solapamiento en inglés e identificó ambos módulos. Las 25 pruebas pasaron con los textos del repositorio.
+
+Las [pruebas de entrada directa](../../frontend/src/i18n/routeCatalogs.test.ts) arrancan cada ruta con una instancia vacía y sin traducciones de respaldo. Comprueban las diez rutas de producción y la vista de diseño de desarrollo, el cambio de idioma, las etiquetas de espacios y la apertura de Configuración. Cada clave que sirve para detectar una precarga también debe existir al visitar su propia ruta. La revisión detectó siete claves de prueba inexistentes y se sustituyeron por claves reales. En una copia sin el registro de Fondos falló únicamente la entrada a Fondos. Se comprobó además que una sesión en inglés prevalece sobre el español guardado en el navegador.
+
+## Cierre de la fase 5
+
+La entrada final pesa 63.993 bytes con gzip, 10.812 por debajo del límite. Las diez pantallas descargan menos JavaScript en frío. La comprobación final repitió las 40 comparaciones de texto y los 18 cambios de idioma sin diferencias. Se mantienen los dos idiomas en cada sección visitada y la carga actual de gráficos. El módulo adicional de Resumen contiene las etiquetas de fuentes compartidas con Configuración.
+
+Pasaron 377 pruebas de frontend en 57 archivos, la comprobación de tipos, el análisis estático, el formato y la compilación. Pasaron también las 24 pruebas unitarias de Python. En PostgreSQL pasaron 334 pruebas de backend y persistió el fallo previo de [datos de demostración](../../backend/tests/test_demo_seed.py#L49) sobre las claves devueltas por la API de cuentas de inversión. Esta fase deja el backend intacto.
