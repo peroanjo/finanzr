@@ -2,8 +2,8 @@ from datetime import date
 
 import pytest
 from apps.accounts.models import Account
-from apps.api.uploads import instrument as imported_instrument
 from apps.audit.models import AuditEvent
+from apps.imports.services import instrument as imported_instrument
 from apps.market_data.models import Instrument, InstrumentIdentifier
 from apps.portfolio.models import ManualAsset
 from apps.users.models import User

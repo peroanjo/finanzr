@@ -4,8 +4,9 @@ from uuid import UUID
 
 import pytest
 from apps.accounts.models import Account
-from apps.api import instrument_views, market_queries, market_views
+from apps.api import market_queries, market_views
 from apps.api.market_data_projection import instrument_calculation_row
+from apps.market_data import services as catalog_services
 from apps.market_data.models import (
     Instrument,
     InstrumentIdentifier,
@@ -256,7 +257,7 @@ def test_instrument_name_only_update_keeps_currency_seen_after_lock(
     def change_currency_during_lock(_keys: object) -> None:
         Instrument.objects.filter(pk=instrument.pk).update(quote_currency="USD")
 
-    monkeypatch.setattr(instrument_views, "lock_logical_keys", change_currency_during_lock)
+    monkeypatch.setattr(catalog_services, "lock_logical_keys", change_currency_during_lock)
     response = client.put(
         f"/api/stocks/{instrument.pk}",
         {"name": "Currency-safe edit"},

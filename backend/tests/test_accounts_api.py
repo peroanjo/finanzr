@@ -3,8 +3,8 @@ from decimal import Decimal
 from uuid import UUID
 
 import pytest
+from apps.accounts import services as account_services
 from apps.accounts.models import Account, AccountSnapshot
-from apps.api import account_views
 from apps.imports.models import ImportBatch, ImportIssue
 from apps.market_data.fx import FxConversion
 from apps.transactions.models import Transaction
@@ -175,7 +175,7 @@ def test_savings_native_snapshot_preserves_currency_conversion(
 ) -> None:
     client, _ = snapshot_context
     monkeypatch.setattr(
-        account_views,
+        account_services,
         "rate_to_base",
         lambda *_args, **_kwargs: FxConversion(Decimal("0.9"), date(2026, 7, 31), "synthetic"),
     )
@@ -460,7 +460,7 @@ def test_manual_investment_native_snapshot_preserves_currency_conversion(
 ) -> None:
     client, _ = snapshot_context
     monkeypatch.setattr(
-        account_views,
+        account_services,
         "rate_to_base",
         lambda *_args, **_kwargs: FxConversion(Decimal("0.9"), date(2028, 1, 31), "synthetic"),
     )

@@ -20,7 +20,12 @@ from apps.workspaces.models import AssetShare, Workspace
 def visible_resources[Resource: (Account, ManualAsset, RealEstateInvestment)](
     request: Request, model: type[Resource]
 ) -> QuerySet[Resource]:
-    current = workspace(request)
+    return visible_resources_for_workspace(workspace(request), model)
+
+
+def visible_resources_for_workspace[Resource: (Account, ManualAsset, RealEstateInvestment)](
+    current: Workspace, model: type[Resource]
+) -> QuerySet[Resource]:
     # Currency equality is checked on granting and again on reading, protecting
     # historical base amounts even if a workspace is subsequently reconfigured.
     return model.objects.filter(
@@ -34,7 +39,11 @@ def visible_resources[Resource: (Account, ManualAsset, RealEstateInvestment)](
 
 
 def visible_accounts(request: Request) -> QuerySet[Account]:
-    return visible_resources(request, Account)
+    return visible_accounts_for_workspace(workspace(request))
+
+
+def visible_accounts_for_workspace(current: Workspace) -> QuerySet[Account]:
+    return visible_resources_for_workspace(current, Account)
 
 
 def require_resource_write(
@@ -61,11 +70,17 @@ def require_resource_write(
 
 
 def instrument_sources(request: Request, instrument_id: UUID | str | None) -> list[Workspace]:
-    """Return only owners of visible accounts containing this instrument."""
     if instrument_id is None:
         return []
+    return instrument_sources_for_workspace(workspace(request), instrument_id)
+
+
+def instrument_sources_for_workspace(
+    current: Workspace, instrument_id: UUID | str
+) -> list[Workspace]:
+    """Return only owners of visible accounts containing this instrument."""
     owner_ids = (
-        visible_accounts(request)
+        visible_accounts_for_workspace(current)
         .filter(transactions__instrument_id=instrument_id)
         .values_list("workspace_id", flat=True)
     )
@@ -75,11 +90,16 @@ def instrument_sources(request: Request, instrument_id: UUID | str | None) -> li
 def market_scope(
     request: Request, instrument_id: UUID | str | None, *, write: bool = False
 ) -> Workspace:
+    return market_scope_for_workspace(workspace(request), instrument_id, write=write)
+
+
+def market_scope_for_workspace(
+    current: Workspace, instrument_id: UUID | str | None, *, write: bool = False
+) -> Workspace:
     """Keep manual quotes and corporate actions in their original workspace."""
-    current = workspace(request)
     if instrument_id is None:
         return current
-    owners = instrument_sources(request, instrument_id)
+    owners = instrument_sources_for_workspace(current, instrument_id)
     if not owners:
         return current
     if len(owners) > 1:
@@ -117,12 +137,17 @@ def market_scope(
 def visible_market_rows[Row: (StockSplit, WorkspaceMarketPriceOverride)](
     request: Request, model: type[Row]
 ) -> QuerySet[Row]:
+    return visible_market_rows_for_workspace(workspace(request), model)
+
+
+def visible_market_rows_for_workspace[Row: (StockSplit, WorkspaceMarketPriceOverride)](
+    current: Workspace, model: type[Row]
+) -> QuerySet[Row]:
     """Apply each visible instrument's canonical market context exactly once."""
-    current = workspace(request)
     # Clear Account.Meta.ordering so SELECT DISTINCT does not include Account.name
     # and repeat the same instrument_id once per differently named account.
     ids = list(
-        visible_accounts(request)
+        visible_accounts_for_workspace(current)
         .filter(transactions__isnull=False)
         .order_by()
         .values_list("transactions__instrument_id", flat=True)
@@ -130,6 +155,6 @@ def visible_market_rows[Row: (StockSplit, WorkspaceMarketPriceOverride)](
     )
     condition = Q(workspace=current) & ~Q(instrument_id__in=ids)
     for instrument_id in ids:
-        scope = market_scope(request, instrument_id)
+        scope = market_scope_for_workspace(current, instrument_id)
         condition |= Q(workspace=scope, instrument_id=instrument_id)
     return model.objects.filter(condition)

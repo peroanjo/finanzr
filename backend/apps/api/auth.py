@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import hashlib
-import secrets
-from datetime import timedelta
-from typing import Any, cast
+from typing import cast
 
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
@@ -12,9 +9,8 @@ from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.core.validators import validate_email
 from django.db import transaction
-from django.db.models import Count
 from django.middleware.csrf import get_token
-from django.utils import timezone, translation
+from django.utils import translation
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.translation import gettext as _
@@ -26,77 +22,18 @@ from rest_framework.response import Response
 
 from apps.api.context import active_membership
 from apps.api.request_data import payload, percentage_rate
+from apps.api.session_projection import user_payload
 from apps.common.i18n import (
     activate_request_language,
     effective_language,
     installation_language,
     normalize_language,
 )
-from apps.common.models import InstallationSettings, SummaryPreference
-from apps.common.summary_preferences import (
-    SUMMARY_SOURCE_KEYS,
-    default_summary_sources,
-    effective_summary_sources,
-    normalize_summary_sources,
-)
+from apps.common.models import InstallationSettings
+from apps.common.summary_preferences import normalize_summary_sources
 from apps.users.models import User
-from apps.workspaces.models import WorkspaceInvitation, WorkspaceMembership
-
-
-def user_payload(user: User, request: Request) -> dict[str, Any]:
-    memberships = (
-        WorkspaceMembership.objects.select_related("workspace")
-        .filter(user=user, workspace__archived_at__isnull=True)
-        .annotate(workspace_member_count=Count("workspace__memberships"))
-    )
-    active_id = request.session.get("active_workspace_id")
-    installation = InstallationSettings.load()
-    active_membership_item = (
-        next(
-            (item for item in memberships if str(item.workspace_id) == str(active_id)),
-            None,
-        )
-        or memberships.first()
-    )
-    if active_membership_item is not None:
-        active_id = str(active_membership_item.workspace_id)
-        request.session["active_workspace_id"] = active_id
-        summary_sources, summary_scope = effective_summary_sources(
-            user, active_membership_item.workspace, installation
-        )
-    else:
-        summary_sources, summary_scope = default_summary_sources(), "installation"
-    try:
-        installation_sources = normalize_summary_sources(installation.default_summary_sources)
-    except ValidationError:
-        installation_sources = default_summary_sources()
-    return {
-        "id": str(user.id),
-        "email": user.email,
-        "display_name": user.display_name,
-        "role": user.role,
-        "language": effective_language(user, request),
-        "preferred_language": user.language or None,
-        "default_language": installation_language(request),
-        "default_crowdfunding_tax_rate": float(installation.default_crowdfunding_tax_rate),
-        "summary_sources": summary_sources,
-        "summary_sources_scope": summary_scope,
-        "default_summary_sources": installation_sources,
-        "summary_source_keys": list(SUMMARY_SOURCE_KEYS),
-        "active_workspace_id": active_id,
-        "workspaces": [
-            {
-                "id": str(item.workspace_id),
-                "name": item.workspace.name,
-                "slug": item.workspace.slug,
-                "is_personal": item.workspace.is_personal,
-                "is_shared": item.workspace_member_count > 1,
-                "base_currency": item.workspace.base_currency,
-                "role": item.role,
-            }
-            for item in memberships
-        ],
-    }
+from apps.workspaces import services
+from apps.workspaces.models import WorkspaceMembership
 
 
 @api_view(["GET"])
@@ -150,14 +87,11 @@ def update_preferences(request: Request) -> Response:
         if language is None:
             return Response({"error": _("The language is not valid")}, status=400)
     summary_sources: list[str] | None = None
-    clear_summary_sources = False
     if "summary_sources" in data:
         if user.role == User.Role.DEMO:
             return Response({"error": _("The demo account is read-only")}, status=403)
         raw_sources = data.get("summary_sources")
-        if raw_sources is None:
-            clear_summary_sources = True
-        else:
+        if raw_sources is not None:
             try:
                 summary_sources = normalize_summary_sources(raw_sources)
             except ValidationError as exc:
@@ -169,20 +103,10 @@ def update_preferences(request: Request) -> Response:
                     },
                     status=400,
                 )
-    membership = active_membership(request) if "summary_sources" in data else None
-    with transaction.atomic():
-        if language is not None:
-            user.language = language
-            user.save(update_fields=("language",))
-        if membership is not None:
-            if clear_summary_sources:
-                SummaryPreference.objects.filter(user=user, workspace=membership.workspace).delete()
-            else:
-                SummaryPreference.objects.update_or_create(
-                    user=user,
-                    workspace=membership.workspace,
-                    defaults={"included_sources": summary_sources or []},
-                )
+    workspace = active_membership(request).workspace if "summary_sources" in data else None
+    services.update_preferences(
+        user=user, language=language, workspace=workspace, summary_sources=summary_sources
+    )
     if language is not None:
         activate_request_language(request, effective_language(user, request))
     return Response(user_payload(user, request))
@@ -312,43 +236,23 @@ def select_workspace(request: Request) -> Response:
 @api_view(["POST"])
 def invite(request: Request) -> Response:
     membership = active_membership(request)
-    user = cast(User, request.user)
     if membership.role != WorkspaceMembership.Role.OWNER or membership.workspace.is_personal:
         return Response({"error": _("Only the owner can send invitations")}, status=403)
     data = payload(request)
-    role = str(data.get("role", WorkspaceMembership.Role.VIEWER))
-    if role not in {WorkspaceMembership.Role.EDITOR, WorkspaceMembership.Role.VIEWER}:
-        return Response({"error": _("Invalid role")}, status=400)
     try:
-        validate_email(str(data.get("email", "")).strip())
+        invitation, raw_token = services.create_invitation(
+            actor=membership,
+            email=str(data.get("email", "")),
+            role=str(data.get("role", WorkspaceMembership.Role.VIEWER)),
+        )
+    except services.InvitationPermissionDenied:
+        return Response({"error": _("Only the owner can send invitations")}, status=403)
+    except services.InvalidInvitationRole:
+        return Response({"error": _("Invalid role")}, status=400)
     except ValidationError:
         return Response({"error": _("Enter a valid email address")}, status=400)
-    if membership.workspace.memberships.filter(
-        user__email__iexact=str(data.get("email", "")).strip()
-    ).exists():
+    except services.AlreadyWorkspaceMember:
         return Response({"error": _("Already a member")}, status=409)
-    raw_token = secrets.token_urlsafe(32)
-    invitation = WorkspaceInvitation.objects.filter(
-        workspace=membership.workspace,
-        email=str(data.get("email", "")).strip().lower(),
-        accepted_at__isnull=True,
-    ).first()
-    values = {
-        "role": role,
-        "token_hash": hashlib.sha256(raw_token.encode()).hexdigest(),
-        "invited_by": user,
-        "expires_at": timezone.now() + timedelta(days=7),
-    }
-    if invitation:
-        for field, value in values.items():
-            setattr(invitation, field, value)
-        invitation.save()
-    else:
-        invitation = WorkspaceInvitation.objects.create(
-            workspace=membership.workspace,
-            email=str(data.get("email", "")).strip().lower(),
-            **values,
-        )
     return Response(
         {"id": str(invitation.id), "token": raw_token, "expires_at": invitation.expires_at},
         status=201,
@@ -359,26 +263,13 @@ def invite(request: Request) -> Response:
 @transaction.atomic
 def accept_invitation(request: Request) -> Response:
     user = cast(User, request.user)
-    token_hash = hashlib.sha256(str(payload(request).get("token", "")).encode()).hexdigest()
-    invitation = (
-        WorkspaceInvitation.objects.select_for_update()
-        .filter(
-            workspace__is_personal=False,
-            workspace__archived_at__isnull=True,
-            token_hash=token_hash,
-            accepted_at__isnull=True,
-            expires_at__gt=timezone.now(),
+    try:
+        membership = services.accept_invitation(
+            user=user, raw_token=str(payload(request).get("token", ""))
         )
-        .first()
-    )
-    if not invitation or invitation.email.casefold() != user.email.casefold():
+    except services.InvalidInvitation:
         return Response({"error": _("The invitation is invalid or has expired")}, status=400)
-    WorkspaceMembership.objects.get_or_create(
-        workspace=invitation.workspace, user=user, defaults={"role": invitation.role}
-    )
-    invitation.accepted_at = timezone.now()
-    invitation.save(update_fields=("accepted_at",))
-    request.session["active_workspace_id"] = str(invitation.workspace_id)
+    request.session["active_workspace_id"] = str(membership.workspace_id)
     return Response(user_payload(user, request))
 
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { api, json } from "../api/client";
+import { api } from "../api/client";
 import AssetEditorDialog from "../components/AssetEditorDialog.vue";
 import type { AssetReturnMode } from "../components/AssetReturnToggle.vue";
 import CryptoPositionsPanel, {
@@ -9,9 +9,13 @@ import CryptoPositionsPanel, {
 } from "../components/crypto/CryptoPositionsPanel.vue";
 import CryptoMovementsPanel from "../components/crypto/CryptoMovementsPanel.vue";
 import FundPerformanceChart from "../components/FundPerformanceChart.vue";
-import ImporterCatalogStatus from "../components/investments/ImporterCatalogStatus.vue";
+import InvestmentAccountDialog from "../components/investments/InvestmentAccountDialog.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
+import InvestmentPerformanceShell, {
+  type InvestmentPerformanceModel,
+} from "../components/investments/InvestmentPerformanceShell.vue";
+import InvestmentPerformanceDateFields from "../components/investments/InvestmentPerformanceDateFields.vue";
 import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
 import type {
   InvestmentAccountBarLabels,
@@ -24,10 +28,9 @@ import {
   useCryptoPortfolio,
   type CryptoPositionSortKey as PositionSortKey,
 } from "../composables/useCryptoPortfolio";
-import {
-  buildImporterOptions,
-  useImporterCatalog,
-} from "../composables/useImporterCatalog";
+import { syncAccountUrl } from "../composables/syncAccountUrl";
+import { useImporterCatalog } from "../composables/useImporterCatalog";
+import { useRequestGuard } from "../composables/useRequestGuard";
 import type {
   MovementDeleteHandle,
   MovementEditorHandle,
@@ -203,8 +206,9 @@ const error = ref("");
 const performanceError = ref("");
 const chartError = ref("");
 const priceMessage = ref("");
+const assetReturnMode = ref<AssetReturnMode>("percent");
 const calendarDialog = ref<HTMLDialogElement>();
-const accountDialog = ref<HTMLDialogElement>();
+const accountDialog = ref<InstanceType<typeof InvestmentAccountDialog>>();
 const assetEditor = ref<AssetEditorHandle>();
 const movementEditor = ref<MovementEditorHandle>();
 const movementDelete = ref<MovementDeleteHandle>();
@@ -213,19 +217,10 @@ const movementPanel = ref<{
   resetPage: () => void;
   initializeMovementRange: () => void;
 }>();
-const accountDialogMode = ref<"create" | "edit">("create");
-const accountName = ref("");
-const accountProvider = ref("");
-const accountImporter = ref("");
-const accountCurrency = ref("EUR");
-const assetReturnMode = ref<AssetReturnMode>("percent");
-const accountBusy = ref(false);
-const accountError = ref("");
-const accountDeleteArmed = ref(false);
 const chartCalendarDialog = ref<HTMLDialogElement>();
-let dashboardGeneration = 0;
-let performanceRequestGeneration = 0;
-let chartRequestGeneration = 0;
+const dashboardGuard = useRequestGuard();
+const performanceGuard = useRequestGuard();
+const chartGuard = useRequestGuard();
 
 const customStart = ref(cryptoPreferences.customStart);
 const customEnd = ref(cryptoPreferences.customEnd);
@@ -369,12 +364,6 @@ const selectedImporter = computed(
       (item) => item.slug === selectedAccountRow.value?.importer_slug,
     ) ?? null,
 );
-const accountImporterOptions = computed(() =>
-  buildImporterOptions(
-    compatibleImporters.value,
-    accountDialogMode.value === "edit" ? selectedAccountRow.value : null,
-  ),
-);
 const displayedRange = computed(() => {
   const points = performancePoints.value;
   if (points.length) {
@@ -388,6 +377,25 @@ const displayedRange = computed(() => {
     t("crypto.ranges.period")
   );
 });
+const performancePanelModel = computed<
+  InvestmentPerformanceModel<PerformanceRange>
+>(() => ({
+  accountLabel: selectedAccountLabel.value,
+  displayedRange: displayedRange.value,
+  range: range.value,
+  mode: mode.value,
+  ranges: ranges.value,
+  lastPerformance: lastPerformance.value,
+  totalValue: totalValue.value,
+  totalInvested: totalCost.value,
+  realizedPnl: realizedPnl.value,
+  periodLabel: periodLabel.value,
+  periodPnl: periodPnl.value,
+  periodPnlPercent: periodPnlPercent.value,
+  loading: performanceLoading.value,
+  error: performanceError.value,
+  formatters: { money, percentage, signedMoney },
+}));
 const chartRangeLabel = computed(() => {
   const points = chart.value?.data ?? [];
   if (points.length)
@@ -552,9 +560,7 @@ function performanceQuery() {
 }
 
 async function loadDashboard(showLoading = true, loadSelectedChart = true) {
-  const generation = ++dashboardGeneration;
-  performanceRequestGeneration += 1;
-  chartRequestGeneration += 1;
+  const isDashboardCurrent = dashboardGuard.start();
   performance.value = null;
   chart.value = null;
   performanceError.value = "";
@@ -563,14 +569,14 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
   error.value = "";
   try {
     const nextAccounts = await api<CryptoAccount[]>("/crypto-accounts");
-    if (generation !== dashboardGeneration) return;
+    if (!isDashboardCurrent()) return;
     accounts.value = nextAccounts;
     if (
       selectedAccount.value !== "all" &&
       !accounts.value.some((item) => String(item.id) === selectedAccount.value)
     ) {
       selectedAccount.value = "all";
-      syncAccountUrl();
+      syncAccountUrl(selectedAccount.value);
     }
     const query = accountQuery();
     const [nextPositions, nextOrders, nextInstruments, nextPrices] =
@@ -580,7 +586,7 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
         api<CryptoInstrument[]>("/cryptos"),
         api<CryptoPrice[]>("/crypto-prices"),
       ]);
-    if (generation !== dashboardGeneration) return;
+    if (!isDashboardCurrent()) return;
     positions.value = nextPositions;
     orders.value = nextOrders;
     instruments.value = nextInstruments;
@@ -592,156 +598,53 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
     if (!available.includes(selectedInstrumentId.value))
       selectedInstrumentId.value = "";
   } catch (reason) {
-    if (generation !== dashboardGeneration) return;
+    if (!isDashboardCurrent()) return;
     error.value =
       reason instanceof Error ? reason.message : t("crypto.errors.load");
   } finally {
-    if (showLoading && generation === dashboardGeneration)
-      loading.value = false;
+    if (showLoading && isDashboardCurrent()) loading.value = false;
   }
-  if (generation === dashboardGeneration && !error.value) {
-    await loadPerformance(generation);
+  if (isDashboardCurrent() && !error.value) {
+    await loadPerformance(isDashboardCurrent);
     if (loadSelectedChart && selectedInstrumentId.value)
-      await loadChart(generation);
-    return generation;
+      await loadChart(isDashboardCurrent);
+    return isDashboardCurrent;
   }
 }
 
-async function loadPerformance(generation = dashboardGeneration) {
-  if (generation !== dashboardGeneration) return;
-  const request = ++performanceRequestGeneration;
+async function loadPerformance(isDashboardCurrent = dashboardGuard.capture()) {
+  if (!isDashboardCurrent()) return;
+  const isCurrent = performanceGuard.start(isDashboardCurrent);
   performanceLoading.value = true;
   performanceError.value = "";
   try {
     const result = await api<InvestmentPerformanceResponse>(
       `/investment-performance/crypto?${performanceQuery()}`,
     );
-    if (
-      generation !== dashboardGeneration ||
-      request !== performanceRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     performance.value = result;
   } catch (reason) {
-    if (
-      generation !== dashboardGeneration ||
-      request !== performanceRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     performance.value = null;
     performanceError.value =
       reason instanceof Error ? reason.message : t("crypto.errors.performance");
   } finally {
-    if (
-      generation === dashboardGeneration &&
-      request === performanceRequestGeneration
-    )
-      performanceLoading.value = false;
+    if (isCurrent()) performanceLoading.value = false;
   }
-}
-
-function syncAccountUrl() {
-  const url = new URL(window.location.href);
-  if (selectedAccount.value === "all") url.searchParams.delete("account");
-  else url.searchParams.set("account", selectedAccount.value);
-  window.history.replaceState(window.history.state, "", url);
 }
 
 async function changeAccount(account: string) {
   selectedAccount.value = account;
   movementPanel.value?.resetForAccount(true);
   closePosition();
-  syncAccountUrl();
+  syncAccountUrl(selectedAccount.value);
   await loadDashboard(false);
 }
 
-function openAccountDialog() {
-  accountDialogMode.value = "create";
-  accountName.value = "";
-  accountProvider.value = "";
-  accountImporter.value = "";
-  accountCurrency.value = "EUR";
-  accountError.value = "";
-  accountDeleteArmed.value = false;
-  accountDialog.value?.showModal();
-}
-
-function openEditAccountDialog() {
-  const account = accounts.value.find(
-    (item) => String(item.id) === selectedAccount.value,
-  );
-  if (!account) return;
-  accountDialogMode.value = "edit";
-  accountName.value = account.name;
-  accountProvider.value = account.platform;
-  accountImporter.value = account.importer_slug || "none";
-  accountCurrency.value = account.currency || "EUR";
-  accountError.value = "";
-  accountDeleteArmed.value = false;
-  accountDialog.value?.showModal();
-}
-
-function closeAccountDialog() {
-  if (!accountBusy.value) accountDialog.value?.close();
-}
-
-async function saveAccount() {
-  const name = accountName.value.trim();
-  const provider = accountProvider.value.trim();
-  if (!name || !provider || !accountImporter.value) return;
-  accountBusy.value = true;
-  accountError.value = "";
-  try {
-    const target =
-      accountDialogMode.value === "edit"
-        ? `/crypto-accounts/${selectedAccount.value}`
-        : "/crypto-accounts";
-    const saved = await api<CryptoAccount>(
-      target,
-      json(accountDialogMode.value === "edit" ? "PUT" : "POST", {
-        name,
-        platform: provider,
-        importer_slug: accountImporter.value,
-        currency: accountCurrency.value.trim().toUpperCase(),
-      }),
-    );
-    selectedAccount.value = String(saved.id);
-    movementPanel.value?.resetForAccount(false);
-    syncAccountUrl();
-    accountDialog.value?.close();
-    await loadDashboard();
-  } catch (reason) {
-    accountError.value =
-      reason instanceof Error ? reason.message : t("crypto.errors.saveAccount");
-  } finally {
-    accountBusy.value = false;
-  }
-}
-
-async function deleteAccount() {
-  if (!accountDeleteArmed.value) {
-    accountDeleteArmed.value = true;
-    return;
-  }
-  accountBusy.value = true;
-  accountError.value = "";
-  try {
-    await api(`/crypto-accounts/${selectedAccount.value}`, {
-      method: "DELETE",
-    });
-    selectedAccount.value = "all";
-    movementPanel.value?.resetForAccount(false);
-    syncAccountUrl();
-    accountDialog.value?.close();
-    await loadDashboard();
-  } catch (reason) {
-    accountError.value =
-      reason instanceof Error
-        ? reason.message
-        : t("crypto.errors.deleteAccount");
-  } finally {
-    accountBusy.value = false;
-  }
+function applyAccountMutation(account: string) {
+  selectedAccount.value = account;
+  movementPanel.value?.resetForAccount(false);
+  syncAccountUrl(account);
 }
 
 function chartQuery() {
@@ -751,9 +654,9 @@ function chartQuery() {
   return `range=${chartRange.value}&interval=${resolvedCandleInterval.value}`;
 }
 
-async function loadChart(generation = dashboardGeneration) {
-  if (generation !== dashboardGeneration || !selectedInstrumentId.value) return;
-  const request = ++chartRequestGeneration;
+async function loadChart(isDashboardCurrent = dashboardGuard.capture()) {
+  if (!isDashboardCurrent() || !selectedInstrumentId.value) return;
+  const isCurrent = chartGuard.start(isDashboardCurrent);
   const instrumentId = selectedInstrumentId.value;
   if (!instrumentId) {
     chart.value = null;
@@ -767,33 +670,21 @@ async function loadChart(generation = dashboardGeneration) {
     const result = await api<CryptoChartResponse>(
       `/crypto-chart/${encodeURIComponent(instrumentId)}?${chartQuery()}`,
     );
-    if (
-      generation !== dashboardGeneration ||
-      request !== chartRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     chart.value = result;
   } catch (reason) {
-    if (
-      generation !== dashboardGeneration ||
-      request !== chartRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     chart.value = null;
     chartError.value =
       reason instanceof Error ? reason.message : t("crypto.errors.chart");
   } finally {
-    if (
-      generation === dashboardGeneration &&
-      request === chartRequestGeneration
-    )
-      chartLoading.value = false;
+    if (isCurrent()) chartLoading.value = false;
   }
 }
 
 function closePosition() {
   selectedInstrumentId.value = "";
-  chartRequestGeneration += 1;
+  chartGuard.invalidate();
   chart.value = null;
   chartLoading.value = false;
   chartError.value = "";
@@ -976,8 +867,8 @@ async function refreshPrices() {
 async function handleAssetSaved(asset: EditableAsset) {
   const targetInstrumentId = asset.id;
   if (targetInstrumentId) selectedInstrumentId.value = targetInstrumentId;
-  const generation = await loadDashboard(true, false);
-  if (generation !== dashboardGeneration || !targetInstrumentId) return;
+  const isDashboardCurrent = await loadDashboard(true, false);
+  if (!isDashboardCurrent?.() || !targetInstrumentId) return;
   selectedInstrumentId.value = targetInstrumentId;
   await loadChart();
 }
@@ -987,11 +878,6 @@ function loadView() {
   void loadDashboard();
 }
 onMounted(loadView);
-onBeforeUnmount(() => {
-  dashboardGeneration += 1;
-  performanceRequestGeneration += 1;
-  chartRequestGeneration += 1;
-});
 </script>
 
 <template>
@@ -1027,8 +913,10 @@ onBeforeUnmount(() => {
         :importer-catalog-loading="importerCatalogLoading"
         :importer-catalog-error="importerCatalogError"
         @change-account="changeAccount"
-        @open-account-dialog="openAccountDialog"
-        @open-account-editor="openEditAccountDialog"
+        @open-account-dialog="accountDialog?.open()"
+        @open-account-editor="
+          selectedAccountRow && accountDialog?.open(selectedAccountRow)
+        "
         @imported="loadDashboard"
         @retry-importers="loadImporterCatalog"
       />
@@ -1053,112 +941,16 @@ onBeforeUnmount(() => {
         @refresh="refreshPrices"
       />
 
-      <article class="fund-performance-panel crypto-performance-panel">
-        <header class="fund-performance-header">
-          <div>
-            <p class="section-label">{{ t("crypto.performance.section") }}</p>
-            <h2>{{ t("crypto.performance.title") }}</h2>
-            <p class="fund-range-label">
-              {{ selectedAccountLabel }} · {{ displayedRange }}
-            </p>
-          </div>
-          <div class="stock-performance-controls">
-            <div
-              class="fund-mode-control"
-              :aria-label="t('crypto.performance.chartModeAria')"
-            >
-              <button
-                type="button"
-                :class="{ active: mode === 'value' }"
-                :aria-pressed="mode === 'value'"
-                @click="selectPerformanceMode('value')"
-              >
-                {{ t("crypto.performance.portfolioValue") }}
-              </button>
-              <button
-                type="button"
-                :class="{ active: mode === 'return' }"
-                :aria-pressed="mode === 'return'"
-                @click="selectPerformanceMode('return')"
-              >
-                {{ t("crypto.performance.returnPercent") }}
-              </button>
-            </div>
-            <div
-              class="fund-range-control"
-              :aria-label="t('crypto.performance.rangeAria')"
-            >
-              <button
-                v-for="item in ranges"
-                :key="item.key"
-                type="button"
-                :class="{ active: range === item.key }"
-                :aria-pressed="range === item.key"
-                @click="selectRange(item.key)"
-              >
-                {{ item.label }}
-              </button>
-            </div>
-          </div>
-        </header>
-        <div class="stock-performance-meta">
-          <div>
-            <small>{{ t("crypto.performance.closingValue") }}</small
-            ><strong>{{ money(lastPerformance?.value ?? totalValue) }}</strong>
-          </div>
-          <div>
-            <small>{{ t("crypto.performance.contributedCapital") }}</small
-            ><strong>{{
-              money(lastPerformance?.invested ?? totalCost)
-            }}</strong>
-          </div>
-          <div>
-            <small>{{ t("crypto.performance.totalPnl") }}</small
-            ><strong
-              :class="{
-                positive: (lastPerformance?.pnl ?? 0) >= 0,
-                negative: (lastPerformance?.pnl ?? 0) < 0,
-              }"
-              >{{ signedMoney(lastPerformance?.pnl ?? 0) }}</strong
-            ><span>{{
-              percentage((lastPerformance?.pnl_percent ?? 0) / 100)
-            }}</span>
-          </div>
-          <div>
-            <small>{{ t("crypto.performance.realizedPnl") }}</small
-            ><strong
-              :class="{ positive: realizedPnl >= 0, negative: realizedPnl < 0 }"
-              >{{ signedMoney(realizedPnl) }}</strong
-            >
-          </div>
-          <div>
-            <small>{{ periodLabel }}</small
-            ><strong
-              :class="{ positive: periodPnl >= 0, negative: periodPnl < 0 }"
-              >{{ signedMoney(periodPnl) }}</strong
-            ><span>{{ percentage(periodPnlPercent) }}</span>
-          </div>
-        </div>
-        <div v-if="performanceLoading" class="fund-chart-state">
-          {{ t("crypto.performance.calculating") }}
-        </div>
-        <div v-else-if="performanceError" class="fund-chart-state error-state">
-          <strong>{{ t("crypto.performance.unavailable") }}</strong>
-          <p>{{ performanceError }}</p>
-          <button type="button" @click="loadPerformance()">
-            {{ t("crypto.actions.retry") }}
-          </button>
-        </div>
-        <FundPerformanceChart
-          v-else-if="performancePoints.length >= 2"
-          :points="performancePoints"
-          :mode="mode"
-        />
-        <div v-else class="fund-chart-state">
-          <strong>{{ t("crypto.performance.insufficientHistory") }}</strong>
-          <p>{{ t("crypto.performance.insufficientHistoryHint") }}</p>
-        </div>
-      </article>
+      <InvestmentPerformanceShell
+        variant="crypto"
+        :model="performancePanelModel"
+        :has-history="performancePoints.length >= 2"
+        @update:mode="selectPerformanceMode"
+        @select-range="selectRange"
+        @retry="loadPerformance()"
+      >
+        <FundPerformanceChart :points="performancePoints" :mode="mode" />
+      </InvestmentPerformanceShell>
 
       <CryptoPositionsPanel
         :positions="positions"
@@ -1242,27 +1034,14 @@ onBeforeUnmount(() => {
               </h2>
             </div>
           </header>
-          <div class="calendar-fields">
-            <label>
-              <span>{{ t("crypto.calendar.from") }}</span>
-              <input
-                v-model="draftStart"
-                type="date"
-                :max="draftEnd"
-                required
-              />
-            </label>
-            <span aria-hidden="true">→</span>
-            <label>
-              <span>{{ t("crypto.calendar.to") }}</span>
-              <input
-                v-model="draftEnd"
-                type="date"
-                :min="draftStart"
-                required
-              />
-            </label>
-          </div>
+          <InvestmentPerformanceDateFields
+            v-model:start="draftStart"
+            v-model:end="draftEnd"
+            class="calendar-fields"
+            :from-label="t('crypto.calendar.from')"
+            :to-label="t('crypto.calendar.to')"
+            show-separator
+          />
           <footer class="calendar-dialog-actions">
             <button type="button" @click="closeCalendar">
               {{ t("crypto.actions.cancel") }}
@@ -1321,138 +1100,17 @@ onBeforeUnmount(() => {
           </footer>
         </form>
       </dialog>
-
-      <dialog
-        ref="accountDialog"
-        class="calendar-dialog account-dialog"
-        aria-labelledby="account-dialog-title"
-        @cancel.prevent="closeAccountDialog"
-      >
-        <form @submit.prevent="saveAccount">
-          <header>
-            <div>
-              <p class="section-label">{{ t("crypto.accounts.section") }}</p>
-              <h2 id="account-dialog-title">
-                {{
-                  accountDialogMode === "edit"
-                    ? t("crypto.accounts.manageTitle")
-                    : t("crypto.accounts.addTitle")
-                }}
-              </h2>
-            </div>
-          </header>
-          <div class="account-fields">
-            <label>
-              <span>{{ t("crypto.accounts.name") }}</span>
-              <input
-                v-model="accountName"
-                type="text"
-                :placeholder="t('crypto.accounts.namePlaceholder')"
-                required
-              />
-            </label>
-            <label>
-              <span>{{ t("crypto.accounts.exchange") }}</span>
-              <input
-                v-model="accountProvider"
-                type="text"
-                :placeholder="t('crypto.accounts.exchangePlaceholder')"
-                required
-              />
-            </label>
-            <label>
-              <span>{{ t("crypto.accounts.currency") }}</span>
-              <input
-                v-model="accountCurrency"
-                maxlength="3"
-                minlength="3"
-                pattern="[A-Za-z]{3}"
-                required
-              />
-            </label>
-            <label class="importer-field">
-              <span>{{ t("crypto.accounts.importer") }}</span>
-              <select
-                v-model="accountImporter"
-                :aria-busy="importerCatalogLoading"
-                :aria-describedby="
-                  importerCatalogLoading || importerCatalogError
-                    ? 'catalog-status'
-                    : undefined
-                "
-                required
-              >
-                <option value="" disabled>
-                  {{ t("crypto.accounts.chooseImporter") }}
-                </option>
-                <option value="none">
-                  {{ t("crypto.accounts.noImporter") }}
-                </option>
-                <option
-                  v-for="item in accountImporterOptions"
-                  :key="item.slug"
-                  :value="item.slug"
-                >
-                  {{ item.label }}
-                </option>
-              </select>
-            </label>
-          </div>
-          <ImporterCatalogStatus
-            :loading="importerCatalogLoading"
-            :error="importerCatalogError"
-            @retry="loadImporterCatalog"
-          />
-          <p class="account-dialog-note">
-            {{ t("crypto.accounts.importerNote") }}
-          </p>
-          <p v-if="accountError" class="account-dialog-error" role="alert">
-            {{ accountError }}
-          </p>
-          <footer class="calendar-dialog-actions">
-            <button
-              v-if="accountDialogMode === 'edit'"
-              class="danger ghost-danger"
-              type="button"
-              :disabled="accountBusy"
-              @click="deleteAccount"
-            >
-              {{
-                accountDeleteArmed
-                  ? t("crypto.accounts.confirmDelete")
-                  : t("crypto.accounts.delete")
-              }}
-            </button>
-            <span class="footer-spacer" />
-            <button
-              type="button"
-              :disabled="accountBusy"
-              @click="closeAccountDialog"
-            >
-              {{ t("crypto.actions.cancel") }}
-            </button>
-            <button
-              class="primary"
-              type="submit"
-              :disabled="
-                accountBusy ||
-                !accountName.trim() ||
-                !accountProvider.trim() ||
-                !accountImporter
-              "
-            >
-              {{
-                accountBusy
-                  ? t("crypto.accounts.saving")
-                  : accountDialogMode === "edit"
-                    ? t("crypto.accounts.saveChanges")
-                    : t("crypto.accounts.create")
-              }}
-            </button>
-          </footer>
-        </form>
-      </dialog>
     </template>
+    <InvestmentAccountDialog
+      ref="accountDialog"
+      kind="crypto"
+      :importers="compatibleImporters"
+      :catalog-loading="importerCatalogLoading"
+      :catalog-error="importerCatalogError"
+      :reload="loadDashboard"
+      @account-changed="applyAccountMutation"
+      @retry-importers="loadImporterCatalog"
+    />
     <CryptoMovementsPanel
       v-show="!loading && !error"
       ref="movementPanel"
@@ -1488,7 +1146,7 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   padding: 8px 48px 56px;
 }
-.calendar-fields input {
+.calendar-fields :deep(input) {
   padding: 8px 28px 8px 10px;
   border: 1px solid var(--fz-line);
   border-radius: 10px;
@@ -1496,115 +1154,6 @@ onBeforeUnmount(() => {
   color: var(--fz-ink);
   font-size: 11px;
   font-weight: 720;
-}
-.fund-performance-panel {
-  margin-top: 20px;
-  padding: 24px;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 22px;
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.fund-performance-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 18px;
-}
-.fund-performance-header h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
-}
-.fund-range-label {
-  margin: 7px 0 0;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.stock-performance-controls {
-  display: grid;
-  justify-items: end;
-  gap: 9px;
-}
-.fund-mode-control,
-.fund-range-control {
-  display: flex;
-  padding: 4px;
-  border-radius: 11px;
-  background: var(--fz-surface-soft);
-}
-.fund-mode-control button,
-.fund-range-control button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.fund-mode-control button.active,
-.fund-range-control button.active {
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
-}
-.stock-performance-meta {
-  margin: 19px 0 4px;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
-}
-.stock-performance-meta > div {
-  min-width: 0;
-  padding: 12px 13px;
-  display: grid;
-  gap: 4px;
-  border-right: 1px solid var(--fz-line);
-  border-bottom: 1px solid var(--fz-line);
-}
-.stock-performance-meta small,
-.stock-performance-meta span {
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.stock-performance-meta strong {
-  overflow: hidden;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fund-chart-state {
-  min-height: 180px;
-  display: grid;
-  place-content: center;
-  gap: 5px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  text-align: center;
-}
-.fund-chart-state strong {
-  color: var(--fz-ink);
-  font-size: 12px;
-}
-.fund-chart-state p {
-  margin: 0;
-}
-.fund-chart-state button {
-  width: fit-content;
-  margin: 4px auto 0;
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
 }
 .calendar-dialog {
   width: min(520px, calc(100vw - 32px));
@@ -1642,76 +1191,29 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   background: var(--fz-surface-soft);
 }
-.calendar-fields label {
+.calendar-fields :deep(label) {
   display: grid;
   gap: 7px;
 }
-.calendar-fields label span {
+.calendar-fields :deep(label span) {
   color: var(--fz-muted);
   font-size: 9px;
   font-weight: 690;
 }
-.calendar-fields > span {
+.calendar-fields > :deep(span) {
   padding-bottom: 9px;
   color: var(--fz-muted);
 }
-.calendar-fields input {
+.calendar-fields :deep(input) {
   width: 100%;
   min-width: 0;
   padding-right: 10px;
-}
-.account-fields {
-  margin-top: 23px;
-  padding: 18px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.account-fields label {
-  display: grid;
-  gap: 7px;
-}
-.account-fields span {
-  color: var(--fz-muted);
-  font-size: 9px;
-  font-weight: 690;
-}
-.account-fields input,
-.account-fields select {
-  min-width: 0;
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font-size: 10px;
-}
-.account-fields input::placeholder {
-  color: color-mix(in srgb, var(--fz-muted) 68%, transparent);
-}
-.account-dialog-note {
-  margin: 14px 2px 0;
-  color: var(--fz-muted);
-  font-size: 9px;
-  line-height: 1.55;
-}
-.account-dialog-error {
-  margin: 10px 2px 0;
-  color: var(--fz-negative);
-  font-size: 9px;
-  font-weight: 680;
 }
 .calendar-dialog-actions {
   margin-top: 20px;
   display: flex;
   justify-content: flex-end;
   gap: 9px;
-}
-.calendar-dialog-actions .footer-spacer {
-  flex: 1;
 }
 .calendar-dialog-actions button {
   padding: 9px 13px;
@@ -1727,13 +1229,6 @@ onBeforeUnmount(() => {
   border-color: var(--fz-accent);
   background: var(--fz-accent);
   color: #f4fff9;
-}
-.calendar-dialog-actions .danger {
-  border-color: color-mix(in srgb, var(--fz-negative) 55%, var(--fz-line));
-  color: var(--fz-negative);
-}
-.calendar-dialog-actions .ghost-danger {
-  background: transparent;
 }
 .calendar-dialog-actions button:disabled {
   opacity: 0.48;
@@ -1761,11 +1256,6 @@ onBeforeUnmount(() => {
   grid-column: 1 / -1;
 }
 
-@media (max-width: 1180px) {
-  .stock-performance-meta {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 @media (max-width: 720px) {
   .crypto-page {
     padding: 4px 18px 32px;
@@ -1773,10 +1263,7 @@ onBeforeUnmount(() => {
   .calendar-fields {
     grid-template-columns: minmax(0, 1fr);
   }
-  .account-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .calendar-fields > span {
+  .calendar-fields > :deep(span) {
     display: none;
   }
   .crypto-loading {
@@ -1785,42 +1272,15 @@ onBeforeUnmount(() => {
   .crypto-loading div:last-child {
     grid-column: auto;
   }
-  .fund-performance-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .fund-performance-header {
-    display: grid;
-    justify-content: stretch;
-    gap: 14px;
-  }
-  .stock-performance-controls {
-    justify-items: stretch;
-    overflow-x: auto;
-  }
-  .fund-mode-control,
-  .fund-range-control {
-    width: max-content;
-    max-width: 100%;
-    overflow-x: auto;
-  }
-  .stock-performance-meta {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 /* Type hierarchy shared with Stocks and Funds. */
 .section-label {
   font-size: 10px;
 }
-.calendar-fields label span,
-.account-fields span,
-.account-dialog-note,
-.account-dialog-error {
+.calendar-fields :deep(label span) {
   font-size: 11px;
 }
-.account-fields input,
-.account-fields select,
 .calendar-dialog-actions button {
   font-size: 12px;
 }

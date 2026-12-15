@@ -14,6 +14,7 @@ from uuid import UUID
 
 from .money import ZERO, decimal
 from .positions import base_amount
+from .savebacks import is_trade_republic_saveback
 
 Record = Mapping[str, Any]
 
@@ -64,15 +65,10 @@ def _amount(record: Record) -> Decimal:
 
 
 def _is_saveback(record: Record) -> bool:
-    if not bool(record.get("es_saveback") or record.get("is_saveback")):
-        return False
-    provider = _text(
-        record.get("plataforma") or record.get("provider") or record.get("provider_label")
+    return is_trade_republic_saveback(
+        record.get("plataforma") or record.get("provider") or record.get("provider_label"),
+        record.get("es_saveback") or record.get("is_saveback"),
     )
-    # Match the existing position-analysis policy exactly: only explicit Trade
-    # Republic saveback rows qualify; a missing or unrelated provider is a
-    # normal-cost purchase even when its flag is set.
-    return "trade republic" in provider.casefold()
 
 
 def _record_sort_key(record: Record) -> tuple[str, str]:

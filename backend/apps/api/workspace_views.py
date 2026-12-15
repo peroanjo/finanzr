@@ -15,9 +15,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.models import Account
-from apps.api.auth import user_payload
 from apps.api.context import active_membership, workspace
 from apps.api.request_data import payload
+from apps.api.session_projection import user_payload
 from apps.portfolio.models import ManualAsset
 from apps.real_estate.models import RealEstateInvestment
 from apps.users.models import User

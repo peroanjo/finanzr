@@ -11,7 +11,7 @@ from apps.accounts.models import Account
 from apps.api.account_queries import (
     find_traded_account,
 )
-from apps.api.sharing import visible_accounts
+from apps.api.sharing import visible_accounts, visible_accounts_for_workspace
 from apps.api.transaction_projection import (
     CalculationTransaction,
     calculation_identifier_scheme,
@@ -22,6 +22,7 @@ from apps.market_data.models import (
     Instrument,
 )
 from apps.transactions.models import Transaction
+from apps.workspaces.models import Workspace
 
 
 def selected_traded_account(request: Request, kind: str) -> Account | None:
@@ -60,10 +61,22 @@ def transaction_queryset(
 def transaction_calculation_rows(
     request: Request, kind: str, selected_account: Account | None = None
 ) -> list[dict[str, Any]]:
-    """Return private legacy-shaped rows for pure position calculations."""
-    queryset = Transaction.objects.filter(
-        account__in=visible_accounts(request), instrument__kind=kind
+    return _transaction_calculation_rows(visible_accounts(request), kind, selected_account)
+
+
+def transaction_calculation_rows_for_workspace(
+    current_workspace: Workspace, kind: str, selected_account: Account | None = None
+) -> list[dict[str, Any]]:
+    return _transaction_calculation_rows(
+        visible_accounts_for_workspace(current_workspace), kind, selected_account
     )
+
+
+def _transaction_calculation_rows(
+    accounts: QuerySet[Account], kind: str, selected_account: Account | None
+) -> list[dict[str, Any]]:
+    """Return private legacy-shaped rows for pure position calculations."""
+    queryset = Transaction.objects.filter(account__in=accounts, instrument__kind=kind)
     if selected_account is not None:
         queryset = queryset.filter(account=selected_account)
     # Account display columns come from the same statement, including the

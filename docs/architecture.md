@@ -39,12 +39,22 @@ modules. There is no aggregate `views.py` or compatibility export facade.
 
 - `context.py` resolves the session workspace; `permissions.py` owns write-role
   checks and the separate demo-account restriction. `request_data.py` contains
-  shared request parsing.
-- `account_views.py` handles accounts and savings/manual-investment snapshots.
-  `transaction_views.py` handles traded movements; `instrument_views.py` handles
-  catalogue identities; `market_views.py` handles prices, charts and splits.
-- `analysis_views.py`, `performance_views.py` and `overview_views.py` own position
-  analysis, historical investment performance and consolidated overview routes.
+  shared request parsing, and `session_projection.py` owns the shared session
+  payload (`user_payload`) consumed by `auth.py`, `workspace_views.py` and
+  `privacy.py`.
+- `backend/apps/api/schemas/` holds domain-owned DRF request/response serializers
+  (`accounts`, `auth`, `budget`, `common`, `imports`, `instruments`, `market`,
+  `overview`, `portfolio`, `real_estate`, `transactions`) with direct imports and
+  no aggregate re-export barrel.
+- `account_views.py`, `transaction_views.py`, `instrument_views.py`, `uploads.py`
+  and `auth.py` act as HTTP adapters that validate inputs and permissions and
+  delegate transactional workflows to owning Django app services:
+  `apps/accounts/services.py`, `apps/transactions/services.py`,
+  `apps/market_data/services.py`, `apps/imports/services.py` and
+  `apps/workspaces/services.py`.
+- `analysis_views.py`, `performance_views.py` and `overview_views.py` delegate
+  workspace-scoped reporting to `analysis_queries.py`, `performance_queries.py`
+  and `overview_queries.py` (which run without requiring a DRF `Request`).
   The overview screen reads `GET /api/overview` for `summary` and `history`
   from one calculation. The separate `/api/summary` and `/api/net-worth-history`
   contracts remain available. Projects load independently through `/api/real-estate`.
@@ -53,8 +63,8 @@ modules. There is no aggregate `views.py` or compatibility export facade.
   import view modules. Projection modules translate between stored records,
   private calculation inputs and public response fields.
 - `privacy.py` builds the v4 export from those readers and projections rather
-  than invoking decorated HTTP endpoints. Its archival rules and per-section
-  errors remain part of the existing export contract.
+  than invoking decorated HTTP endpoints or `auth.py`. Its archival rules and
+  per-section errors remain part of the existing export contract.
 
 Backend API tests follow these domains. Shared fixtures provide a session and
 only the financial records needed by each domain; the full seed remains for

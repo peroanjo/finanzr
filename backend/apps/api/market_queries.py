@@ -8,13 +8,13 @@ from django.utils.translation import gettext as _
 from rest_framework.request import Request
 
 from apps.api.context import workspace
-from apps.api.instrument_queries import workspace_instruments
+from apps.api.instrument_queries import workspace_instruments_for_workspace
 from apps.api.market_data_projection import (
     price_calculation_row,
     price_row,
 )
 from apps.api.projection import select_identifier
-from apps.api.sharing import market_scope, visible_market_rows
+from apps.api.sharing import market_scope_for_workspace, visible_market_rows_for_workspace
 from apps.market_data.fx import (
     normalize_currency,
     rate_to_base,
@@ -34,10 +34,9 @@ from apps.workspaces.models import Workspace
 
 
 def _selected_market_prices(
-    request: Request, kind: str
-) -> tuple[Workspace, list[MarketPrice | WorkspaceMarketPriceOverride]]:
-    current_workspace = workspace(request)
-    instruments = workspace_instruments(request, kind)
+    current_workspace: Workspace, kind: str
+) -> list[MarketPrice | WorkspaceMarketPriceOverride]:
+    instruments = workspace_instruments_for_workspace(current_workspace, kind)
     latest_provider_price_id = Subquery(
         MarketPrice.objects.filter(
             instrument_id=OuterRef("pk"),
@@ -63,7 +62,7 @@ def _selected_market_prices(
         provider_price.instrument_id: provider_price for provider_price in queryset
     }
     overrides = (
-        visible_market_rows(request, WorkspaceMarketPriceOverride)
+        visible_market_rows_for_workspace(current_workspace, WorkspaceMarketPriceOverride)
         .select_related("instrument")
         .prefetch_related("instrument__identifiers")
         .filter(
@@ -74,11 +73,12 @@ def _selected_market_prices(
         existing = selected.get(override.instrument_id)
         if existing is None or override.quoted_at >= existing.quoted_at:
             selected[override.instrument_id] = override
-    return current_workspace, list(selected.values())
+    return list(selected.values())
 
 
 def price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
-    current_workspace, selected_prices = _selected_market_prices(request, kind)
+    current_workspace = workspace(request)
+    selected_prices = _selected_market_prices(current_workspace, kind)
     base_currency = normalize_currency(current_workspace.base_currency)
 
     rows = []
@@ -87,7 +87,7 @@ def price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
             selected_price.currency,
             base_currency,
             selected_price.quoted_at.date(),
-            workspace=market_scope(request, selected_price.instrument_id),
+            workspace=market_scope_for_workspace(current_workspace, selected_price.instrument_id),
         )
         rows.append(
             price_row(
@@ -103,8 +103,14 @@ def price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
 
 
 def calculation_price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
+    return calculation_price_rows_for_workspace(workspace(request), kind)
+
+
+def calculation_price_rows_for_workspace(
+    current_workspace: Workspace, kind: str
+) -> list[dict[str, Any]]:
     """Return the private transitional price shape used by domain calculators."""
-    current_workspace, selected_prices = _selected_market_prices(request, kind)
+    selected_prices = _selected_market_prices(current_workspace, kind)
     base_currency = normalize_currency(current_workspace.base_currency)
     rows = []
     for selected_price in selected_prices:
@@ -112,7 +118,7 @@ def calculation_price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
             selected_price.currency,
             base_currency,
             selected_price.quoted_at.date(),
-            workspace=market_scope(request, selected_price.instrument_id),
+            workspace=market_scope_for_workspace(current_workspace, selected_price.instrument_id),
         )
         rows.append(
             price_calculation_row(

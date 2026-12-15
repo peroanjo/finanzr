@@ -348,7 +348,7 @@ describe("FundsView", () => {
         const created = {
           id: accountThreeId,
           name: "Nueva cartera",
-          platform: "MyInvestor",
+          platform: "Example broker",
           type: "renta_variable",
           currency: "EUR",
           importer_slug: "fund_broker",
@@ -1620,16 +1620,23 @@ describe("FundsView", () => {
     );
     const inputs = accountDialog.findAll("input");
     await inputs[0].setValue("Nueva cartera");
-    await inputs[1].setValue("MyInvestor");
-    await inputs[2].setValue("renta_variable");
+    await inputs[1].setValue("Example broker");
+    await inputs[3].setValue("renta_variable");
     await accountDialog.get("select").setValue("fund_broker");
     await accountDialog.get("form").trigger("submit");
     await flushPromises();
 
-    expect(apiMock).toHaveBeenCalledWith(
-      "/fund-accounts",
-      expect.objectContaining({ method: "POST" }),
+    const postCall = apiMock.mock.calls.find(
+      ([path, init]) => path === "/fund-accounts" && init?.method === "POST",
     );
+    expect(postCall).toBeDefined();
+    expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+      name: "Nueva cartera",
+      platform: "Example broker",
+      type: "renta_variable",
+      importer_slug: "fund_broker",
+      currency: "EUR",
+    });
     expect(window.location.search).toBe(`?account=${accountThreeId}`);
     expect(wrapper.get(".fund-account-copy").text()).toContain("Nueva cartera");
   });

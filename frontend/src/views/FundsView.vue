@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
 import type { AssetReturnMode } from "../components/AssetReturnToggle.vue";
+import InvestmentPerformanceDateFields from "../components/investments/InvestmentPerformanceDateFields.vue";
 import FundPerformancePanel, {
   type FundPerformancePanelModel,
   type PerformanceMode,
@@ -10,7 +11,7 @@ import FundPerformancePanel, {
 } from "../components/funds/FundPerformancePanel.vue";
 import FundMovementsPanel from "../components/funds/FundMovementsPanel.vue";
 import FundPositionsPanel from "../components/funds/FundPositionsPanel.vue";
-import ImporterCatalogStatus from "../components/investments/ImporterCatalogStatus.vue";
+import InvestmentAccountDialog from "../components/investments/InvestmentAccountDialog.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
 import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
@@ -44,10 +45,9 @@ import {
   useFundsPortfolio,
   type FundPositionSortKey,
 } from "../composables/useFundsPortfolio";
-import {
-  buildImporterOptions,
-  useImporterCatalog,
-} from "../composables/useImporterCatalog";
+import { syncAccountUrl } from "../composables/syncAccountUrl";
+import { useImporterCatalog } from "../composables/useImporterCatalog";
+import { useRequestGuard } from "../composables/useRequestGuard";
 import {
   instrumentById,
   instrumentCurrency,
@@ -83,24 +83,15 @@ const fundChartLoading = ref(false);
 const error = ref("");
 const performanceError = ref("");
 const fundChartError = ref("");
-let dashboardGeneration = 0;
-let performanceRequestGeneration = 0;
-let fundChartRequestGeneration = 0;
-const accountDialog = ref<HTMLDialogElement>();
+const dashboardGuard = useRequestGuard();
+const performanceGuard = useRequestGuard();
+const chartGuard = useRequestGuard();
+const accountDialog = ref<InstanceType<typeof InvestmentAccountDialog>>();
 const calendarDialog = ref<HTMLDialogElement>();
 const fundPriceCalendarDialog = ref<HTMLDialogElement>();
 const fundEditDialog = ref<HTMLDialogElement>();
 const movementEditor = ref<MovementEditorHandle>();
 const movementDelete = ref<MovementDeleteHandle>();
-const accountDialogMode = ref<"create" | "edit">("create");
-const accountName = ref("");
-const accountProvider = ref("");
-const accountType = ref("");
-const accountImporter = ref("");
-const accountCurrency = ref("EUR");
-const accountBusy = ref(false);
-const accountError = ref("");
-const accountDeleteArmed = ref(false);
 const refreshingPrices = ref(false);
 const assetReturnMode = ref<AssetReturnMode>("percent");
 const priceMessage = ref("");
@@ -194,12 +185,6 @@ const selectedImporter = computed(
     compatibleImporters.value.find(
       (item) => item.slug === selectedAccountRow.value?.importer_slug,
     ) ?? null,
-);
-const accountImporterOptions = computed(() =>
-  buildImporterOptions(
-    compatibleImporters.value,
-    accountDialogMode.value === "edit" ? selectedAccountRow.value : null,
-  ),
 );
 const selectedAccountLabel = computed(() =>
   selectedAccount.value === "all"
@@ -458,9 +443,7 @@ function performanceQuery() {
 }
 
 async function loadDashboard(showLoading = true) {
-  const generation = ++dashboardGeneration;
-  performanceRequestGeneration += 1;
-  fundChartRequestGeneration += 1;
+  const isDashboardCurrent = dashboardGuard.start();
   performanceLoading.value = false;
   fundChartLoading.value = false;
   performanceError.value = "";
@@ -469,14 +452,14 @@ async function loadDashboard(showLoading = true) {
   error.value = "";
   try {
     const nextAccounts = await api<FundAccount[]>("/fund-accounts");
-    if (generation !== dashboardGeneration) return;
+    if (!isDashboardCurrent()) return;
     accounts.value = nextAccounts;
     if (
       selectedAccount.value !== "all" &&
       !accounts.value.some((item) => String(item.id) === selectedAccount.value)
     ) {
       selectedAccount.value = "all";
-      syncAccountUrl();
+      syncAccountUrl(selectedAccount.value);
     }
     const query = accountQuery();
     const [nextAnalysis, nextOrders, nextInstruments, nextPrices] =
@@ -486,7 +469,7 @@ async function loadDashboard(showLoading = true) {
         api<FundInstrument[]>("/funds"),
         api<FundPrice[]>("/fund-prices"),
       ]);
-    if (generation !== dashboardGeneration) return;
+    if (!isDashboardCurrent()) return;
     positions.value = nextAnalysis.positions;
     reportedRealizedPnl.value = nextAnalysis.realized_pnl;
     orders.value = nextOrders;
@@ -496,51 +479,37 @@ async function loadDashboard(showLoading = true) {
     if (selectedFund.value && !available.includes(selectedFund.value))
       closeFundDetail();
   } catch (reason) {
-    if (generation !== dashboardGeneration) return;
+    if (!isDashboardCurrent()) return;
     error.value =
       reason instanceof Error ? reason.message : t("funds.errors.load");
   } finally {
-    if (showLoading && generation === dashboardGeneration)
-      loading.value = false;
+    if (showLoading && isDashboardCurrent()) loading.value = false;
   }
-  if (generation !== dashboardGeneration || error.value) return;
+  if (!isDashboardCurrent() || error.value) return;
   const chartRequest = selectedFund.value
-    ? loadFundChart(generation)
+    ? loadFundChart(isDashboardCurrent)
     : Promise.resolve();
-  await Promise.all([loadPerformance(generation), chartRequest]);
+  await Promise.all([loadPerformance(isDashboardCurrent), chartRequest]);
 }
 
-async function loadPerformance(generation = dashboardGeneration) {
-  if (generation !== dashboardGeneration) return;
-  const requestGeneration = ++performanceRequestGeneration;
+async function loadPerformance(isDashboardCurrent = dashboardGuard.capture()) {
+  if (!isDashboardCurrent()) return;
+  const isCurrent = performanceGuard.start(isDashboardCurrent);
   performanceLoading.value = true;
   performanceError.value = "";
   try {
     const nextPerformance = await api<InvestmentPerformanceResponse>(
       `/investment-performance/fund?${performanceQuery()}`,
     );
-    if (
-      generation !== dashboardGeneration ||
-      requestGeneration !== performanceRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     performance.value = nextPerformance;
   } catch (reason) {
-    if (
-      generation !== dashboardGeneration ||
-      requestGeneration !== performanceRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     performance.value = null;
     performanceError.value =
       reason instanceof Error ? reason.message : t("funds.errors.performance");
   } finally {
-    if (
-      generation === dashboardGeneration &&
-      requestGeneration === performanceRequestGeneration
-    ) {
-      performanceLoading.value = false;
-    }
+    if (isCurrent()) performanceLoading.value = false;
   }
 }
 
@@ -552,9 +521,9 @@ function fundChartQuery() {
   return `range=${fundRange.value}&interval=${interval}`;
 }
 
-async function loadFundChart(generation = dashboardGeneration) {
-  if (generation !== dashboardGeneration) return;
-  const requestGeneration = ++fundChartRequestGeneration;
+async function loadFundChart(isDashboardCurrent = dashboardGuard.capture()) {
+  if (!isDashboardCurrent()) return;
+  const isCurrent = chartGuard.start(isDashboardCurrent);
   if (!selectedFund.value) {
     fundChart.value = null;
     fundChartLoading.value = false;
@@ -575,28 +544,15 @@ async function loadFundChart(generation = dashboardGeneration) {
     const nextFundChart = await api<FundChartResponse>(
       `/fund-chart/${encodeURIComponent(instrumentId)}?${fundChartQuery()}`,
     );
-    if (
-      generation !== dashboardGeneration ||
-      requestGeneration !== fundChartRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     fundChart.value = nextFundChart;
   } catch (reason) {
-    if (
-      generation !== dashboardGeneration ||
-      requestGeneration !== fundChartRequestGeneration
-    )
-      return;
+    if (!isCurrent()) return;
     fundChart.value = null;
     fundChartError.value =
       reason instanceof Error ? reason.message : t("funds.errors.chart");
   } finally {
-    if (
-      generation === dashboardGeneration &&
-      requestGeneration === fundChartRequestGeneration
-    ) {
-      fundChartLoading.value = false;
-    }
+    if (isCurrent()) fundChartLoading.value = false;
   }
 }
 
@@ -607,7 +563,7 @@ async function selectFund(instrumentId: string) {
 
 function closeFundDetail() {
   selectedFund.value = "";
-  fundChartRequestGeneration += 1;
+  chartGuard.invalidate();
   fundChart.value = null;
   fundChartLoading.value = false;
   fundChartError.value = "";
@@ -657,17 +613,10 @@ async function applyFundCustomRange() {
   await loadFundChart();
 }
 
-function syncAccountUrl() {
-  const url = new URL(window.location.href);
-  if (selectedAccount.value === "all") url.searchParams.delete("account");
-  else url.searchParams.set("account", selectedAccount.value);
-  window.history.replaceState(window.history.state, "", url);
-}
-
 async function changeAccount(account: string) {
   selectedAccount.value = account;
   closeFundDetail();
-  syncAccountUrl();
+  syncAccountUrl(selectedAccount.value);
   await loadDashboard(false);
 }
 
@@ -695,92 +644,9 @@ async function applyCustomRange() {
   await loadPerformance();
 }
 
-function openAccountDialog() {
-  accountDialogMode.value = "create";
-  accountName.value = "";
-  accountProvider.value = "";
-  accountType.value = "";
-  accountImporter.value = "";
-  accountCurrency.value = "EUR";
-  accountError.value = "";
-  accountDeleteArmed.value = false;
-  accountDialog.value?.showModal();
-}
-
-function openEditAccountDialog() {
-  const account = accounts.value.find(
-    (item) => String(item.id) === selectedAccount.value,
-  );
-  if (!account) return;
-  accountDialogMode.value = "edit";
-  accountName.value = account.name;
-  accountProvider.value = account.platform;
-  accountType.value = account.type;
-  accountImporter.value = account.importer_slug || "none";
-  accountCurrency.value = account.currency || "EUR";
-  accountError.value = "";
-  accountDeleteArmed.value = false;
-  accountDialog.value?.showModal();
-}
-
-function closeAccountDialog() {
-  if (!accountBusy.value) accountDialog.value?.close();
-}
-
-async function saveAccount() {
-  const name = accountName.value.trim();
-  const provider = accountProvider.value.trim();
-  if (!name || !provider || !accountImporter.value) return;
-  accountBusy.value = true;
-  accountError.value = "";
-  try {
-    const target =
-      accountDialogMode.value === "edit"
-        ? `/fund-accounts/${selectedAccount.value}`
-        : "/fund-accounts";
-    const saved = await api<FundAccount>(
-      target,
-      json(accountDialogMode.value === "edit" ? "PUT" : "POST", {
-        name,
-        platform: provider,
-        type: accountType.value.trim(),
-        importer_slug: accountImporter.value,
-        currency: accountCurrency.value.trim().toUpperCase(),
-      }),
-    );
-    selectedAccount.value = String(saved.id);
-    syncAccountUrl();
-    accountDialog.value?.close();
-    await loadDashboard();
-  } catch (reason) {
-    accountError.value =
-      reason instanceof Error ? reason.message : t("funds.errors.saveAccount");
-  } finally {
-    accountBusy.value = false;
-  }
-}
-
-async function deleteAccount() {
-  if (!accountDeleteArmed.value) {
-    accountDeleteArmed.value = true;
-    return;
-  }
-  accountBusy.value = true;
-  accountError.value = "";
-  try {
-    await api(`/fund-accounts/${selectedAccount.value}`, { method: "DELETE" });
-    selectedAccount.value = "all";
-    syncAccountUrl();
-    accountDialog.value?.close();
-    await loadDashboard();
-  } catch (reason) {
-    accountError.value =
-      reason instanceof Error
-        ? reason.message
-        : t("funds.errors.deleteAccount");
-  } finally {
-    accountBusy.value = false;
-  }
+function applyAccountMutation(account: string) {
+  selectedAccount.value = account;
+  syncAccountUrl(account);
 }
 
 async function refreshFundPrices() {
@@ -915,11 +781,6 @@ function loadView() {
   void loadDashboard();
 }
 onMounted(loadView);
-onBeforeUnmount(() => {
-  dashboardGeneration += 1;
-  performanceRequestGeneration += 1;
-  fundChartRequestGeneration += 1;
-});
 </script>
 
 <template>
@@ -954,8 +815,10 @@ onBeforeUnmount(() => {
         :importer-catalog-loading="importerCatalogLoading"
         :importer-catalog-error="importerCatalogError"
         @change-account="changeAccount"
-        @open-account-dialog="openAccountDialog"
-        @open-account-editor="openEditAccountDialog"
+        @open-account-dialog="accountDialog?.open()"
+        @open-account-editor="
+          selectedAccountRow && accountDialog?.open(selectedAccountRow)
+        "
         @imported="loadDashboard"
         @retry-importers="loadImporterCatalog"
       />
@@ -1070,27 +933,14 @@ onBeforeUnmount(() => {
               </h2>
             </div>
           </header>
-          <div class="fund-calendar-fields">
-            <label>
-              <span>{{ t("funds.calendar.from") }}</span>
-              <input
-                v-model="draftStart"
-                type="date"
-                :max="draftEnd"
-                required
-              />
-            </label>
-            <span aria-hidden="true">→</span>
-            <label>
-              <span>{{ t("funds.calendar.to") }}</span>
-              <input
-                v-model="draftEnd"
-                type="date"
-                :min="draftStart"
-                required
-              />
-            </label>
-          </div>
+          <InvestmentPerformanceDateFields
+            v-model:start="draftStart"
+            v-model:end="draftEnd"
+            class="fund-calendar-fields"
+            :from-label="t('funds.calendar.from')"
+            :to-label="t('funds.calendar.to')"
+            show-separator
+          />
           <footer>
             <button type="button" @click="closeCalendar">
               {{ t("funds.actions.cancel") }}
@@ -1222,146 +1072,17 @@ onBeforeUnmount(() => {
           </footer>
         </form>
       </dialog>
-
-      <dialog
-        ref="accountDialog"
-        class="fund-dialog"
-        aria-labelledby="fund-account-dialog-title"
-        @cancel.prevent="closeAccountDialog"
-      >
-        <form @submit.prevent="saveAccount">
-          <header>
-            <div>
-              <p class="section-label">{{ t("funds.accounts.section") }}</p>
-              <h2 id="fund-account-dialog-title">
-                {{
-                  accountDialogMode === "edit"
-                    ? t("funds.accounts.manageTitle")
-                    : t("funds.accounts.addTitle")
-                }}
-              </h2>
-            </div>
-          </header>
-          <div class="fund-account-fields">
-            <label>
-              <span>{{ t("funds.accounts.name") }}</span>
-              <input
-                v-model="accountName"
-                type="text"
-                :placeholder="t('funds.accounts.namePlaceholder')"
-                required
-              />
-            </label>
-            <label>
-              <span>{{ t("funds.accounts.platform") }}</span>
-              <input
-                v-model="accountProvider"
-                type="text"
-                :placeholder="t('funds.accounts.platformPlaceholder')"
-                required
-              />
-            </label>
-            <label>
-              <span>{{ t("funds.accounts.currency") }}</span>
-              <input
-                v-model="accountCurrency"
-                maxlength="3"
-                minlength="3"
-                pattern="[A-Za-z]{3}"
-                required
-              />
-            </label>
-            <label>
-              <span
-                >{{ t("funds.accounts.portfolioType") }}
-                <em>{{ t("funds.actions.optional") }}</em></span
-              >
-              <input
-                v-model="accountType"
-                type="text"
-                :placeholder="t('funds.accounts.typePlaceholder')"
-              />
-            </label>
-            <label>
-              <span>{{ t("funds.accounts.importer") }}</span>
-              <select
-                v-model="accountImporter"
-                :aria-busy="importerCatalogLoading"
-                :aria-describedby="
-                  importerCatalogLoading || importerCatalogError
-                    ? 'catalog-status'
-                    : undefined
-                "
-                required
-              >
-                <option value="" disabled>
-                  {{ t("funds.accounts.chooseImporter") }}
-                </option>
-                <option value="none">
-                  {{ t("funds.accounts.noImporter") }}
-                </option>
-                <option
-                  v-for="item in accountImporterOptions"
-                  :key="item.slug"
-                  :value="item.slug"
-                >
-                  {{ item.label }}
-                </option>
-              </select>
-            </label>
-          </div>
-          <ImporterCatalogStatus
-            :loading="importerCatalogLoading"
-            :error="importerCatalogError"
-            @retry="loadImporterCatalog"
-          />
-          <p v-if="accountError" class="fund-dialog-error" role="alert">
-            {{ accountError }}
-          </p>
-          <footer>
-            <button
-              v-if="accountDialogMode === 'edit'"
-              class="danger ghost-danger"
-              type="button"
-              :disabled="accountBusy"
-              @click="deleteAccount"
-            >
-              {{
-                accountDeleteArmed
-                  ? t("funds.accounts.confirmDelete")
-                  : t("funds.accounts.delete")
-              }}
-            </button>
-            <span class="footer-spacer" />
-            <button
-              type="button"
-              :disabled="accountBusy"
-              @click="closeAccountDialog"
-            >
-              {{ t("funds.actions.cancel") }}
-            </button>
-            <button
-              class="primary"
-              type="submit"
-              :disabled="
-                accountBusy ||
-                !accountName.trim() ||
-                !accountProvider.trim() ||
-                !accountImporter
-              "
-            >
-              {{
-                accountBusy
-                  ? t("funds.accounts.saving")
-                  : accountDialogMode === "edit"
-                    ? t("funds.accounts.saveChanges")
-                    : t("funds.accounts.create")
-              }}
-            </button>
-          </footer>
-        </form>
-      </dialog>
     </template>
+    <InvestmentAccountDialog
+      ref="accountDialog"
+      kind="funds"
+      :importers="compatibleImporters"
+      :catalog-loading="importerCatalogLoading"
+      :catalog-error="importerCatalogError"
+      :reload="loadDashboard"
+      @account-changed="applyAccountMutation"
+      @retry-importers="loadImporterCatalog"
+    />
   </section>
 </template>
 
@@ -1371,7 +1092,8 @@ onBeforeUnmount(() => {
   margin: 0 auto;
   padding: 8px 48px 56px;
 }
-.fund-performance-panel {
+.positions-panel,
+.movement-panel-host {
   margin-top: 18px;
   padding: 24px;
   overflow: hidden;
@@ -1426,29 +1148,23 @@ onBeforeUnmount(() => {
 .fund-account-fields label:last-child {
   grid-column: 1 / -1;
 }
-.fund-calendar-fields label,
+.fund-calendar-fields :deep(label),
 .fund-account-fields label {
   display: grid;
   gap: 7px;
 }
-.fund-calendar-fields label span,
+.fund-calendar-fields :deep(label span),
 .fund-account-fields label span {
   color: var(--fz-muted);
   font-size: 11px;
   font-weight: 690;
 }
-.fund-account-fields em {
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 550;
-}
-.fund-calendar-fields > span {
+.fund-calendar-fields > :deep(span) {
   padding-bottom: 9px;
   color: var(--fz-muted);
 }
-.fund-calendar-fields input,
-.fund-account-fields input,
-.fund-account-fields select {
+.fund-calendar-fields :deep(input),
+.fund-account-fields input {
   min-width: 0;
   width: 100%;
   padding: 10px;
@@ -1464,9 +1180,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 9px;
 }
-.fund-dialog footer .footer-spacer {
-  flex: 1;
-}
 .fund-dialog footer button {
   padding: 9px 13px;
   border: 1px solid var(--fz-line);
@@ -1481,15 +1194,6 @@ onBeforeUnmount(() => {
   border-color: var(--fz-accent);
   background: var(--fz-accent);
   color: #f4fff9;
-}
-.fund-dialog footer .danger {
-  border-color: color-mix(in srgb, var(--fz-negative) 55%, var(--fz-line));
-  background: var(--fz-negative);
-  color: #fff;
-}
-.fund-dialog footer .ghost-danger {
-  background: transparent;
-  color: var(--fz-negative);
 }
 .fund-dialog footer button:disabled {
   opacity: 0.48;
@@ -1533,10 +1237,11 @@ onBeforeUnmount(() => {
   .fund-account-fields label:last-child {
     grid-column: auto;
   }
-  .fund-calendar-fields > span {
+  .fund-calendar-fields > :deep(span) {
     display: none;
   }
-  .fund-performance-panel {
+  .positions-panel,
+  .movement-panel-host {
     padding: 19px 17px;
     border-radius: 18px;
   }
@@ -1552,17 +1257,13 @@ onBeforeUnmount(() => {
 .section-label {
   font-size: 10px;
 }
-.fund-account-fields em {
-  font-size: 10px;
-}
-.fund-calendar-fields label span,
+.fund-calendar-fields :deep(label span),
 .fund-account-fields label span,
 .fund-dialog-error {
   font-size: 11px;
 }
-.fund-calendar-fields input,
+.fund-calendar-fields :deep(input),
 .fund-account-fields input,
-.fund-account-fields select,
 .fund-dialog footer button {
   font-size: 12px;
 }

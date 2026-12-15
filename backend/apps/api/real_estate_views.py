@@ -17,7 +17,7 @@ from apps.api.permissions import forbidden_if_readonly
 from apps.api.real_estate_projection import real_estate_row
 from apps.api.real_estate_queries import real_estate_records
 from apps.api.request_data import decimal
-from apps.api.schemas import (
+from apps.api.schemas.real_estate import (
     RealEstateRequestSerializer,
     RealEstateUpdateRequestSerializer,
 )

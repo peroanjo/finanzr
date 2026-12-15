@@ -21,7 +21,7 @@ from apps.api.market_queries import price_rows, yahoo_ticker
 from apps.api.permissions import forbidden_if_readonly
 from apps.api.projection import number
 from apps.api.request_data import payload
-from apps.api.schemas import (
+from apps.api.schemas.market import (
     PriceRequestSerializer,
     StockSplitRequestSerializer,
 )

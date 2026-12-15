@@ -15,7 +15,7 @@ from apps.api.context import workspace
 from apps.api.permissions import forbidden_if_readonly
 from apps.api.portfolio_projection import manual_asset_row
 from apps.api.request_data import payload
-from apps.api.schemas import (
+from apps.api.schemas.portfolio import (
     ManualAssetRequestSerializer,
     ManualAssetUpdateRequestSerializer,
 )

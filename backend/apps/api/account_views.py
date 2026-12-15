@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-from calendar import monthrange
 from datetime import date
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from django.db import transaction
 from django.utils.translation import gettext as _
 from rest_framework.decorators import api_view
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.models import Account, AccountSnapshot
+from apps.accounts.services import delete_traded_account, upsert_account_snapshot
 from apps.api.account_projection import account_responses, account_row
 from apps.api.account_queries import (
     find_manual_investment_account,
@@ -27,7 +25,7 @@ from apps.api.permissions import forbidden_if_readonly
 from apps.api.projection import provider_name
 from apps.api.request_data import payload
 from apps.api.savings_projection import savings_account_row, savings_snapshot_row
-from apps.api.schemas import (
+from apps.api.schemas.accounts import (
     InvestmentAccountRequestSerializer,
     InvestmentAccountUpdateRequestSerializer,
     NativeInvestmentSnapshotRequestSerializer,
@@ -41,10 +39,7 @@ from apps.api.sharing import require_resource_write, visible_accounts
 from apps.market_data.fx import (
     CurrencyConversionError,
     normalize_currency,
-    rate_to_base,
 )
-from apps.transactions.models import Transaction
-from finanzr.domain.investments import monthly_pnl
 from finanzr.importers import importers
 
 ACCOUNT_IMPORT_TARGETS = {
@@ -113,20 +108,10 @@ def account_collection(request: Request, kind: str) -> Response:
 def account_detail(request: Request, kind: str, account_id: UUID) -> Response:
     if denied := forbidden_if_readonly(request):
         return denied
-    item = find_traded_account(request, kind, account_id)
+    item = find_traded_account(request, kind, account_id, require_write=True)
     if request.method == "DELETE":
         require_resource_write(request, item, delete_resource=True)
-        with transaction.atomic():
-            # ImportBatch and its transactions both protect the account from
-            # deletion, so remove dependents in a deterministic order.
-            item.transactions.all().delete()
-            item.snapshots.all().delete()
-            # A valid transaction may have been moved to another account while
-            # retaining provenance from this account's import batch. Detach it
-            # before deleting the batch, while keeping the moved transaction.
-            Transaction.objects.filter(import_batch__account=item).update(import_batch=None)
-            item.import_batches.all().delete()
-            item.delete()
+        delete_traded_account(item)
         return Response({"ok": True})
     serializer = TradedAccountUpdateRequestSerializer(data=payload(request))
     if not serializer.is_valid():
@@ -188,7 +173,7 @@ def savings_accounts(request: Request) -> Response:
 def savings_account(request: Request, account_id: UUID) -> Response:
     if denied := forbidden_if_readonly(request):
         return denied
-    item = find_savings_account(request, account_id)
+    item = find_savings_account(request, account_id, require_write=True)
     if request.method == "DELETE":
         require_resource_write(request, item, delete_resource=True)
         item.transactions.all().delete()
@@ -252,7 +237,7 @@ def investment_accounts(request: Request) -> Response:
 def investment_account(request: Request, account_id: UUID) -> Response:
     if denied := forbidden_if_readonly(request):
         return denied
-    item = find_manual_investment_account(request, account_id)
+    item = find_manual_investment_account(request, account_id, require_write=True)
     if request.method == "DELETE":
         require_resource_write(request, item, delete_resource=True)
         item.transactions.all().delete()
@@ -330,39 +315,19 @@ def savings_history(request: Request) -> Response:
     if not serializer.is_valid():
         return Response({"error": serializer.errors}, status=400)
     data = serializer.validated_data
-    account = find_savings_account(request, data["account_id"])
-    snapshot_date = data["date"].replace(day=monthrange(data["date"].year, data["date"].month)[1])
-    value = data["balance"]
-    contribution = data["contribution"]
-    earnings = data["interest"]
+    account = find_savings_account(request, data["account_id"], require_write=True)
     try:
-        conversion = rate_to_base(
-            account.currency,
-            account.workspace.base_currency,
-            snapshot_date,
-            workspace=account.workspace,
+        item = upsert_account_snapshot(
+            account=account,
+            snapshot_date=data["date"],
+            value=data["balance"],
+            contribution=data["contribution"],
+            earnings=data["interest"],
         )
     except CurrencyConversionError:
         return Response(
             {"error": _("Currency conversion is unavailable for this date")}, status=400
         )
-    item, _created = AccountSnapshot.objects.update_or_create(
-        account=account,
-        date=snapshot_date,
-        defaults={
-            "value": value,
-            "contribution": contribution,
-            "earnings": earnings,
-            "currency": normalize_currency(account.currency),
-            "base_currency": normalize_currency(account.workspace.base_currency),
-            "base_value": value * conversion.rate,
-            "base_contribution": contribution * conversion.rate,
-            "base_earnings": earnings * conversion.rate,
-            "fx_rate_to_base": conversion.rate,
-            "fx_rate_date": conversion.rate_date,
-            "fx_source": conversion.source,
-        },
-    )
     return Response(savings_snapshot_row(item), status=201)
 
 
@@ -389,62 +354,20 @@ def investment_history(request: Request) -> Response:
     if not serializer.is_valid():
         return Response({"error": serializer.errors}, status=400)
     data = serializer.validated_data
-    account = find_manual_investment_account(request, data["account_id"])
-    snapshot_date = data["date"].replace(day=monthrange(data["date"].year, data["date"].month)[1])
-    value = data["value"]
-    contribution = data["contribution"]
-    if "interest" in data:
-        earnings = data["interest"]
-    else:
-        records = [
-            {
-                "fecha": item.date.isoformat(),
-                "cuenta_id": str(item.account_id),
-                "valor": item.value,
-                "aporte": item.contribution,
-            }
-            for item in queryset.filter(account=account)
-        ]
-        earnings = Decimal(
-            str(
-                monthly_pnl(
-                    records,
-                    account_id=account.id,
-                    date=snapshot_date.isoformat(),
-                    value=value,
-                    contribution=contribution,
-                    explicit_pnl=None,
-                )
-            )
-        )
+    account = find_manual_investment_account(request, data["account_id"], require_write=True)
     try:
-        conversion = rate_to_base(
-            account.currency,
-            account.workspace.base_currency,
-            snapshot_date,
-            workspace=account.workspace,
+        item = upsert_account_snapshot(
+            account=account,
+            snapshot_date=data["date"],
+            value=data["value"],
+            contribution=data["contribution"],
+            earnings=data.get("interest"),
+            history=queryset,
         )
     except CurrencyConversionError:
         return Response(
             {"error": _("Currency conversion is unavailable for this date")}, status=400
         )
-    item, _created = AccountSnapshot.objects.update_or_create(
-        account=account,
-        date=snapshot_date,
-        defaults={
-            "value": value,
-            "contribution": contribution,
-            "earnings": earnings,
-            "currency": normalize_currency(account.currency),
-            "base_currency": normalize_currency(account.workspace.base_currency),
-            "base_value": value * conversion.rate,
-            "base_contribution": contribution * conversion.rate,
-            "base_earnings": earnings * conversion.rate,
-            "fx_rate_to_base": conversion.rate,
-            "fx_rate_date": conversion.rate_date,
-            "fx_source": conversion.source,
-        },
-    )
     return Response(investment_snapshot_row(item), status=201)
 
 
@@ -457,7 +380,8 @@ def investment_snapshot_detail(request: Request, account_id: UUID, value_date: s
     except ValueError:
         return Response({"error": _("A valid date was expected")}, status=400)
     AccountSnapshot.objects.filter(
-        account=find_manual_investment_account(request, account_id), date=snapshot_date
+        account=find_manual_investment_account(request, account_id, require_write=True),
+        date=snapshot_date,
     ).delete()
     return Response({"ok": True})
 
@@ -471,6 +395,6 @@ def savings_snapshot_detail(request: Request, account_id: UUID, value_date: str)
     except ValueError:
         return Response({"error": _("A valid date was expected")}, status=400)
     AccountSnapshot.objects.filter(
-        account=find_savings_account(request, account_id), date=snapshot_date
+        account=find_savings_account(request, account_id, require_write=True), date=snapshot_date
     ).delete()
     return Response({"ok": True})

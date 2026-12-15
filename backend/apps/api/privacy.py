@@ -12,7 +12,6 @@ from rest_framework.response import Response
 
 from apps.accounts.models import Account, AccountSnapshot
 from apps.api.account_projection import account_row
-from apps.api.auth import user_payload
 from apps.api.budget_queries import budget_rows
 from apps.api.context import active_membership
 from apps.api.instrument_queries import instrument_rows
@@ -22,6 +21,7 @@ from apps.api.overview_queries import _overview_calculation
 from apps.api.portfolio_projection import manual_asset_row
 from apps.api.real_estate_queries import real_estate_records
 from apps.api.savings_projection import savings_account_row, savings_snapshot_row
+from apps.api.session_projection import user_payload
 from apps.api.sharing import visible_accounts, visible_resources
 from apps.api.transaction_queries import selected_traded_account, transaction_rows
 from apps.audit.models import AuditEvent
