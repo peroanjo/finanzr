@@ -2,7 +2,7 @@
 
 [Mediciones](01-baseline.md) · [Hallazgos](02-current-architecture.md) · [Arquitectura propuesta](03-target-architecture.md)
 
-Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [mediciones de la fase 2](06-overview-unified.md), [selección de precios de la fase 3](07-latest-prices.md), [carga de inversiones de la fase 4](08-investment-loading.md), [arranque de la fase 5](09-startup.md) y [perfil de la fase 6](10-history.md). Véanse también la [reconstrucción mensual de la fase 7](11-monthly-history.md) y el [coste medio incremental de fondos de la fase 8](12-fund-history.md). Las prioridades son una propuesta. Esfuerzo bajo equivale a un cambio local, medio a varios módulos y alto a un cambio transversal. El riesgo refleja el coste de una regresión. El impacto se estima salvo donde hay medición explícita.
+Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [mediciones de la fase 2](06-overview-unified.md), [selección de precios de la fase 3](07-latest-prices.md), [carga de inversiones de la fase 4](08-investment-loading.md), [arranque de la fase 5](09-startup.md) y [perfil de la fase 6](10-history.md). Véanse también la [reconstrucción mensual de la fase 7](11-monthly-history.md) , el [coste medio incremental de fondos de la fase 8](12-fund-history.md) y la [proyección ligera de movimientos de la fase 9](13-transaction-projection.md). Las prioridades son una propuesta. Esfuerzo bajo equivale a un cambio local, medio a varios módulos y alto a un cambio transversal. El riesgo refleja el coste de una regresión. El impacto se estima salvo donde hay medición explícita.
 
 | Orden | Entrega | Impacto | Esfuerzo | Riesgo | Depende de |
 |---|---|---|---|---|---|
@@ -15,7 +15,8 @@ Auditoría sobre `4c218a9`. [Resultados de la fase 1](05-overview.md), [medicion
 | 6 | Reducir lecturas repetidas por cuenta y proveedor | Con doce cuentas, −96,0 % SQL en Cartera y −61,7 % en Resumen ([fase 6](10-history.md)) | Medio | Alto | Casos de referencia y revisión independiente |
 | 7 | Reducir recorridos mensuales de Resumen | 36.300 → 600 aplicaciones sin ajustes y 1.080 con un desdoblamiento ([fase 7](11-monthly-history.md)) | Alto | Alto | Paridad de cierres y revisión financiera |
 | 8 | Perfilar y reutilizar el coste medio de fondos | Medido: 145.200 → 2.400 aplicaciones (−98,35 %) y −35,4 % de CPU en 2.400 movs ([fase 8](12-fund-history.md)) | Alto | Alto | Paridad de liquidaciones, traspasos y reaperturas |
-| 9 | Optimizar proyección y materialización ORM de movimientos | ~133–139 ms CPU y ~24 MB pico en 2.400 movs en fondos, acciones y cripto | Alto | Medio | Perfilado de `Transaction` y `_transaction_calculation_row` |
+| 9 | Optimizar proyección y materialización ORM de movimientos | Medido: 0 instancias ORM, −76,8 % CPU y −81,6 % pico en Resumen; −68,9 % CPU y −64,9 % pico en Cartera ([fase 9](13-transaction-projection.md)) | Alto | Medio | Perfilado de `Transaction` y `_transaction_calculation_row` |
+| 10 | Cerrar deuda de CI (`test_demo_seed.py` y `mypy` en `test_i18n.py`) y verificación integral | 100 % suite y tipado en verde antes de fusionar | Bajo | Bajo | Decisión de contrato de cuentas demo |
 
 ## Primera entrega propuesta
 
