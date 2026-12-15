@@ -12,6 +12,10 @@ import NavIcon from "../components/NavIcon.vue";
 import { api, json } from "../api/client";
 import type { RealEstateInvestment } from "../types/api";
 import { useSessionStore } from "../stores/session";
+import { registerMessages } from "../i18n";
+import { realEstateMessages } from "../i18n/realEstateMessages";
+
+registerMessages(realEstateMessages);
 
 const { t, n, d } = useI18n();
 const session = useSessionStore();

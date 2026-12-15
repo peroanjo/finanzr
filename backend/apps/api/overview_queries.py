@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from collections import defaultdict
+from datetime import date
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
+from uuid import UUID
 
 from rest_framework.request import Request
 
@@ -19,7 +21,8 @@ from apps.api.projection import identifier, number
 from apps.api.real_estate_queries import real_estate_records
 from apps.api.sharing import market_scope, visible_accounts, visible_market_rows
 from apps.api.transaction_projection import (
-    _transaction_calculation_row,
+    calculation_identifier_scheme,
+    history_calculation_row,
 )
 from apps.common.summary_preferences import (
     SUMMARY_SOURCE_KEYS,
@@ -32,7 +35,6 @@ from apps.market_data.fx import (
 )
 from apps.market_data.models import (
     Instrument,
-    InstrumentIdentifier,
     MarketPrice,
     StockSplit,
     WorkspaceMarketPriceOverride,
@@ -40,11 +42,24 @@ from apps.market_data.models import (
 from apps.transactions.models import Transaction
 from apps.users.models import User
 from apps.workspaces.models import Workspace
-from finanzr.domain.crypto import calculate_crypto_positions
-from finanzr.domain.funds import calculate_fund_positions
 from finanzr.domain.net_worth import current_total, monthly_history
 from finanzr.domain.real_estate import live_capital
-from finanzr.domain.stocks import calculate_stock_positions
+from finanzr.domain.traded_history import monthly_traded_values
+
+
+class _HistoryTransaction(NamedTuple):
+    account_id: UUID
+    instrument_id: UUID
+    trade_date: date
+    settlement_date: date | None
+    operation_type: str
+    cash_flow_type: str
+    quantity: Decimal
+    net_amount: Decimal
+    base_net_amount: Decimal | None
+    currency: str
+    unit_price: Decimal | None
+    is_saveback: bool
 
 
 def _market_close_in_base(
@@ -89,11 +104,7 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
     if not instruments:
         return []
     instrument_ids = [item.id for item in instruments]
-    identity_scheme = (
-        InstrumentIdentifier.Scheme.CRYPTO_SYMBOL
-        if kind == "crypto"
-        else InstrumentIdentifier.Scheme.ISIN
-    )
+    identity_scheme = calculation_identifier_scheme(kind)
     identity_by_instrument = {item.id: identifier(item, identity_scheme) for item in instruments}
     prices: list[MarketPrice] = list(
         MarketPrice.objects.filter(
@@ -107,12 +118,21 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
         .order_by("instrument_id", "quoted_at")
     )
     conversion_cache: dict[tuple[str, str, date], Decimal] = {}
+    # Resolve read-only market scope once per instrument for this read so
+    # historical quotes and overrides reuse the same validated workspace
+    # without keeping scope state beyond this call.
+    market_scope_by_instrument: dict[UUID, Workspace] = {}
     prices_by_month: dict[str, dict[str, tuple[date, Decimal]]] = {}
+
+    def resolve_market_scope(instrument_id: UUID) -> Workspace:
+        if instrument_id not in market_scope_by_instrument:
+            market_scope_by_instrument[instrument_id] = market_scope(request, instrument_id)
+        return market_scope_by_instrument[instrument_id]
 
     def add_price(price: MarketPrice | WorkspaceMarketPriceOverride) -> None:
         key = identity_by_instrument.get(price.instrument_id, "")
         close_value = _market_close_in_base(
-            price, market_scope(request, price.instrument_id), conversion_cache
+            price, resolve_market_scope(price.instrument_id), conversion_cache
         )
         if not key or close_value is None:
             return
@@ -127,14 +147,17 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
     for override in overrides:
         add_price(override)
 
-    transactions = list(
-        Transaction.objects.filter(account__in=visible_accounts(request), instrument__kind=kind)
-        .select_related("account", "instrument")
-        .prefetch_related("instrument__identifiers")
+    accounts = visible_accounts(request)
+    queryset = Transaction.objects.filter(account__in=accounts, instrument__kind=kind)
+    # Retain Transaction.Meta.ordering for same-day trades.
+    transactions = cast(
+        list[_HistoryTransaction],
+        list(queryset.values_list(*_HistoryTransaction._fields, named=True)),
     )
-    transaction_conversion_cache: dict[tuple[str, str, str, date], Decimal | None] = {}
-    base_amounts: dict[Any, float | None] = {}
-    invalid_instruments: set[Any] = set()
+    workspaces_by_account: dict[UUID, Workspace] | None = None
+    transaction_conversion_cache: dict[tuple[UUID, str, str, date], Decimal | None] = {}
+    valued_transactions: list[tuple[_HistoryTransaction, float]] = []
+    invalid_instruments: set[UUID] = set()
     for item in transactions:
         amount: float | None = (
             number(item.base_net_amount) if item.base_net_amount is not None else None
@@ -146,8 +169,20 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
                 if quote_currency == base_currency:
                     amount = number(item.net_amount)
                 else:
+                    if workspaces_by_account is None:
+                        account_ids = {row.account_id for row in transactions}
+                        workspaces_by_account = {
+                            account.pk: account.workspace
+                            for account in accounts.filter(pk__in=account_ids).select_related(
+                                "workspace"
+                            )
+                        }
+                    owner = workspaces_by_account.get(item.account_id)
+                    if owner is None:
+                        invalid_instruments.add(item.instrument_id)
+                        continue
                     cache_key = (
-                        str(item.account.workspace_id),
+                        owner.pk,
                         quote_currency,
                         base_currency,
                         item.trade_date,
@@ -159,7 +194,7 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
                                 base_currency,
                                 item.trade_date,
                                 persist=False,
-                                workspace=item.account.workspace,
+                                workspace=owner,
                             ).rate
                         except CurrencyConversionError:
                             transaction_conversion_cache[cache_key] = None
@@ -167,18 +202,21 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
                     amount = None if rate is None else number(item.net_amount * rate)
             except CurrencyConversionError:
                 amount = None
-        base_amounts[item.pk] = amount
         if amount is None:
             invalid_instruments.add(item.instrument_id)
+        else:
+            valued_transactions.append((item, amount))
 
     # An unresolved FX leg invalidates the whole instrument history. Keeping
     # earlier buys while dropping an unconverted sell would overstate holdings.
     valid_transactions = [
-        item for item in transactions if item.instrument_id not in invalid_instruments
+        (item, amount)
+        for item, amount in valued_transactions
+        if item.instrument_id not in invalid_instruments
     ]
     valid_identity_keys = {
         identity_by_instrument[item.instrument_id]
-        for item in valid_transactions
+        for item, _amount in valid_transactions
         if identity_by_instrument.get(item.instrument_id)
     }
     prices_by_month = {
@@ -187,29 +225,48 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
     }
     prices_by_month = {month: values for month, values in prices_by_month.items() if values}
 
-    def effective_date(item: Transaction) -> date:
-        if kind == "fund" and item.settlement_date is not None:
-            return item.settlement_date
-        return item.trade_date
-
-    transaction_rows = []
-    for item in valid_transactions:
-        row = _transaction_calculation_row(item)
-        row["importe_base"] = number(base_amounts[item.pk])
-        transaction_rows.append(row)
+    transaction_rows: list[dict[str, Any]] = []
     months = set(prices_by_month)
-    months.update(effective_date(item).isoformat()[:7] for item in valid_transactions)
+    contributions_by_month: dict[str, float] = defaultdict(float)
+    for item, amount in valid_transactions:
+        effective_date = (
+            item.settlement_date
+            if kind == "fund" and item.settlement_date is not None
+            else item.trade_date
+        )
+        item_month = effective_date.isoformat()[:7]
+        months.add(item_month)
+        transaction_rows.append(
+            history_calculation_row(
+                kind=kind,
+                identity=identity_by_instrument.get(item.instrument_id, ""),
+                trade_date=item.trade_date,
+                settlement_date=item.settlement_date,
+                operation_type=item.operation_type,
+                quantity=item.quantity,
+                net_amount=item.net_amount,
+                base_amount=amount,
+                unit_price=item.unit_price,
+            )
+        )
+        if item.is_saveback:
+            continue
+        if item.cash_flow_type == Transaction.CashFlowType.CONTRIBUTION:
+            contributions_by_month[item_month] += amount
+        elif item.cash_flow_type == Transaction.CashFlowType.WITHDRAWAL:
+            contributions_by_month[item_month] -= amount
+        elif item.operation_type == Transaction.OperationType.BUY:
+            contributions_by_month[item_month] += amount
+        elif item.operation_type == Transaction.OperationType.SELL:
+            contributions_by_month[item_month] -= amount
     if not months:
         return []
 
-    fund_map = (
-        {
-            instrument_calculation_row(item)["isin"]: instrument_calculation_row(item)
-            for item in instruments
-        }
-        if kind == "fund"
-        else {}
-    )
+    fund_map: dict[str, dict[str, Any]] = {}
+    if kind == "fund":
+        for instrument in instruments:
+            instrument_row = instrument_calculation_row(instrument)
+            fund_map[instrument_row["isin"]] = instrument_row
     split_rows: list[StockSplitCalculationRow] = (
         stock_split_calculation_rows(
             visible_market_rows(request, StockSplit)
@@ -221,79 +278,27 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
         else []
     )
     ordered_months = sorted(months)
-    result: list[dict[str, Any]] = []
-    for month in ordered_months:
-        month_end = date.fromisoformat(f"{month}-01")
-        if month_end.month == 12:
-            month_end = date(month_end.year, 12, 31)
-        else:
-            month_end = date(month_end.year, month_end.month + 1, 1) - timedelta(days=1)
-        prices_as_of: dict[str, Decimal] = {}
-        for price_month in ordered_months:
-            if price_month > month:
-                break
-            prices_as_of.update(
-                {key: value for key, (_date, value) in prices_by_month.get(price_month, {}).items()}
-            )
-        rows_as_of = [
-            row
-            for row in transaction_rows
-            if str(
-                (
-                    row.get("fecha_liquidacion")
-                    if kind == "fund" and row.get("fecha_liquidacion")
-                    else row.get("fecha_operacion")
-                )
-                or ""
-            )[:10]
-            <= month_end.isoformat()
-        ]
-        if kind == "fund":
-            positions = calculate_fund_positions(rows_as_of, fund_map, prices_as_of)
-        elif kind == "stock":
-            positions = calculate_stock_positions(
-                rows_as_of,
-                prices_as_of,
-                [item for item in split_rows if item["fecha"] <= month_end.isoformat()],
-            )
-        else:
-            positions = calculate_crypto_positions(rows_as_of, prices_as_of)
-        # A missing close is not a zero valuation.  Keep the open position at
-        # its base cost until a valid close (or FX conversion) is available;
-        # this is conservative and avoids manufacturing a P&L loss.
-        value = 0.0
-        for position in positions:
-            marked_value = position.get("valor_actual")
-            if marked_value not in (None, ""):
-                value += number(marked_value)
-            elif kind == "fund":
-                value += number(position.get("total_invertido"))
-            else:
-                value += number(position.get("coste_total"))
-        contribution = 0.0
-        for item in valid_transactions:
-            if effective_date(item).isoformat()[:7] != month:
-                continue
-            amount = number(base_amounts[item.pk])
-            if item.is_saveback:
-                continue
-            if item.cash_flow_type == Transaction.CashFlowType.CONTRIBUTION:
-                contribution += amount
-            elif item.cash_flow_type == Transaction.CashFlowType.WITHDRAWAL:
-                contribution -= amount
-            elif item.operation_type == Transaction.OperationType.BUY:
-                contribution += amount
-            elif item.operation_type == Transaction.OperationType.SELL:
-                contribution -= amount
-        result.append(
-            {
-                "fecha": month,
-                "cuenta_id": f"summary:{kind}",
-                "valor": value,
-                "aporte": contribution,
-            }
-        )
-    return result
+    monthly_prices = {
+        month: {key: value for key, (_date, value) in values.items()}
+        for month, values in prices_by_month.items()
+    }
+    monthly_values = monthly_traded_values(
+        kind=kind,
+        ordered_months=ordered_months,
+        transaction_rows=transaction_rows,
+        prices_by_month=monthly_prices,
+        fund_map=fund_map,
+        split_rows=split_rows,
+    )
+    return [
+        {
+            "fecha": month,
+            "cuenta_id": f"summary:{kind}",
+            "valor": value,
+            "aporte": contributions_by_month.get(month, 0.0),
+        }
+        for month, value in zip(ordered_months, monthly_values, strict=True)
+    ]
 
 
 def _summary_snapshot_row(snapshot: AccountSnapshot) -> dict[str, Any]:

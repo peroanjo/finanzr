@@ -1,11 +1,12 @@
 import { defineMessageCatalog } from "./catalog";
+import { shellMessages } from "./shellMessages";
+
 export const workspaceMessages = defineMessageCatalog(
   {
     workspace: {
       title: "Workspaces",
       subtitle: "Private and shared spaces",
-      private: "Private",
-      shared: "Shared",
+      ...shellMessages.en.workspace,
       scopeHelp:
         "Only members can access this workspace. Shared resources keep their original owner and history.",
       name: "Workspace name",
@@ -88,8 +89,7 @@ export const workspaceMessages = defineMessageCatalog(
     workspace: {
       title: "Espacios",
       subtitle: "Espacios privados y compartidos",
-      private: "Privado",
-      shared: "Compartido",
+      ...shellMessages["es-ES"].workspace,
       scopeHelp:
         "Solo los miembros pueden acceder a este espacio. Los elementos compartidos conservan su propietario e historial originales.",
       name: "Nombre del espacio",

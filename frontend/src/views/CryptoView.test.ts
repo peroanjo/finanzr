@@ -4,6 +4,10 @@ import { api } from "../api/client";
 import { instrumentIdentity } from "../domain/instruments";
 import { applyLocale, registerMessages } from "../i18n";
 import { cryptoMessages } from "../i18n/cryptoMessages";
+import {
+  defineImporterCatalogResilienceTests,
+  testSavedAssetAccountSwitch,
+} from "../test/importerCatalogResilience";
 import type {
   CryptoAccount,
   CryptoInstrument,
@@ -15,12 +19,9 @@ import CryptoView from "./CryptoView.vue";
 
 registerMessages(cryptoMessages);
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
   api: vi.fn(),
-  json: (method: string, body: unknown) => ({
-    method,
-    body: JSON.stringify(body),
-  }),
 }));
 vi.mock("../components/CryptoCandlestickChart.vue", () => ({
   default: {
@@ -1205,5 +1206,43 @@ describe("CryptoView canonical migration", () => {
     await flushPromises();
 
     expect(wrapper.get('[data-testid="crypto-chart"]').text()).toBe("1-0-115");
+  });
+
+  testSavedAssetAccountSwitch(CryptoView, apiMock, accountOneId);
+  defineImporterCatalogResilienceTests({
+    view: CryptoView,
+    apiMock,
+    basePath: "/app/crypto",
+    accountOneId,
+    accountTwoId,
+    secondAccountName: "Second crypto account",
+    importer,
+    importEndpointFor: (accountId) => `/account-imports/crypto/${accountId}`,
+    primaryPositionName: "Bitcoin",
+    accountOneOnlyPositionName: "Test 0",
+    expectedPositionCount: positions.length,
+    secondAccountPositionName: "Bitcoin cuenta dos",
+    expectedSecondAccountPositionCount: 1,
+    movementTypeSelector: 'select[aria-label="Filtrar movimientos por tipo"]',
+    movementFilterValue: "out",
+    expectedFilteredMovementCount: 1,
+    accountDialogSelector: "dialog.account-dialog",
+    prepareSecondAccount: (fallback) => {
+      mockAccounts = [
+        ...accounts,
+        {
+          ...accounts[0],
+          id: accountTwoId,
+          name: "Second crypto account",
+        },
+      ];
+      return async (path, init) => {
+        if (path === `/crypto-analysis?account_id=${accountTwoId}`) {
+          return [{ ...positions[0], name: "Bitcoin cuenta dos" }];
+        }
+        if (path === `/crypto-orders?account_id=${accountTwoId}`) return [];
+        return fallback(path, init);
+      };
+    },
   });
 });

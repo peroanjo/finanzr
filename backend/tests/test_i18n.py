@@ -391,8 +391,8 @@ def test_inversis_html_imports_funds_alongside_custody_fee() -> None:
 
     response = upload()
 
-    assert response.status_code == 200, response.json()
-    assert response.json() == {"imported": 1, "skipped": 1, "total": 2}
+    assert response.status_code == 200, response.data
+    assert response.data == {"imported": 1, "skipped": 1, "total": 2}
     assert account.transactions.get().external_id == "op-1"
     batch = account.import_batches.get()
     assert batch.status == "partial"
@@ -400,7 +400,7 @@ def test_inversis_html_imports_funds_alongside_custody_fee() -> None:
     assert issue.code == "fund_custody_fee_skipped"
     assert issue.message == "Se ha omitido una comisión de custodia"
     assert issue.row_number == 2
-    assert upload().json() == {"imported": 0, "skipped": 2, "total": 2, "duplicate": True}
+    assert upload().data == {"imported": 0, "skipped": 2, "total": 2, "duplicate": True}
     assert account.import_batches.count() == 1
 
 

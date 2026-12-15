@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { api } from "../api/client";
+import { api, isWorkspaceContextChangedError } from "../api/client";
 import AllocationPie from "../components/AllocationPie.vue";
 import LineChart from "../components/LineChart.vue";
 import type { LineChartSeries } from "../components/LineChart.vue";
 import MonthlyVariationChart from "../components/MonthlyVariationChart.vue";
 import type { MonthlyVariationSeries } from "../components/MonthlyVariationChart.vue";
 import NavIcon from "../components/NavIcon.vue";
+import { registerMessages } from "../i18n";
+import { balanceChartMessages } from "../i18n/balanceChartMessages";
+import { overviewMessages } from "../i18n/overviewMessages";
 import type {
   NetWorthPoint,
+  OverviewResponse,
   RealEstateInvestment,
   Summary,
   SummarySourceKey,
 } from "../types/api";
+
+registerMessages(overviewMessages);
+registerMessages(balanceChartMessages);
 
 type Period = "6m" | "1y" | "2y" | "all";
 
@@ -338,21 +345,39 @@ function selectVariationMonth(index: number) {
   }
 }
 
+let activeLoadId = 0;
+
 async function load() {
+  const loadId = ++activeLoadId;
   loading.value = true;
   error.value = "";
+  let supersededByContextChange = false;
   try {
-    [summary.value, history.value, crowdfundingProjects.value] =
-      await Promise.all([
-        api<Summary>("/summary"),
-        api<NetWorthPoint[]>("/net-worth-history"),
-        api<RealEstateInvestment[]>("/real-estate").catch(() => []),
-      ]);
+    const [overview, projects] = await Promise.all([
+      api<OverviewResponse>("/overview"),
+      api<RealEstateInvestment[]>("/real-estate").catch((reason) => {
+        if (isWorkspaceContextChangedError(reason)) throw reason;
+        return [];
+      }),
+    ]);
+    if (loadId !== activeLoadId) return;
+    summary.value = overview.summary;
+    history.value = overview.history;
+    crowdfundingProjects.value = projects;
   } catch (reason) {
+    if (loadId !== activeLoadId) return;
+    if (isWorkspaceContextChangedError(reason)) {
+      supersededByContextChange = true;
+      return;
+    }
     error.value =
-      reason instanceof Error ? reason.message : t("overview.errors.load");
+      reason instanceof Error && reason.message
+        ? reason.message
+        : t("overview.errors.load");
   } finally {
-    loading.value = false;
+    if (loadId === activeLoadId && !supersededByContextChange) {
+      loading.value = false;
+    }
   }
 }
 
@@ -368,6 +393,7 @@ onMounted(() => {
   void load();
 });
 onBeforeUnmount(() => {
+  activeLoadId += 1;
   window.removeEventListener(
     summarySourcesUpdatedEvent,
     refreshAfterSummarySourcesChange,
