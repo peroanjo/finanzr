@@ -9,14 +9,16 @@ import os
 import statistics
 import time
 import tracemalloc
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import copy
-from datetime import date
-from typing import Any
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any, Literal
 from uuid import UUID
 
 import pytest
 from apps.accounts.models import Account, FinancialProvider
+from apps.common.models import SummaryPreference
 from apps.market_data import fx, yahoo
 from apps.market_data.models import StockSplit
 from apps.transactions.models import Transaction
@@ -25,6 +27,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
+from finanzr.domain import funds as domain_funds
+from finanzr.domain import traded_history as domain_traded_history
 from finanzr.domain.positions import PositionAccumulator
 
 RUNS = max(1, int(os.environ.get("MEASURE_HISTORY_RUNS", "21")))
@@ -91,19 +95,87 @@ def _seed_control(
     Transaction.objects.bulk_create(rows)
 
 
+def _seed_fund_control(months: int, tx_count: int) -> None:
+    template_tx = Transaction.objects.get(account__kind=Account.Kind.FUNDS)
+    Transaction.objects.all().delete()
+    per_month = tx_count // months
+    assert tx_count % months == 0 and 1 <= per_month <= 26
+    rows: list[Transaction] = []
+    for i in range(tx_count):
+        tx = copy(template_tx)
+        tx.pk = UUID(int=10_000 + i)
+        tx.external_id = f"fund-{i}"
+        offset = months - 1 - (i // per_month)
+        day = (i % per_month) + 1
+        trade_date = date(2026 - offset // 12, 12 - offset % 12, day)
+        settlement_date = trade_date + timedelta(days=2)
+        tx.trade_date = trade_date
+        tx.settlement_date = settlement_date
+        tx.fx_rate_date = settlement_date
+        if i % 5 == 4:
+            tx.operation_type = Transaction.OperationType.SELL
+            tx.cash_flow_type = Transaction.CashFlowType.WITHDRAWAL
+            tx.provider_operation_type = "REEMBOLSO"
+            tx.quantity = Decimal("5")
+            tx.unit_price = tx.base_unit_price = Decimal("10")
+            tx.net_amount = tx.base_net_amount = Decimal("50")
+        else:
+            tx.operation_type = Transaction.OperationType.BUY
+            tx.cash_flow_type = Transaction.CashFlowType.CONTRIBUTION
+            tx.provider_operation_type = "SUSCRIPCION"
+            tx.quantity = Decimal("10")
+            tx.unit_price = tx.base_unit_price = Decimal("10")
+            tx.net_amount = tx.base_net_amount = Decimal("100")
+        rows.append(tx)
+    Transaction.objects.bulk_create(rows)
+
+
 def _probe_sql_and_rows(
-    client: APIClient, monkeypatch: pytest.MonkeyPatch, url: str
+    client: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    *,
+    row_kind: Literal["positions", "funds"] = "positions",
 ) -> tuple[bytes, int, int]:
     applied_orders = 0
-    original_apply = PositionAccumulator.apply
-
-    def count_apply(self: PositionAccumulator, order: Mapping[str, Any]) -> None:
-        nonlocal applied_orders
-        applied_orders += 1
-        original_apply(self, order)
 
     with monkeypatch.context() as mp:
-        mp.setattr(PositionAccumulator, "apply", count_apply)
+        if row_kind == "funds":
+            accumulator_cls = getattr(domain_funds, "FundPositionAccumulator", None)
+            if accumulator_cls is not None:
+                original_fund_apply = accumulator_cls.apply
+
+                def count_fund_apply(self: Any, order: Mapping[str, Any]) -> None:
+                    nonlocal applied_orders
+                    applied_orders += 1
+                    original_fund_apply(self, order)
+
+                mp.setattr(accumulator_cls, "apply", count_fund_apply)
+
+            original_calc = getattr(domain_traded_history, "calculate_fund_positions", None)
+            if original_calc is not None:
+
+                def count_calc(
+                    orders: Iterable[Mapping[str, Any]],
+                    *args: Any,
+                    **kwargs: Any,
+                ) -> Any:
+                    nonlocal applied_orders
+                    materialized = list(orders)
+                    applied_orders += len(materialized)
+                    return original_calc(materialized, *args, **kwargs)
+
+                mp.setattr(domain_traded_history, "calculate_fund_positions", count_calc)
+        else:
+            original_apply = PositionAccumulator.apply
+
+            def count_apply(self: PositionAccumulator, order: Mapping[str, Any]) -> None:
+                nonlocal applied_orders
+                applied_orders += 1
+                original_apply(self, order)
+
+            mp.setattr(PositionAccumulator, "apply", count_apply)
+
         with CaptureQueriesContext(connection) as queries:
             response = client.get(url)
             sql_count = len(queries)
@@ -112,9 +184,17 @@ def _probe_sql_and_rows(
     return response.content, sql_count, applied_orders
 
 
-def _measure_urls(client: APIClient, monkeypatch: pytest.MonkeyPatch, label: str) -> None:
+def _measure_urls(
+    client: APIClient,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    *,
+    row_kind: Literal["positions", "funds"] = "positions",
+) -> None:
     for url in ("/api/overview", "/api/portfolio-analysis"):
-        baseline, sql_count, input_rows = _probe_sql_and_rows(client, monkeypatch, url)
+        baseline, sql_count, input_rows = _probe_sql_and_rows(
+            client, monkeypatch, url, row_kind=row_kind
+        )
         wall_ms: list[float] = []
         cpu_ms: list[float] = []
         for _ in range(RUNS):
@@ -175,3 +255,22 @@ def test_history_cost_without_splits(
     assert pref.status_code == 200
     _seed_control(1, 120, 600, False, include_splits=False)
     _measure_urls(client, monkeypatch, "P7 acc=1 months=120 tx=600 prov=0 splits=0")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("tx_count", (240, 2400))
+def test_fund_history_cost(
+    traded_context: tuple[APIClient, User],
+    monkeypatch: pytest.MonkeyPatch,
+    tx_count: int,
+) -> None:
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    SummaryPreference.objects.create(user=user, workspace=workspace, included_sources=["funds"])
+    _seed_fund_control(120, tx_count)
+    _measure_urls(
+        client,
+        monkeypatch,
+        f"P8 funds months=120 tx={tx_count}",
+        row_kind="funds",
+    )

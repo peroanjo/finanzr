@@ -5,14 +5,18 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from decimal import Decimal
+from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, Context, Decimal, DecimalException, getcontext
+from operator import itemgetter
 from typing import Any
 
-from .funds import calculate_fund_positions
-from .positions import PositionAccumulator
+from .funds import BUY_TYPES, SELL_TYPES, FundPositionAccumulator, legacy_fund_position
+from .money import ZERO, decimal
+from .positions import PositionAccumulator, base_amount
 from .stocks import apply_splits
 
 Record = Mapping[str, Any]
+_BOUND_CONTEXT = Context(prec=64, rounding=ROUND_CEILING, traps=[])
 
 
 def _target_month(ordered_months: Sequence[str], iso_date: Any) -> str | None:
@@ -21,7 +25,86 @@ def _target_month(ordered_months: Sequence[str], iso_date: Any) -> str | None:
     return ordered_months[pos] if pos < len(ordered_months) else None
 
 
-def _fund_position_value(position: Record) -> float:
+@dataclass(slots=True)
+class _ExactSumBound:
+    """Upper-bound significant digits needed by any ordering of a Decimal sum.
+
+    Starting from ZERO (exponent 0), every partial sum P of finite terms t_i in
+    any permutation satisfies |P| <= S = sum(|t_i|) and exp(P) >= E = min(0, min exp(t_i)).
+    When S.adjusted() - E + 1 <= prec - 1 (within [Emin, Emax]), every partial sum is
+    exact in the ambient context, so coefficient and exponent are order-independent.
+    """
+
+    abs_sum: Decimal = ZERO
+    min_exp: int = 0
+
+    def include(self, term: Decimal, prec: int, emin: int, emax: int) -> bool:
+        if not term.is_finite():
+            return False
+        exp = term.as_tuple().exponent
+        if not isinstance(exp, int):
+            return False
+        if exp < self.min_exp:
+            self.min_exp = exp
+        self.abs_sum = _BOUND_CONTEXT.add(self.abs_sum, term.copy_abs())
+        if not self.abs_sum.is_finite():
+            return False
+        adjusted = self.abs_sum.adjusted()
+        if self.min_exp < emin or adjusted > emax:
+            return False
+        return adjusted - self.min_exp + 1 <= prec - 1
+
+
+@dataclass(slots=True)
+class _FundExactnessBound:
+    """Track order-independence exactness across the three fund totals for one ISIN."""
+
+    exact: bool = True
+    bought: _ExactSumBound = field(default_factory=_ExactSumBound)
+    sold: _ExactSumBound = field(default_factory=_ExactSumBound)
+    invested: _ExactSumBound = field(default_factory=_ExactSumBound)
+
+    def include_order(self, order: Record, prec: int, emin: int, emax: int) -> bool:
+        if not self.exact:
+            return False
+        operation = order.get("tipo_operacion")
+        if operation not in BUY_TYPES and operation not in SELL_TYPES:
+            return True
+        ctx = getcontext()
+        saved_flags = ctx.flags.copy()
+        try:
+            if operation in BUY_TYPES:
+                quantity = decimal(order.get("titulos"))
+                amount = base_amount(order)
+                if not (
+                    self.bought.include(quantity, prec, emin, emax)
+                    and self.invested.include(amount, prec, emin, emax)
+                ):
+                    self.exact = False
+            else:
+                if not self.sold.include(decimal(order.get("titulos")), prec, emin, emax):
+                    self.exact = False
+        except DecimalException:
+            self.exact = False
+        finally:
+            ctx.flags.update(saved_flags)
+        return self.exact
+
+
+def _legacy_history_value(
+    active_rows: list[tuple[int, Record]],
+    isin: str,
+    raw_price: Any,
+) -> float | None:
+    active_rows.sort(key=itemgetter(0))
+    position = legacy_fund_position(
+        [order for _idx, order in active_rows],
+        isin=isin,
+        fund={},
+        raw_price=raw_price,
+    )
+    if position is None:
+        return None
     marked = position.get("valor_actual")
     if marked is not None and marked != "":
         return float(marked)
@@ -32,42 +115,113 @@ def _monthly_fund_values(
     ordered_months: Sequence[str],
     transaction_rows: Sequence[Record],
     prices_by_month: Mapping[str, Mapping[str, Decimal]],
-    fund_map: Mapping[str, Mapping[str, Any]],
 ) -> list[float]:
-    dated_rows = [
-        (str((row.get("fecha_liquidacion") or row.get("fecha_operacion")) or "")[:7], row)
-        for row in transaction_rows
-    ]
-    row_months = {
-        target
-        for eff_month, _row in dated_rows
-        if (target := _target_month(ordered_months, eff_month)) is not None
-    }
+    rows_by_month: dict[str, dict[str, list[tuple[int, Record]]]] = {}
+    for idx, row in enumerate(transaction_rows):
+        eff_month = str((row.get("fecha_liquidacion") or row.get("fecha_operacion")) or "")[:7]
+        if (target := _target_month(ordered_months, eff_month)) is None:
+            continue
+        isin = str(row.get("isin", ""))
+        month_bucket = rows_by_month.setdefault(target, {})
+        month_bucket.setdefault(isin, []).append((idx, row))
+
+    ctx = getcontext()
+    prec, emin, emax = ctx.prec, ctx.Emin, ctx.Emax
+
     prices_as_of: dict[str, Decimal] = {}
-    rows_as_of: list[Record] = []
-    last_value = 0.0
+    accumulators: dict[str, FundPositionAccumulator] = {}
+    active_rows_by_isin: dict[str, list[tuple[int, Record]]] = {}
+    min_index_by_isin: dict[str, int] = {}
+    bounds: dict[str, _FundExactnessBound] = {}
+    ordered_isins: list[str] = []
+    cached_values: dict[str, float | None] = {}
     values: list[float] = []
 
     for month in ordered_months:
-        prices_changed = False
-        for key, close_value in (prices_by_month.get(month) or {}).items():
-            if prices_as_of.get(key) != close_value:
-                prices_as_of[key] = close_value
-                prices_changed = True
+        dirty_isins: set[str] = set()
+        if month_prices := prices_by_month.get(month):
+            for key, close_value in month_prices.items():
+                if prices_as_of.get(key) != close_value:
+                    prices_as_of[key] = close_value
+                    if key in active_rows_by_isin:
+                        dirty_isins.add(key)
 
-        rows_changed = month in row_months
-        if rows_changed:
-            # Settlement determines inclusion, but the original order determines sums.
-            rows_as_of = [row for eff_month, row in dated_rows if eff_month <= month]
+        order_dirty = False
+        month_rows = rows_by_month.pop(month, None)
+        if month_rows:
+            for isin, new_rows in month_rows.items():
+                new_min_idx = new_rows[0][0]
+                existing_rows = active_rows_by_isin.get(isin)
+                if existing_rows is None:
+                    active_rows_by_isin[isin] = list(new_rows)
+                    min_index_by_isin[isin] = new_min_idx
+                    if ordered_isins and new_min_idx < min_index_by_isin[ordered_isins[-1]]:
+                        order_dirty = True
+                    ordered_isins.append(isin)
+                    bounds[isin] = _FundExactnessBound()
+                else:
+                    existing_rows.extend(new_rows)
+                    if new_min_idx < min_index_by_isin[isin]:
+                        min_index_by_isin[isin] = new_min_idx
+                        order_dirty = True
+                dirty_isins.add(isin)
 
-        if not rows_as_of:
-            last_value = 0.0
-        elif rows_changed or prices_changed:
-            positions = calculate_fund_positions(rows_as_of, fund_map, prices_as_of)
-            last_value = 0.0
-            for position in positions:
-                last_value += _fund_position_value(position)
-        values.append(last_value)
+        if order_dirty:
+            ordered_isins.sort(key=min_index_by_isin.__getitem__)
+
+        for isin in ordered_isins:
+            if isin not in dirty_isins:
+                continue
+            isin_flags = ctx.flags.copy()
+            isin_new_rows = month_rows.get(isin) if month_rows else None
+            bound = bounds[isin]
+            if isin_new_rows:
+                if bound.exact:
+                    for _idx, order in isin_new_rows:
+                        if not bound.include_order(order, prec, emin, emax):
+                            break
+                try:
+                    if bound.exact:
+                        accumulator = accumulators.get(isin)
+                        if accumulator is None:
+                            accumulator = FundPositionAccumulator()
+                            accumulators[isin] = accumulator
+                        for _idx, order in isin_new_rows:
+                            accumulator.apply(order)
+                    else:
+                        active_rows = active_rows_by_isin[isin]
+                        active_rows.sort(key=itemgetter(0))
+                        accumulator = FundPositionAccumulator()
+                        for _idx, order in active_rows:
+                            accumulator.apply(order)
+                        accumulators[isin] = accumulator
+                    value = accumulator.history_value(prices_as_of.get(isin))
+                    if value is None and ctx.flags != isin_flags:
+                        raise DecimalException
+                    cached_values[isin] = value
+                except DecimalException:
+                    ctx.flags.update(isin_flags)
+                    bound.exact = False
+                    accumulators.pop(isin, None)
+                    cached_values[isin] = _legacy_history_value(
+                        active_rows_by_isin[isin], isin, prices_as_of.get(isin)
+                    )
+            else:
+                accumulator = accumulators.get(isin)
+                if accumulator is not None:
+                    cached_values[isin] = accumulator.history_value(prices_as_of.get(isin))
+                else:
+                    cached_values[isin] = _legacy_history_value(
+                        active_rows_by_isin[isin], isin, prices_as_of.get(isin)
+                    )
+
+        # Sequential float addition matches calculate_fund_positions ordering.
+        total = 0.0
+        for isin in ordered_isins:
+            value = cached_values[isin]
+            if value is not None:
+                total += value
+        values.append(total)
 
     return values
 
@@ -143,9 +297,7 @@ def monthly_traded_values(
 ) -> list[float]:
     """Compute monthly portfolio valuation for a single traded source."""
     if kind == "fund":
-        return _monthly_fund_values(
-            ordered_months, transaction_rows, prices_by_month, fund_map or {}
-        )
+        return _monthly_fund_values(ordered_months, transaction_rows, prices_by_month)
     if kind not in ("stock", "crypto"):
         raise ValueError(f"Unknown traded source: {kind}")
     return _monthly_position_values(
