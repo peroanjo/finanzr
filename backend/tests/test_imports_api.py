@@ -1,9 +1,15 @@
-from uuid import UUID
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
 import pytest
 from apps.accounts.models import Account
+from apps.api import uploads
+from apps.api.account_queries import find_traded_account
+from apps.imports.models import ImportBatch
+from apps.imports.services import prepare_import
 from apps.transactions.models import Transaction
 from apps.users.models import User
+from apps.workspaces.models import AssetShare, Workspace
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
@@ -25,7 +31,7 @@ def test_registered_parser_upload_is_persisted_and_deduplicated(
     )
 
     assert response.status_code == 200
-    assert response.json()["imported"] == 1
+    assert response.json() == {"imported": 1, "skipped": 0, "total": 1, "pares_ignorados": []}
     assert Transaction.objects.filter(external_id="new-tx").exists()
     imported = Transaction.objects.get(external_id="new-tx")
     assert UUID(str(imported.id))
@@ -63,6 +69,7 @@ def test_registered_parser_upload_is_persisted_and_deduplicated(
         "/api/crypto-orders/upload-kraken-pro",
         {"account_id": str(Account.objects.get(kind=Account.Kind.CRYPTO).id), "file": duplicate},
     )
+    assert response.json() == {"imported": 0, "skipped": 1, "total": 1, "duplicate": True}
     assert response.json()["duplicate"] is True
 
 
@@ -101,11 +108,13 @@ def test_account_importer_is_required_compatible_and_drives_the_upload(
         b"txid,pair,time,type,price,cost,fee,vol\n"
         b"bound-tx,BTC/EUR,2026-07-21 12:00:00,buy,100000,100,1,0.001\n"
     )
-    response = client.post(
-        f"/api/account-imports/crypto/{account['id']}",
-        {"file": SimpleUploadedFile("trades.csv", content, content_type="text/csv")},
-    )
+    with patch.object(uploads, "find_traded_account", wraps=find_traded_account) as lookup:
+        response = client.post(
+            f"/api/account-imports/crypto/{account['id']}",
+            {"file": SimpleUploadedFile("trades.csv", content, content_type="text/csv")},
+        )
 
+    lookup.assert_called_once()
     assert response.status_code == 200
     assert response.json()["imported"] == 1
     batch = Transaction.objects.get(external_id="bound-tx").import_batch
@@ -152,3 +161,61 @@ def test_upload_contract_distinguishes_direct_and_account_bound_multipart(
     assert bound_account.status_code == 400
     assert bound_unknown.status_code == 400
     assert unknown_kind.status_code == 400
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("filename", "content"), [("trades.txt", b"invalid"), ("trades.csv", b"\xff")]
+)
+def test_generic_upload_checks_file_format_before_account_lookup(
+    api_session: tuple[APIClient, User], filename: str, content: bytes
+) -> None:
+    client, _ = api_session
+    with patch.object(uploads, "find_traded_account", wraps=find_traded_account) as lookup:
+        response = client.post(
+            "/api/crypto-orders/upload-kraken-pro",
+            {"account_id": str(uuid4()), "file": SimpleUploadedFile(filename, content)},
+        )
+
+    assert response.status_code == 400
+    lookup.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_account_bound_upload_rechecks_write_access_after_prepare(
+    api_session: tuple[APIClient, User],
+) -> None:
+    client, user = api_session
+    target_workspace = user.memberships.get().workspace
+    owner_workspace = Workspace.objects.create(
+        name="Synthetic Owner", slug="synthetic-upload-owner", base_currency="EUR"
+    )
+    shared_account = Account.objects.create(
+        workspace=owner_workspace,
+        name="Shared Kraken",
+        kind=Account.Kind.CRYPTO,
+        importer_slug="kraken_spot",
+    )
+    share = AssetShare.objects.create(
+        target=target_workspace,
+        account=shared_account,
+        access=AssetShare.Access.EDIT,
+    )
+    raw = (
+        b"txid,pair,time,type,price,cost,fee,vol\n"
+        b"revoked-tx,BTC/EUR,2026-07-20 12:00:00,buy,100000,100,1,0.001\n"
+    )
+
+    def downgrade_during_prepare(**kwargs: object) -> object:
+        AssetShare.objects.filter(pk=share.pk).update(access=AssetShare.Access.READ)
+        return prepare_import(**kwargs)  # type: ignore[arg-type]
+
+    with patch.object(uploads, "prepare_import", side_effect=downgrade_during_prepare):
+        response = client.post(
+            f"/api/account-imports/crypto/{shared_account.id}",
+            {"file": SimpleUploadedFile("trades.csv", raw, content_type="text/csv")},
+        )
+
+    assert response.status_code == 403
+    assert ImportBatch.objects.count() == 0
+    assert Transaction.objects.count() == 0

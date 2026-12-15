@@ -9,6 +9,7 @@ from apps.api.projection import identifier, number, provider_name
 from apps.market_data.fx import CurrencyConversionError, normalize_currency
 from apps.market_data.models import Instrument, InstrumentIdentifier
 from apps.transactions.models import Transaction
+from apps.transactions.operations import calculation_operation_label
 
 
 class CalculationTransaction(NamedTuple):
@@ -38,28 +39,6 @@ class CalculationTransaction(NamedTuple):
     account__name: str
     account__provider__name: str | None
     account__provider_label: str
-
-
-_FUND_OPERATION_LABELS = {
-    Transaction.OperationType.BUY.value: "SUSCRIPCION",
-    Transaction.OperationType.SELL.value: "REEMBOLSO",
-    Transaction.OperationType.TRANSFER_IN.value: "SUSCR.POR TRASPASO I",
-    Transaction.OperationType.TRANSFER_OUT.value: "REEMB.POR TRASPASO I",
-}
-_POSITION_OPERATION_LABELS = {
-    Transaction.OperationType.BUY.value: "Compra",
-    Transaction.OperationType.SELL.value: "Venta",
-}
-
-
-def calculation_operation_label(kind: str, operation_type: str) -> str:
-    """Map canonical operations to calculation labels, independent of provider labels."""
-    labels = _FUND_OPERATION_LABELS if kind == Instrument.Kind.FUND else _POSITION_OPERATION_LABELS
-    return labels.get(operation_type, operation_type)
-
-
-def _calculation_operation_label(item: Transaction) -> str:
-    return calculation_operation_label(item.instrument.kind, item.operation_type)
 
 
 def calculation_identifier_scheme(kind: str) -> str:

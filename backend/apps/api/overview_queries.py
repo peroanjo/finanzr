@@ -1,25 +1,32 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
+from itertools import chain
 from typing import Any, NamedTuple, cast
 from uuid import UUID
 
+from django.db.models import QuerySet
 from rest_framework.request import Request
 
 from apps.accounts.models import Account, AccountSnapshot
 from apps.api.context import workspace
-from apps.api.instrument_queries import workspace_instruments
+from apps.api.instrument_queries import workspace_instruments_for_workspace
 from apps.api.market_data_projection import (
     StockSplitCalculationRow,
     instrument_calculation_row,
     stock_split_calculation_rows,
 )
-from apps.api.portfolio_queries import _summary_manual_assets
+from apps.api.portfolio_queries import summary_manual_assets_for_workspace
 from apps.api.projection import identifier, number
-from apps.api.real_estate_queries import real_estate_records
-from apps.api.sharing import market_scope, visible_accounts, visible_market_rows
+from apps.api.real_estate_queries import real_estate_records_for_workspace
+from apps.api.sharing import (
+    market_scope_for_workspace,
+    visible_accounts_for_workspace,
+    visible_market_rows_for_workspace,
+)
 from apps.api.transaction_projection import (
     calculation_identifier_scheme,
     history_calculation_row,
@@ -34,7 +41,6 @@ from apps.market_data.fx import (
     rate_to_base,
 )
 from apps.market_data.models import (
-    Instrument,
     MarketPrice,
     StockSplit,
     WorkspaceMarketPriceOverride,
@@ -90,22 +96,10 @@ def _market_close_in_base(
     return price.close * conversion_cache[cache_key]
 
 
-def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
-    """Value traded positions at stored monthly closes when available.
-
-    Market sources do not have synthetic history: months come from
-    transactions and stored market closes. Valid closes are carried forward;
-    an open position without a usable close is conservatively valued at its
-    open base cost rather than being converted to zero.
-    """
-
-    current_workspace = workspace(request)
-    instruments: list[Instrument] = list(workspace_instruments(request, kind))
-    if not instruments:
-        return []
-    instrument_ids = [item.id for item in instruments]
-    identity_scheme = calculation_identifier_scheme(kind)
-    identity_by_instrument = {item.id: identifier(item, identity_scheme) for item in instruments}
+def _monthly_market_closes(
+    current_workspace: Workspace, identity_by_instrument: dict[UUID, str]
+) -> dict[str, dict[str, tuple[date, Decimal]]]:
+    instrument_ids = list(identity_by_instrument)
     prices: list[MarketPrice] = list(
         MarketPrice.objects.filter(
             instrument_id__in=instrument_ids,
@@ -113,7 +107,7 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
         ).order_by("instrument_id", "quoted_at", "created_at")
     )
     overrides: list[WorkspaceMarketPriceOverride] = list(
-        visible_market_rows(request, WorkspaceMarketPriceOverride)
+        visible_market_rows_for_workspace(current_workspace, WorkspaceMarketPriceOverride)
         .filter(instrument_id__in=instrument_ids)
         .order_by("instrument_id", "quoted_at")
     )
@@ -124,30 +118,30 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
     market_scope_by_instrument: dict[UUID, Workspace] = {}
     prices_by_month: dict[str, dict[str, tuple[date, Decimal]]] = {}
 
-    def resolve_market_scope(instrument_id: UUID) -> Workspace:
+    all_prices: Iterable[MarketPrice | WorkspaceMarketPriceOverride] = chain(prices, overrides)
+    for price in all_prices:
+        instrument_id = price.instrument_id
         if instrument_id not in market_scope_by_instrument:
-            market_scope_by_instrument[instrument_id] = market_scope(request, instrument_id)
-        return market_scope_by_instrument[instrument_id]
-
-    def add_price(price: MarketPrice | WorkspaceMarketPriceOverride) -> None:
-        key = identity_by_instrument.get(price.instrument_id, "")
+            market_scope_by_instrument[instrument_id] = market_scope_for_workspace(
+                current_workspace, instrument_id
+            )
         close_value = _market_close_in_base(
-            price, resolve_market_scope(price.instrument_id), conversion_cache
+            price, market_scope_by_instrument[instrument_id], conversion_cache
         )
+        key = identity_by_instrument.get(instrument_id, "")
         if not key or close_value is None:
-            return
-        month = price.quoted_at.date().isoformat()[:7]
-        by_instrument = prices_by_month.setdefault(month, {})
+            continue
+        quoted_date = price.quoted_at.date()
+        by_instrument = prices_by_month.setdefault(quoted_date.isoformat()[:7], {})
         previous = by_instrument.get(key)
-        if previous is None or price.quoted_at.date() >= previous[0]:
-            by_instrument[key] = (price.quoted_at.date(), close_value)
+        if previous is None or quoted_date >= previous[0]:
+            by_instrument[key] = (quoted_date, close_value)
+    return prices_by_month
 
-    for price in prices:
-        add_price(price)
-    for override in overrides:
-        add_price(override)
 
-    accounts = visible_accounts(request)
+def _valued_history_transactions(
+    current_workspace: Workspace, kind: str, accounts: QuerySet[Account]
+) -> list[tuple[_HistoryTransaction, float]]:
     queryset = Transaction.objects.filter(account__in=accounts, instrument__kind=kind)
     # Retain Transaction.Meta.ordering for same-day trades.
     transactions = cast(
@@ -209,24 +203,20 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
 
     # An unresolved FX leg invalidates the whole instrument history. Keeping
     # earlier buys while dropping an unconverted sell would overstate holdings.
-    valid_transactions = [
+    return [
         (item, amount)
         for item, amount in valued_transactions
         if item.instrument_id not in invalid_instruments
     ]
-    valid_identity_keys = {
-        identity_by_instrument[item.instrument_id]
-        for item, _amount in valid_transactions
-        if identity_by_instrument.get(item.instrument_id)
-    }
-    prices_by_month = {
-        month: {key: value for key, value in values.items() if key in valid_identity_keys}
-        for month, values in prices_by_month.items()
-    }
-    prices_by_month = {month: values for month, values in prices_by_month.items() if values}
 
+
+def _history_rows_and_contributions(
+    kind: str,
+    valid_transactions: list[tuple[_HistoryTransaction, float]],
+    identity_by_instrument: dict[UUID, str],
+) -> tuple[list[dict[str, Any]], dict[str, float], set[str]]:
+    months: set[str] = set()
     transaction_rows: list[dict[str, Any]] = []
-    months = set(prices_by_month)
     contributions_by_month: dict[str, float] = defaultdict(float)
     for item, amount in valid_transactions:
         effective_date = (
@@ -249,6 +239,7 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
                 unit_price=item.unit_price,
             )
         )
+        # Overview uses the stored flag to exclude contributions, including imported rows.
         if item.is_saveback:
             continue
         if item.cash_flow_type == Transaction.CashFlowType.CONTRIBUTION:
@@ -259,7 +250,43 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
             contributions_by_month[item_month] += amount
         elif item.operation_type == Transaction.OperationType.SELL:
             contributions_by_month[item_month] -= amount
-    if not months:
+    return transaction_rows, contributions_by_month, months
+
+
+def _traded_source_history(current_workspace: Workspace, kind: str) -> list[dict[str, Any]]:
+    """Value traded positions at stored monthly closes when available.
+
+    Market sources do not have synthetic history: months come from
+    transactions and stored market closes. Valid closes are carried forward;
+    an open position without a usable close is conservatively valued at its
+    open base cost rather than being converted to zero.
+    """
+
+    instruments = list(workspace_instruments_for_workspace(current_workspace, kind))
+    if not instruments:
+        return []
+    instrument_ids = [item.id for item in instruments]
+    identity_scheme = calculation_identifier_scheme(kind)
+    identity_by_instrument = {item.id: identifier(item, identity_scheme) for item in instruments}
+    prices_by_month = _monthly_market_closes(current_workspace, identity_by_instrument)
+    valid_transactions = _valued_history_transactions(
+        current_workspace, kind, visible_accounts_for_workspace(current_workspace)
+    )
+    valid_identity_keys = {
+        identity_by_instrument[item.instrument_id]
+        for item, _amount in valid_transactions
+        if identity_by_instrument.get(item.instrument_id)
+    }
+    monthly_prices = {
+        month: {key: value for key, (_date, value) in values.items() if key in valid_identity_keys}
+        for month, values in prices_by_month.items()
+    }
+    monthly_prices = {month: values for month, values in monthly_prices.items() if values}
+    transaction_rows, contributions_by_month, transaction_months = _history_rows_and_contributions(
+        kind, valid_transactions, identity_by_instrument
+    )
+    ordered_months = sorted(transaction_months.union(monthly_prices))
+    if not ordered_months:
         return []
 
     fund_map: dict[str, dict[str, Any]] = {}
@@ -269,7 +296,7 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
             fund_map[instrument_row["isin"]] = instrument_row
     split_rows: list[StockSplitCalculationRow] = (
         stock_split_calculation_rows(
-            visible_market_rows(request, StockSplit)
+            visible_market_rows_for_workspace(current_workspace, StockSplit)
             .filter(instrument_id__in=instrument_ids)
             .select_related("instrument")
             .prefetch_related("instrument__identifiers")
@@ -277,11 +304,6 @@ def _traded_source_history(request: Request, kind: str) -> list[dict[str, Any]]:
         if kind == "stock"
         else []
     )
-    ordered_months = sorted(months)
-    monthly_prices = {
-        month: {key: value for key, (_date, value) in values.items()}
-        for month, values in prices_by_month.items()
-    }
     monthly_values = monthly_traded_values(
         kind=kind,
         ordered_months=ordered_months,
@@ -323,21 +345,27 @@ def _summary_snapshot_row(snapshot: AccountSnapshot) -> dict[str, Any]:
 
 
 def _overview_calculation(request: Request) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    current_workspace = workspace(request)
-    user = cast(User, request.user)
+    return overview_calculation(workspace(request), cast(User, request.user))
+
+
+def overview_calculation(
+    current_workspace: Workspace, user: User
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     included_sources, source_scope = effective_summary_sources(user, current_workspace)
-    properties = real_estate_records(request)
-    manual_assets = _summary_manual_assets(request)
+    properties = real_estate_records_for_workspace(current_workspace)
+    manual_assets = summary_manual_assets_for_workspace(current_workspace)
     all_savings = [
         _summary_snapshot_row(x)
         for x in AccountSnapshot.objects.select_related("account").filter(
-            account__in=visible_accounts(request), account__kind=Account.Kind.SAVINGS
+            account__in=visible_accounts_for_workspace(current_workspace),
+            account__kind=Account.Kind.SAVINGS,
         )
     ]
     all_investments = [
         _summary_snapshot_row(x)
         for x in AccountSnapshot.objects.select_related("account").filter(
-            account__in=visible_accounts(request), account__kind=Account.Kind.MANUAL_INVESTMENT
+            account__in=visible_accounts_for_workspace(current_workspace),
+            account__kind=Account.Kind.MANUAL_INVESTMENT,
         )
     ]
     savings = all_savings if "savings" in included_sources else []
@@ -346,7 +374,7 @@ def _overview_calculation(request: Request) -> tuple[dict[str, Any], list[dict[s
     source_series: dict[str, list[dict[str, Any]]] = {}
     for source_key, kind in (("funds", "fund"), ("stocks", "stock"), ("crypto", "crypto")):
         if source_key in included_sources:
-            source_series[source_key] = _traded_source_history(request, kind)
+            source_series[source_key] = _traded_source_history(current_workspace, kind)
     if "manual_assets" in included_sources:
         source_series["manual_assets"] = [
             {

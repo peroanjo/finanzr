@@ -14,7 +14,6 @@ export const useSessionStore = defineStore("session", {
   state: () => ({
     user: null as UserSession | null,
     loading: true,
-    summaryRevision: 0,
     switchingWorkspace: false,
   }),
   actions: {
@@ -97,7 +96,6 @@ export const useSessionStore = defineStore("session", {
           json("PATCH", { summary_sources }),
         ),
       );
-      this.summaryRevision += 1;
       window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
       return this.user;
     },

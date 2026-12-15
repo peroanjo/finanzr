@@ -4,15 +4,21 @@ from typing import Any
 
 from rest_framework.request import Request
 
+from apps.api.context import workspace
 from apps.api.real_estate_projection import real_estate_row
-from apps.api.sharing import visible_resources
+from apps.api.sharing import visible_resources_for_workspace
 from apps.common.models import InstallationSettings
 from apps.real_estate.models import RealEstateInvestment
+from apps.workspaces.models import Workspace
 
 
 def real_estate_records(request: Request) -> list[dict[str, Any]]:
+    return real_estate_records_for_workspace(workspace(request))
+
+
+def real_estate_records_for_workspace(current_workspace: Workspace) -> list[dict[str, Any]]:
     items = (
-        visible_resources(request, RealEstateInvestment)
+        visible_resources_for_workspace(current_workspace, RealEstateInvestment)
         .filter(archived_at__isnull=True)
         .prefetch_related("cash_flows", "provider")
         .order_by("-start_date", "name", "id")

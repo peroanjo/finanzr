@@ -233,7 +233,7 @@ export interface NativePosition {
 export interface CryptoPosition extends NativePosition {
   kind: "crypto";
 }
-export interface CryptoAccount {
+export interface TradedInvestmentAccount {
   id: string;
   name: string;
   platform: string;
@@ -242,6 +242,7 @@ export interface CryptoAccount {
   importer_slug: string;
   importer_name: string;
 }
+export type CryptoAccount = TradedInvestmentAccount;
 export type TransactionOperationType =
   "buy" | "sell" | "transfer_in" | "transfer_out";
 export type TransactionCashFlowType =
@@ -342,15 +343,7 @@ export interface InvestmentPerformanceResponse {
 export interface StockPosition extends NativePosition {
   kind: "stock";
 }
-export interface StockAccount {
-  id: string;
-  name: string;
-  platform: string;
-  type: string;
-  currency: string;
-  importer_slug: string;
-  importer_name: string;
-}
+export type StockAccount = TradedInvestmentAccount;
 export interface StockOrder extends TransactionDtoBase {
   isin: string;
   is_saveback: boolean;
@@ -367,15 +360,7 @@ export interface StockInstrument extends Instrument {
 }
 export type StockPrice = MarketPrice;
 export type StockChartResponse = MarketChartResponse;
-export interface FundAccount {
-  id: string;
-  name: string;
-  platform: string;
-  type: string;
-  currency: string;
-  importer_slug: string;
-  importer_name: string;
-}
+export type FundAccount = TradedInvestmentAccount;
 export interface FundPosition extends NativePosition {
   kind: "fund";
   asset_class: string;

@@ -148,6 +148,7 @@ export function defineImporterCatalogResilienceTests(
   const mountView = async (
     onImporters: () => Promise<ImporterFixture[]>,
     withSecondAccount = false,
+    attachTo?: HTMLElement,
   ) => {
     const url = `${config.basePath}?account=${accountOneId}`;
     window.history.replaceState({}, "", url);
@@ -161,7 +162,7 @@ export function defineImporterCatalogResilienceTests(
         ? onImporters()
         : fallback(path, init);
     }) as typeof api);
-    w = mount(config.view);
+    w = mount(config.view, { attachTo });
     await flushPromises();
   };
 
@@ -207,9 +208,17 @@ export function defineImporterCatalogResilienceTests(
     });
 
     it("keeps the saved importer available while editing without a catalog", async () => {
-      await mountView(async () => {
-        throw new Error("Offline");
-      });
+      const retry = createDeferred<ImporterFixture[]>();
+      let failed = false;
+      await mountView(
+        async () => {
+          if (failed) return retry.promise;
+          failed = true;
+          throw new Error("Offline");
+        },
+        false,
+        document.body,
+      );
       const manage = w!
         .findAll(`${BAR} button`)
         .find((button) => button.text() === "Gestionar cuenta");
@@ -222,6 +231,16 @@ export function defineImporterCatalogResilienceTests(
         1,
       );
       await select.setValue(importer.slug);
+      expect(select.element).toHaveProperty("value", importer.slug);
+      expect(select.attributes("aria-describedby")).toBe("catalog-status");
+      const retryButton = dialog.get('#catalog-status[role="alert"] button');
+      (retryButton.element as HTMLButtonElement).focus();
+      await retryButton.trigger("click");
+      expect(document.activeElement).toBe(select.element);
+      expect(dialog.get("#catalog-status").attributes("role")).toBe("status");
+      retry.resolve([importer]);
+      await flushPromises();
+      expect(select.attributes("aria-describedby")).toBeUndefined();
       expect(select.element).toHaveProperty("value", importer.slug);
     });
 

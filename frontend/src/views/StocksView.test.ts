@@ -804,10 +804,28 @@ describe("StocksView", () => {
       expect(dialog.get(`#${id}`).element.tagName).toBe("H2");
     }
 
-    (wrapper.vm as unknown as { accountError: string }).accountError =
-      "Account service unavailable";
-    await wrapper.vm.$nextTick();
-    expect(wrapper.get(".dialog-error").attributes("role")).toBe("alert");
+    const fallback = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (path, init) => {
+      if (path === "/stock-accounts" && init?.method === "POST")
+        throw new Error("Account service unavailable");
+      return fallback(path, init);
+    });
+    const add = wrapper
+      .findAll(".investment-account-bar button")
+      .find((button) => button.text().includes("Añadir cuenta"));
+    await add!.trigger("click");
+    const dialog = wrapper.get(
+      'dialog[aria-labelledby="stocks-account-dialog-title"]',
+    );
+    const [name, provider] = dialog.findAll("input");
+    await name.setValue("Example account");
+    await provider.setValue("Example broker");
+    await dialog.get("select").setValue("none");
+    await dialog.get("form").trigger("submit");
+    await flushPromises();
+    expect(dialog.get('[role="alert"]').text()).toBe(
+      "Account service unavailable",
+    );
   });
 
   it("keeps the newest candle range when an older chart response resolves", async () => {
