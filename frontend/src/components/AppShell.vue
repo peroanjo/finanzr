@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from "vue";
+import {
+  onMounted,
+  onBeforeUnmount,
+  computed,
+  defineAsyncComponent,
+  ref,
+  watch,
+} from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import NavIcon from "./NavIcon.vue";
+import WorkspaceVisibilityBadge from "./WorkspaceVisibilityBadge.vue";
 import { useSessionStore } from "../stores/session";
 import { buildLabel } from "../buildInfo";
 import { useLocalePreference } from "../i18n";
@@ -20,7 +28,64 @@ const { t } = useI18n();
 const { locale } = useLocalePreference();
 const theme = ref<Theme>("light");
 const settingsOpen = ref(false);
-const sidebarCollapsed = ref(false);
+const sidebarCollapsed = ref(true);
+const navigationTooltip = ref<{
+  label: string;
+  left: number;
+  top: number;
+} | null>(null);
+
+function hideNavigationTooltip() {
+  navigationTooltip.value = null;
+}
+
+function showNavigationTooltip(event: Event) {
+  if (
+    window.innerWidth <= 720 ||
+    (!sidebarCollapsed.value && window.innerWidth > 1100)
+  ) {
+    hideNavigationTooltip();
+    return;
+  }
+  const control =
+    event.target instanceof Element
+      ? event.target.closest<HTMLElement>(
+          ".app-nav a, .sidebar-settings-button, .logout-button",
+        )
+      : null;
+  const label = control?.getAttribute("aria-label");
+  if (!control || !label) {
+    hideNavigationTooltip();
+    return;
+  }
+  const bounds = control.getBoundingClientRect();
+  const sidebarBounds = control
+    .closest(".app-sidebar")!
+    .getBoundingClientRect();
+  navigationTooltip.value = {
+    label,
+    left: sidebarBounds.right + 10,
+    top: Math.max(
+      24,
+      Math.min(window.innerHeight - 24, bounds.top + bounds.height / 2),
+    ),
+  };
+}
+
+watch(
+  [sidebarCollapsed, settingsOpen, locale, () => route.fullPath],
+  hideNavigationTooltip,
+);
+onMounted(() => {
+  window.addEventListener("resize", hideNavigationTooltip);
+  window.addEventListener("scroll", hideNavigationTooltip, true);
+  window.addEventListener("blur", hideNavigationTooltip);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("resize", hideNavigationTooltip);
+  window.removeEventListener("scroll", hideNavigationTooltip, true);
+  window.removeEventListener("blur", hideNavigationTooltip);
+});
 const logoUrl = `${import.meta.env.BASE_URL}finanzr-logo.svg`;
 const overviewLink = computed(() => ({
   to: "/",
@@ -90,6 +155,13 @@ const initials = computed(() => {
     .map((part) => part[0]?.toUpperCase())
     .join("");
 });
+function syncWorkspace(event: StorageEvent) {
+  if (event.key === "finanzr-workspace-revision" && session.user)
+    void session.restore();
+}
+onMounted(() => window.addEventListener("storage", syncWorkspace));
+onBeforeUnmount(() => window.removeEventListener("storage", syncWorkspace));
+
 const activeWorkspace = computed(
   () =>
     session.user?.workspaces.find(
@@ -132,7 +204,7 @@ onMounted(() => {
         ? "dark"
         : "light";
   sidebarCollapsed.value =
-    localStorage.getItem("finanzr-sidebar-collapsed") === "true";
+    localStorage.getItem("finanzr-sidebar-collapsed") !== "false";
 });
 </script>
 
@@ -146,6 +218,11 @@ onMounted(() => {
       class="app-sidebar"
       :inert="settingsOpen"
       :aria-hidden="settingsOpen ? 'true' : undefined"
+      @pointerover="showNavigationTooltip"
+      @pointerleave="hideNavigationTooltip"
+      @focusin="showNavigationTooltip"
+      @focusout="hideNavigationTooltip"
+      @keydown.esc="hideNavigationTooltip"
     >
       <div class="app-sidebar-header">
         <RouterLink class="app-brand" to="/" :aria-label="t('shell.homeLabel')">
@@ -189,7 +266,7 @@ onMounted(() => {
           class="app-nav-primary"
           :to="overviewLink.to"
           exact-active-class="active"
-          :title="overviewLink.label"
+          :aria-label="overviewLink.label"
         >
           <NavIcon :name="overviewLink.icon" />
           <span>{{ overviewLink.label }}</span>
@@ -209,7 +286,7 @@ onMounted(() => {
               :key="link.to"
               :to="link.to"
               exact-active-class="active"
-              :title="link.label"
+              :aria-label="link.label"
             >
               <NavIcon :name="link.icon" />
               <span>{{ link.label }}</span>
@@ -223,7 +300,7 @@ onMounted(() => {
           class="app-nav-button sidebar-settings-button"
           type="button"
           :class="{ active: settingsOpen }"
-          :title="settingsLink.label"
+          :aria-label="settingsLink.label"
           :aria-pressed="settingsOpen"
           @click="settingsOpen = true"
         >
@@ -231,45 +308,10 @@ onMounted(() => {
           <span>{{ settingsLink.label }}</span>
         </button>
 
-        <label
-          v-if="session.user && session.user.workspaces.length > 1"
-          class="workspace-picker"
-        >
-          <span class="avatar">{{ initials }}</span>
-          <span class="workspace-copy">
-            <small>{{ t("shell.activeSpace") }}</small>
-            <select
-              :value="session.user.active_workspace_id ?? ''"
-              :aria-label="t('shell.activeWorkspace')"
-              @change="
-                session.selectWorkspace(
-                  ($event.target as HTMLSelectElement).value,
-                )
-              "
-            >
-              <option
-                v-for="item in session.user.workspaces"
-                :key="item.id"
-                :value="item.id"
-              >
-                {{ item.name }}
-              </option>
-            </select>
-          </span>
-        </label>
-        <div v-else class="workspace-picker">
-          <span class="avatar">{{ initials }}</span>
-          <span class="workspace-copy">
-            <strong>{{ activeWorkspace?.name ?? t("shell.mySpace") }}</strong>
-            <small>{{
-              session.user?.display_name || session.user?.email
-            }}</small>
-          </span>
-        </div>
         <button
           class="logout-button"
           type="button"
-          :title="t('shell.logOut')"
+          :aria-label="t('shell.logOut')"
           @click="logout"
         >
           <span aria-hidden="true">↗</span><span>{{ t("shell.logOut") }}</span>
@@ -288,26 +330,109 @@ onMounted(() => {
       <header class="app-topbar">
         <div>
           <p>{{ dateLabel }}</p>
-          <h1>{{ pageTitle }}</h1>
+          <h1 :key="route.path">{{ pageTitle }}</h1>
         </div>
-        <button
-          class="app-theme-toggle"
-          type="button"
-          :aria-label="
-            theme === 'light'
-              ? t('shell.enableDarkMode')
-              : t('shell.enableLightMode')
-          "
-          @click="toggleTheme"
-        >
-          <span aria-hidden="true">{{ theme === "light" ? "☼" : "☾" }}</span>
-          {{ theme === "light" ? t("shell.light") : t("shell.dark") }}
-        </button>
+        <div class="app-topbar-actions">
+          <div id="app-topbar-page-actions"></div>
+          <div
+            class="workspace-picker"
+            :class="{
+              'workspace-picker-switchable':
+                session.user && session.user.workspaces.length > 1,
+            }"
+          >
+            <span class="avatar" aria-hidden="true">{{ initials }}</span>
+            <span class="workspace-copy">
+              <span class="workspace-title-row">
+                <strong :title="activeWorkspace?.name">{{
+                  activeWorkspace?.name ?? t("shell.mySpace")
+                }}</strong>
+              </span>
+              <span class="workspace-identity-row">
+                <small
+                  :title="session.user?.display_name || session.user?.email"
+                  >{{
+                    session.user?.display_name || session.user?.email
+                  }}</small
+                >
+                <WorkspaceVisibilityBadge
+                  v-if="activeWorkspace"
+                  :shared="Boolean(activeWorkspace.is_shared)"
+                />
+              </span>
+            </span>
+            <svg
+              v-if="session.user && session.user.workspaces.length > 1"
+              class="workspace-picker-chevron"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path d="m4.5 6.25 3.5 3.5 3.5-3.5" />
+            </svg>
+            <select
+              v-if="session.user && session.user.workspaces.length > 1"
+              :disabled="session.switchingWorkspace"
+              :value="session.user.active_workspace_id ?? ''"
+              :aria-label="t('shell.activeWorkspace')"
+              @change="
+                session.selectWorkspace(
+                  ($event.target as HTMLSelectElement).value,
+                )
+              "
+            >
+              <option
+                v-for="item in session.user.workspaces"
+                :key="item.id"
+                :value="item.id"
+              >
+                {{ item.name }} ·
+                {{
+                  t(item.is_shared ? "workspace.shared" : "workspace.private")
+                }}
+              </option>
+            </select>
+          </div>
+
+          <button
+            class="app-theme-toggle"
+            type="button"
+            :aria-label="
+              theme === 'light'
+                ? t('shell.enableDarkMode')
+                : t('shell.enableLightMode')
+            "
+            @click="toggleTheme"
+          >
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <template v-if="theme === 'light'">
+                <circle cx="12" cy="12" r="4" />
+                <path
+                  d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"
+                />
+              </template>
+              <path
+                v-else
+                d="M20.5 13.1A8.5 8.5 0 0 1 10.9 3.5a8.5 8.5 0 1 0 9.6 9.6Z"
+              />
+            </svg>
+          </button>
+        </div>
       </header>
       <RouterView
         :key="`${route.fullPath}:${session.user?.active_workspace_id ?? ''}`"
       />
     </main>
+    <span
+      v-if="navigationTooltip"
+      class="app-nav-tooltip"
+      aria-hidden="true"
+      :style="{
+        left: `${navigationTooltip.left}px`,
+        top: `${navigationTooltip.top}px`,
+      }"
+      >{{ navigationTooltip.label }}</span
+    >
     <SettingsView v-if="settingsOpen" @close="settingsOpen = false" />
   </div>
 </template>

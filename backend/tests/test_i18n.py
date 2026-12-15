@@ -12,6 +12,7 @@ from django.apps import apps
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import translation
+from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from finanzr.importers import ImportContext, ImporterError, importers
@@ -360,6 +361,47 @@ def test_inversis_html_upload_decodes_windows_1252_before_parsing() -> None:
     assert response.json()["imported"] == 1
     assert account.import_batches.count() == 1
     assert account.transactions.get().instrument.name == "Fondo Á Demo"
+
+
+@pytest.mark.django_db
+def test_inversis_html_imports_funds_alongside_custody_fee() -> None:
+    user = create_member(language=User.Language.SPANISH)
+    client = APIClient()
+    client.force_login(user)
+    account = Account.objects.create(
+        workspace=user.memberships.get().workspace,
+        name="Synthetic funds",
+        kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
+        external_id="legacy:funds:1",
+    )
+    fee_row = (
+        "<tr><td>2026-01-05</td><td>2026-01-06</td><td>custody-1</td><td>Mercado</td>"
+        "<td>COMISION CUSTODIA AN 01/10/2025 - 31/12/2025</td>"
+        "<td>ZZ12345</td><td>Cuenta de prueba</td><td>0</td><td>EUR</td>"
+        "<td>0.0000000</td><td>2.50</td></tr>"
+    )
+    source = "<table>" + VALID_FUND_ROW + fee_row + "</table>"
+
+    def upload() -> Response:
+        return client.post(
+            f"/api/account-imports/funds/{account.id}",
+            {"file": SimpleUploadedFile("custody.xls", source.encode("cp1252"))},
+        )
+
+    response = upload()
+
+    assert response.status_code == 200, response.data
+    assert response.data == {"imported": 1, "skipped": 1, "total": 2}
+    assert account.transactions.get().external_id == "op-1"
+    batch = account.import_batches.get()
+    assert batch.status == "partial"
+    issue = batch.issues.get()
+    assert issue.code == "fund_custody_fee_skipped"
+    assert issue.message == "Se ha omitido una comisión de custodia"
+    assert issue.row_number == 2
+    assert upload().data == {"imported": 0, "skipped": 2, "total": 2, "duplicate": True}
+    assert account.import_batches.count() == 1
 
 
 @pytest.mark.django_db

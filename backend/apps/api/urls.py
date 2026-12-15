@@ -51,7 +51,7 @@ from .market_views import (
     stock_split_detail,
     stock_splits,
 )
-from .overview_views import net_worth_history, summary
+from .overview_views import net_worth_history, overview, summary
 from .performance_views import investment_performance_view
 from .portfolio_views import portfolio, portfolio_detail
 from .privacy import audit_events, delete_account, export_account
@@ -71,8 +71,24 @@ from .uploads import (
     upload_kraken_pro,
     upload_trade_republic,
 )
+from .version_status import version_status
+from .workspace_views import (
+    create_workspace,
+    invitation_detail,
+    member_detail,
+    share_detail,
+    shares,
+    workspace_settings,
+)
 
 urlpatterns = [
+    path("workspaces", create_workspace),
+    path("workspaces/settings", workspace_settings),
+    path("workspaces/members/<uuid:member_id>", member_detail),
+    path("workspaces/invitations/<uuid:invitation_id>", invitation_detail),
+    path("workspaces/shares", shares),
+    path("workspaces/shares/<uuid:share_id>", share_detail),
+    path("installation/version", version_status),
     path("auth/csrf", csrf),
     path("auth/login", login_view),
     path("auth/logout", logout_view),
@@ -93,6 +109,7 @@ urlpatterns = [
     path("audit-events", audit_events),
     path("importers", catalog),
     path("account-imports/<str:kind>/<uuid:account_id>", upload_for_account),
+    path("overview", overview),
     path("summary", summary),
     path("net-worth-history", net_worth_history),
     path("savings/accounts", savings_accounts),

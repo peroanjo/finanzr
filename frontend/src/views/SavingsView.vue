@@ -2,24 +2,40 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
-import AccountSnapshotChart from "../components/AccountSnapshotChart.vue";
-import type {
-  SavingsAccount,
-  AccountChartSeries,
-  SavingsSnapshot,
-} from "../types/api";
+import { useAccountWorkspaceTags } from "../composables/useAccountWorkspaceTags";
+import LineChart from "../components/LineChart.vue";
+import NavIcon from "../components/NavIcon.vue";
+import MonthlyVariationChart, {
+  type MonthlyVariationSeries,
+} from "../components/MonthlyVariationChart.vue";
+import type { SavingsAccount, SavingsSnapshot } from "../types/api";
+import { registerMessages } from "../i18n";
+import { balanceChartMessages } from "../i18n/balanceChartMessages";
+import { savingsMessages } from "../i18n/savingsMessages";
+
+registerMessages(savingsMessages);
+registerMessages(balanceChartMessages);
 
 type Range = "6m" | "12m" | "24m" | "all";
+
+const sortColumns = [
+  { key: "name", label: "savings.accounts.columnAccount" },
+  { key: "owner", label: "savings.accounts.columnOwner" },
+  { key: "interest", label: "savings.accounts.columnInterest" },
+  { key: "balance", label: "savings.accounts.currentBalance" },
+] as const;
+
+type AccountSortKey = (typeof sortColumns)[number]["key"];
 
 const { t, n, d, locale } = useI18n();
 
 const colors = [
-  "#3ddc97",
-  "#5681d8",
-  "#c78359",
-  "#9775d7",
-  "#50a9b7",
-  "#d8ae4e",
+  "var(--fz-source-savings)",
+  "var(--fz-source-manual-investments)",
+  "var(--fz-source-stocks)",
+  "var(--fz-source-crypto)",
+  "var(--fz-source-funds)",
+  "var(--fz-source-crowdfunding)",
 ];
 const ranges = computed<Array<{ key: Range; label: string; months?: number }>>(
   () => [
@@ -30,11 +46,19 @@ const ranges = computed<Array<{ key: Range; label: string; months?: number }>>(
   ],
 );
 const accounts = ref<SavingsAccount[]>([]);
+const workspaceTags = useAccountWorkspaceTags(accounts);
 const history = ref<SavingsSnapshot[]>([]);
 const loading = ref(true);
 const error = ref("");
 const range = ref<Range>("12m");
+const selectedInterestMonth = ref<string | null>(null);
+const hiddenInterestAccounts = ref(new Set<string>());
 const historyAccount = ref("all");
+const accountSort = ref<{
+  key: AccountSortKey;
+  direction: "ascending" | "descending";
+}>({ key: "name", direction: "ascending" });
+const expandedAccount = ref<string | null>(null);
 const accountDialog = ref<HTMLDialogElement>();
 const snapshotDialog = ref<HTMLDialogElement>();
 const accountMode = ref<"create" | "edit">("create");
@@ -71,13 +95,18 @@ const accountRows = computed(() =>
       (total, item) => total + item.interest,
       0,
     );
-    const twelveMonthCutoff = allMonths.value.slice(-12);
-    const lastTwelveInterest = rows
-      .filter((item) => twelveMonthCutoff.includes(item.date.slice(0, 7)))
-      .reduce((total, item) => total + item.interest, 0);
+    const accountType = account.type.toLowerCase();
+    const ownerTag = workspaceTags.value.get(account.workspace_id);
+    const ownerName =
+      account.workspace_name ||
+      (ownerTag
+        ? t("savings.accounts.numberedOwner", { number: ownerTag.number })
+        : t("savings.accounts.unnamedOwner"));
     return {
       account,
+      ownerName,
       color: colors[index % colors.length],
+      ownerTag,
       rows,
       latest,
       balance: latest?.balance ?? 0,
@@ -85,26 +114,65 @@ const accountRows = computed(() =>
       contribution: latest?.contribution ?? 0,
       lastInterest: latest?.interest ?? 0,
       totalInterest,
-      lastTwelveInterest,
+      periodInterest: rows
+        .filter((item) => visibleMonths.value.includes(item.date.slice(0, 7)))
+        .reduce((total, item) => total + item.interest, 0),
       remunerated:
         totalInterest > 0 ||
-        account.type.toLocaleLowerCase().includes("remunerada") ||
-        account.type.toLocaleLowerCase().includes("interest"),
+        (accountType.includes("remunerada") &&
+          !accountType.includes("no remunerada")) ||
+        (accountType.includes("interest") &&
+          !accountType.includes("non-interest")),
     };
   }),
 );
+const accountCollator = computed(
+  () => new Intl.Collator(locale.value, { numeric: true, sensitivity: "base" }),
+);
+const sortedAccountRows = computed(() => {
+  const { key, direction } = accountSort.value;
+  const compare = accountCollator.value.compare;
+  const sign = direction === "ascending" ? 1 : -1;
+  return [...accountRows.value].sort((a, b) => {
+    let result: number;
+    switch (key) {
+      case "name":
+        result = compare(a.account.name, b.account.name);
+        break;
+      case "owner":
+        result = compare(a.ownerName, b.ownerName);
+        break;
+      case "interest":
+        result = Number(a.remunerated) - Number(b.remunerated);
+        break;
+      case "balance":
+        if (Boolean(a.latest) !== Boolean(b.latest)) return a.latest ? -1 : 1;
+        result = a.balance - b.balance;
+        break;
+    }
+    return sign * result || compare(a.account.name, b.account.name);
+  });
+});
+
+function sortAccounts(key: AccountSortKey) {
+  const current = accountSort.value;
+  const direction =
+    current.key === key
+      ? current.direction === "ascending"
+        ? "descending"
+        : "ascending"
+      : key === "balance"
+        ? "descending"
+        : "ascending";
+  accountSort.value = { key, direction };
+}
+
 const totalBalance = computed(() =>
   accountRows.value.reduce((total, item) => total + item.balance, 0),
 );
 const totalInterest = computed(() =>
   history.value.reduce((total, item) => total + item.interest, 0),
 );
-const lastTwelveInterest = computed(() => {
-  const cutoff = allMonths.value.slice(-12);
-  return history.value
-    .filter((item) => cutoff.includes(item.date.slice(0, 7)))
-    .reduce((total, item) => total + item.interest, 0);
-});
 const remuneratedBalance = computed(() =>
   accountRows.value
     .filter((item) => item.remunerated)
@@ -129,7 +197,12 @@ function accountTypeLabel(value: string) {
 }
 const visibleMonths = computed(() => {
   const months = ranges.value.find((item) => item.key === range.value)?.months;
-  return months ? allMonths.value.slice(-months) : allMonths.value;
+  const latest = allMonths.value.at(-1);
+  if (!months || !latest) return allMonths.value;
+  const [year, month] = latest.split("-").map(Number);
+  const cutoff = new Date(year, month - months, 1);
+  const cutoffMonth = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}`;
+  return allMonths.value.filter((value) => value >= cutoffMonth);
 });
 const visibleInterest = computed(() =>
   history.value
@@ -142,25 +215,33 @@ const activeRangeLabel = computed(
 const latestMonthTotal = computed(() =>
   monthTotal(visibleMonths.value.at(-1) ?? ""),
 );
-const previousMonthTotal = computed(() =>
-  monthTotal(visibleMonths.value.at(-2) ?? ""),
+const periodChange = computed(
+  () => latestMonthTotal.value - monthTotal(visibleMonths.value[0] ?? ""),
 );
-const monthlyChange = computed(
-  () => latestMonthTotal.value - previousMonthTotal.value,
+const periodChangePercent = computed(() => {
+  const start = monthTotal(visibleMonths.value[0] ?? "");
+  return start ? periodChange.value / Math.abs(start) : null;
+});
+const periodDates = computed(() =>
+  visibleMonths.value.length
+    ? `${monthLabel(visibleMonths.value[0])} – ${monthLabel(visibleMonths.value.at(-1)!)}`
+    : "",
 );
-const balanceSeries = computed<AccountChartSeries[]>(() =>
+const balanceSeries = computed(() =>
   accountRows.value.map((row) => ({
+    key: row.account.id,
     label: row.account.name,
     color: row.color,
     values: visibleMonths.value.map((month) => balanceAt(row.rows, month)),
   })),
 );
-const interestSeries = computed<AccountChartSeries[]>(() =>
+const interestSeries = computed<MonthlyVariationSeries[]>(() =>
   accountRows.value
     .filter((row) => row.remunerated)
     .map((row) => ({
+      key: row.account.id,
       label: row.account.name,
-      color: row.color,
+      color: row.color.slice(4, -1),
       values: visibleMonths.value.map((month) =>
         row.rows
           .filter((item) => item.date.startsWith(month))
@@ -168,6 +249,33 @@ const interestSeries = computed<AccountChartSeries[]>(() =>
       ),
     })),
 );
+const visibleInterestSeries = computed(() =>
+  interestSeries.value.filter(
+    ({ key }) => !hiddenInterestAccounts.value.has(key),
+  ),
+);
+const monthlyInterest = computed(() =>
+  visibleMonths.value.map((_, index) =>
+    visibleInterestSeries.value.reduce(
+      (total, series) => total + series.values[index],
+      0,
+    ),
+  ),
+);
+const chartInterestTotal = computed(() =>
+  monthlyInterest.value.reduce((total, value) => total + value, 0),
+);
+function toggleInterestAccount(id: string) {
+  const hidden = hiddenInterestAccounts.value;
+  if (hidden.has(id)) hidden.delete(id);
+  else hidden.add(id);
+}
+const selectedInterestIndex = computed(() => {
+  const index = visibleMonths.value.findIndex(
+    (month) => month === selectedInterestMonth.value,
+  );
+  return index === -1 ? visibleMonths.value.length - 1 : index;
+});
 const chartLabels = computed(() => visibleMonths.value.map(monthLabel));
 const displayedHistory = computed(() =>
   [...history.value]
@@ -431,7 +539,7 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="savings-page">
+  <section class="savings-page balance-accounts-page dashboard-page">
     <div
       v-if="loading"
       class="savings-loading"
@@ -448,254 +556,399 @@ onMounted(load);
     </article>
 
     <template v-else>
-      <article class="liquidity-hero">
-        <header>
-          <div>
-            <p class="section-label">{{ t("savings.hero.eyebrow") }}</p>
-            <h2>{{ t("savings.hero.title") }}</h2>
-            <p>{{ t("savings.hero.description") }}</p>
-          </div>
-          <div class="hero-actions">
-            <button type="button" @click="openAccountCreate">
-              ＋ {{ t("savings.actions.newAccount") }}</button
-            ><button
-              class="primary"
-              type="button"
-              @click="openSnapshotCreate()"
-            >
-              ＋ {{ t("savings.actions.monthlySnapshot") }}
-            </button>
-          </div>
-        </header>
-        <div class="hero-grid">
-          <div class="cash-total">
-            <span>{{ t("savings.hero.availableNow") }}</span
-            ><strong>{{ money(totalBalance) }}</strong
-            ><small :class="{ negative: monthlyChange < 0 }">{{
-              t("savings.hero.vsPrevious", {
-                change: signedMoney(monthlyChange),
-              })
-            }}</small>
-          </div>
-          <div class="savings-kpis">
-            <div>
-              <span>{{ t("savings.hero.interestBearingBalance") }}</span
-              ><strong>{{ money(remuneratedBalance) }}</strong
-              ><small>{{
-                t("savings.hero.ofCash", {
-                  share: percentage(remuneratedShare),
-                })
-              }}</small>
-            </div>
-            <div>
-              <span>{{ t("savings.hero.interestTwelveMonths") }}</span
-              ><strong class="positive">{{
-                signedMoney(lastTwelveInterest)
-              }}</strong
-              ><small>{{
-                t("savings.hero.sinceStart", { total: money(totalInterest) })
-              }}</small>
-            </div>
-            <div>
-              <span>{{ t("savings.hero.activeAccounts") }}</span
-              ><strong>{{ accounts.length }}</strong
-              ><small>{{
-                t("savings.hero.earningInterest", {
-                  count: accountRows.filter((item) => item.remunerated).length,
-                })
-              }}</small>
-            </div>
-          </div>
-        </div>
-        <div
-          class="liquidity-line"
-          :aria-label="t('savings.cashDistributionAria')"
-        >
-          <i
-            v-for="item in accountRows"
-            :key="item.account.id"
-            :style="{
-              width: `${totalBalance ? (item.balance / totalBalance) * 100 : 0}%`,
-              background: item.color,
-            }"
-            :title="`${item.account.name}: ${money(item.balance)}`"
-          />
-        </div>
-        <div class="liquidity-legend">
-          <span v-for="item in accountRows" :key="item.account.id"
-            ><i :style="{ background: item.color }" />{{ item.account.name }}
-            <strong>{{
-              percentage(totalBalance ? item.balance / totalBalance : 0)
-            }}</strong></span
+      <Teleport to="#app-topbar-page-actions">
+        <div class="savings-topbar-actions">
+          <button type="button" @click="openAccountCreate">
+            ＋ {{ t("savings.actions.newAccount") }}
+          </button>
+          <button
+            class="primary"
+            type="button"
+            :disabled="!accounts.length"
+            @click="openSnapshotCreate()"
           >
+            ＋ {{ t("savings.redesign.recordBalance") }}
+          </button>
         </div>
-      </article>
-
-      <div class="accounts-heading">
-        <div>
-          <p class="section-label">{{ t("savings.accounts.eyebrow") }}</p>
-          <h2>{{ t("savings.accounts.title") }}</h2>
-        </div>
-        <p>{{ t("savings.accounts.description") }}</p>
-      </div>
-      <div class="account-grid">
-        <article
-          v-for="item in accountRows"
-          :key="item.account.id"
-          class="cash-account"
-          :class="{ remunerated: item.remunerated }"
-        >
+      </Teleport>
+      <div class="dashboard-lead">
+        <article class="liquidity-hero" aria-labelledby="savings-total-title">
           <header>
-            <span
-              class="bank-mark"
-              :style="{
-                color: item.color,
-                background: `color-mix(in srgb, ${item.color} 12%, var(--fz-surface-soft))`,
-              }"
-              >{{ item.account.name.slice(0, 2).toUpperCase() }}</span
+            <h2 id="savings-total-title">
+              {{ t("savings.redesign.recordedBalance") }}
+            </h2>
+            <div
+              class="range-control"
+              role="group"
+              :aria-label="t('overview.periodAria')"
             >
-            <div>
-              <h3>{{ item.account.name }}</h3>
-              <p>
-                {{ item.account.bank }} ·
-                {{ accountTypeLabel(item.account.type) }}
-              </p>
-            </div>
-            <button
-              type="button"
-              :aria-label="
-                t('savings.actions.editNamed', { name: item.account.name })
-              "
-              @click="openAccountEdit(item.account)"
-            >
-              <svg viewBox="0 0 18 4" aria-hidden="true">
-                <circle cx="2" cy="2" r="2" />
-                <circle cx="9" cy="2" r="2" />
-                <circle cx="16" cy="2" r="2" />
-              </svg>
-            </button>
-          </header>
-          <div class="account-balance">
-            <span>{{ t("savings.accounts.currentBalance") }}</span
-            ><strong>{{ money(item.balance) }}</strong
-            ><small>{{
-              t("savings.hero.ofCash", {
-                share: percentage(
-                  totalBalance ? item.balance / totalBalance : 0,
-                ),
-              })
-            }}</small>
-          </div>
-          <div class="account-rail">
-            <i
-              :style="{
-                width: `${totalBalance ? (item.balance / totalBalance) * 100 : 0}%`,
-                background: item.color,
-              }"
-            />
-          </div>
-          <div class="account-kpis">
-            <div>
-              <span>{{ t("savings.accounts.latestChange") }}</span
-              ><strong
-                :class="{
-                  positive: item.change > 0,
-                  negative: item.change < 0,
-                }"
-                >{{ signedMoney(item.change) }}</strong
+              <button
+                v-for="item in ranges"
+                :key="item.key"
+                type="button"
+                :class="{ active: range === item.key }"
+                :aria-pressed="range === item.key"
+                @click="range = item.key"
               >
+                {{ item.label }}
+              </button>
             </div>
-            <div>
-              <span>{{ t("savings.accounts.latestInterest") }}</span
-              ><strong :class="{ positive: item.lastInterest > 0 }">{{
-                money(item.lastInterest)
-              }}</strong>
-            </div>
-            <div>
-              <span>{{ t("savings.accounts.interestTwelveMonths") }}</span
-              ><strong :class="{ positive: item.lastTwelveInterest > 0 }">{{
-                money(item.lastTwelveInterest)
-              }}</strong>
+          </header>
+          <div class="cash-total">
+            <strong>{{ money(totalBalance) }}</strong>
+            <div class="savings-delta" :class="{ negative: periodChange < 0 }">
+              <template v-if="visibleMonths.length > 1">
+                <strong
+                  >{{ signedMoney(periodChange)
+                  }}<template v-if="periodChangePercent !== null">
+                    · {{ percentage(periodChangePercent) }}</template
+                  ></strong
+                >
+                <small>{{ periodDates }}</small>
+              </template>
+              <small v-else>{{ t("savings.redesign.needHistory") }}</small>
             </div>
           </div>
-          <footer>
-            <span v-if="item.remunerated" class="yield-badge"
-              ><i /> {{ t("savings.accounts.interestBearing") }}</span
-            ><span v-else class="cash-badge">{{
-              t("savings.accounts.cash")
-            }}</span
-            ><small>{{
-              t("savings.accounts.updated", {
-                date: displayDate(item.latest?.date ?? ""),
-              })
-            }}</small
-            ><button type="button" @click="openSnapshotCreate(item.account.id)">
-              {{ t("savings.actions.updateBalance") }}
-            </button>
-          </footer>
-        </article>
-      </div>
-
-      <article class="savings-panel balance-panel">
-        <header>
-          <div>
-            <p class="section-label">
-              {{ t("savings.charts.balanceEyebrow") }}
+          <div class="savings-trend dashboard-trend">
+            <LineChart
+              v-if="visibleMonths.length"
+              :labels="chartLabels"
+              :values="visibleMonths.map(monthTotal)"
+              :series="balanceSeries"
+              featured
+              :total-label="t('savings.redesign.recordedBalance')"
+              :aria-label="t('savings.charts.balanceTitle')"
+            />
+            <p v-else class="empty-chart">
+              {{ t("savings.redesign.noHistory") }}
             </p>
-            <h2>{{ t("savings.charts.balanceTitle") }}</h2>
           </div>
-          <div class="range-control">
-            <button
-              v-for="item in ranges"
-              :key="item.key"
-              type="button"
-              :class="{ active: range === item.key }"
-              @click="range = item.key"
+          <div class="liquidity-legend">
+            <span
+              ><i class="total-marker" />{{
+                t("savings.redesign.recordedBalance")
+              }}</span
             >
-              {{ item.label }}
-            </button>
+            <span v-for="item in accountRows" :key="item.account.id"
+              ><i :style="{ background: item.color }" />{{
+                item.account.name
+              }}</span
+            >
           </div>
-        </header>
-        <AccountSnapshotChart
-          :labels="chartLabels"
-          :series="balanceSeries"
-          mode="balance"
-          :minimum-font-size="10"
-        />
-      </article>
+        </article>
+        <section
+          class="savings-essentials"
+          :aria-label="t('overview.essentials')"
+        >
+          <dl class="insight-grid savings-kpis">
+            <div class="insight-card">
+              <dt>
+                <NavIcon name="wallet" class="insight-icon" />
+                <span>{{ t("savings.hero.interestBearingBalance") }}</span>
+              </dt>
+              <dd class="insight-value">{{ money(remuneratedBalance) }}</dd>
+              <dd class="insight-detail">
+                {{
+                  t("savings.hero.ofCash", {
+                    share: percentage(remuneratedShare),
+                  })
+                }}
+              </dd>
+            </div>
+            <div class="insight-card interest-insight">
+              <dt>
+                <NavIcon name="trend" class="insight-icon" />
+                <span>{{ t("savings.redesign.periodInterest") }}</span>
+              </dt>
+              <dd class="insight-value">{{ signedMoney(visibleInterest) }}</dd>
+              <dd class="insight-detail">
+                {{ periodDates || activeRangeLabel }} ·
+                {{
+                  t("savings.hero.sinceStart", { total: money(totalInterest) })
+                }}
+              </dd>
+            </div>
+            <div class="insight-card accounts-insight">
+              <dt>
+                <NavIcon name="building" class="insight-icon" />
+                <span>{{ t("savings.hero.activeAccounts") }}</span>
+              </dt>
+              <dd class="insight-value">{{ accounts.length }}</dd>
+              <dd class="insight-detail">
+                {{
+                  t("savings.hero.earningInterest", {
+                    count: accountRows.filter((item) => item.remunerated)
+                      .length,
+                  })
+                }}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
 
       <div class="lower-grid">
-        <article class="savings-panel interest-panel">
-          <header>
-            <div>
-              <p class="section-label">
-                {{ t("savings.charts.interestEyebrow") }}
-              </p>
-              <h2>{{ t("savings.charts.interestTitle") }}</h2>
-            </div>
-            <span>{{ money(visibleInterest) }} · {{ activeRangeLabel }}</span>
-          </header>
-          <AccountSnapshotChart
-            v-if="interestSeries.length"
-            :labels="chartLabels"
-            :series="interestSeries"
-            mode="interest"
-            :minimum-font-size="10"
-          />
-          <div v-else class="empty-chart">
-            {{ t("savings.charts.noInterest") }}
+        <section
+          class="accounts-section"
+          aria-labelledby="savings-accounts-title"
+        >
+          <div class="accounts-heading">
+            <h2 id="savings-accounts-title">
+              {{ t("savings.redesign.yourAccounts") }}
+            </h2>
           </div>
+          <div v-if="!accountRows.length" class="savings-panel empty-accounts">
+            <h3>{{ t("savings.redesign.noAccounts") }}</h3>
+            <p>{{ t("savings.redesign.createFirst") }}</p>
+            <button type="button" @click="openAccountCreate">
+              ＋ {{ t("savings.actions.newAccount") }}
+            </button>
+          </div>
+          <div
+            v-else
+            class="account-grid"
+            role="table"
+            aria-labelledby="savings-accounts-title"
+          >
+            <div class="account-columns" role="row">
+              <div
+                v-for="column in sortColumns"
+                :key="column.key"
+                :class="`account-column-${column.key}`"
+                role="columnheader"
+                :aria-sort="
+                  accountSort.key === column.key
+                    ? accountSort.direction
+                    : undefined
+                "
+              >
+                <button type="button" @click="sortAccounts(column.key)">
+                  {{ t(column.label) }}
+                  <span aria-hidden="true">
+                    {{
+                      accountSort.key === column.key
+                        ? accountSort.direction === "ascending"
+                          ? "↑"
+                          : "↓"
+                        : "↕"
+                    }}
+                  </span>
+                </button>
+              </div>
+              <div class="account-column-actions" role="columnheader">
+                {{ t("savings.accounts.columnActions") }}
+              </div>
+            </div>
+            <div
+              v-for="item in sortedAccountRows"
+              :key="item.account.id"
+              class="cash-account"
+              role="rowgroup"
+            >
+              <div class="account-row" role="row">
+                <div class="account-column-name" role="cell">
+                  <button
+                    class="account-identity"
+                    type="button"
+                    :aria-expanded="expandedAccount === item.account.id"
+                    :aria-controls="`account-detail-${item.account.id}`"
+                    @click="
+                      expandedAccount =
+                        expandedAccount === item.account.id
+                          ? null
+                          : item.account.id
+                    "
+                  >
+                    <span class="account-expand" aria-hidden="true">{{
+                      expandedAccount === item.account.id ? "⌃" : "⌄"
+                    }}</span>
+                    <span
+                      ><strong>{{ item.account.name }}</strong
+                      ><small v-if="item.account.bank">{{
+                        item.account.bank
+                      }}</small></span
+                    >
+                  </button>
+                </div>
+                <div class="account-column-owner" role="cell">
+                  <span
+                    class="account-tag account-owner"
+                    :style="{ '--tag-accent': item.ownerTag?.color }"
+                  >
+                    {{ item.ownerName }}
+                  </span>
+                </div>
+                <div class="account-column-interest" role="cell">
+                  <span
+                    class="account-tag"
+                    :class="{ 'account-interest-bearing': item.remunerated }"
+                  >
+                    {{
+                      t(
+                        item.remunerated
+                          ? "savings.accounts.interestBearing"
+                          : "savings.accounts.nonInterestBearing",
+                      )
+                    }}
+                  </span>
+                </div>
+                <div class="account-balance account-column-balance" role="cell">
+                  <strong>{{ item.latest ? money(item.balance) : "—" }}</strong>
+                </div>
+                <div class="account-actions account-column-actions" role="cell">
+                  <button
+                    class="update-balance"
+                    type="button"
+                    @click="openSnapshotCreate(item.account.id)"
+                  >
+                    {{ t("savings.actions.updateBalance") }}
+                  </button>
+                  <button
+                    class="edit-account"
+                    type="button"
+                    :aria-label="
+                      t('savings.actions.editNamed', {
+                        name: item.account.name,
+                      })
+                    "
+                    @click="openAccountEdit(item.account)"
+                  >
+                    ⋯
+                  </button>
+                </div>
+              </div>
+              <div v-if="expandedAccount === item.account.id" role="row">
+                <div
+                  :id="`account-detail-${item.account.id}`"
+                  class="account-detail"
+                  role="cell"
+                  :aria-colspan="sortColumns.length + 1"
+                >
+                  <dl class="account-facts">
+                    <div v-if="item.account.type">
+                      <dt>{{ t("common.type") }}</dt>
+                      <dd>{{ accountTypeLabel(item.account.type) }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ t("savings.redesign.periodInterest") }}</dt>
+                      <dd>{{ money(item.periodInterest) }}</dd>
+                    </div>
+                    <div>
+                      <dt>{{ t("savings.redesign.lastRecord") }}</dt>
+                      <dd>
+                        {{
+                          item.latest
+                            ? displayDate(item.latest.date)
+                            : t("common.noData")
+                        }}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div class="account-detail-heading">
+                    <h3>{{ t("savings.charts.balanceTitle") }}</h3>
+                    <span>{{ activeRangeLabel }}</span>
+                  </div>
+                  <div class="account-detail-chart">
+                    <LineChart
+                      v-if="item.rows.length"
+                      :labels="chartLabels"
+                      :values="
+                        visibleMonths.map((month) =>
+                          balanceAt(item.rows, month),
+                        )
+                      "
+                      :total-label="item.account.name"
+                      :aria-label="t('savings.charts.balanceTitle')"
+                    />
+                    <p v-else>{{ t("savings.redesign.noHistory") }}</p>
+                  </div>
+                  <div class="account-detail-history">
+                    <button
+                      v-for="entry in [...item.rows].reverse()"
+                      :key="entry.date"
+                      type="button"
+                      @click="openSnapshotEdit(entry)"
+                    >
+                      <span>{{ displayDate(entry.date) }}</span>
+                      <span
+                        >{{ t("savings.history.balance") }}
+                        <strong>{{ money(entry.balance) }}</strong></span
+                      >
+                      <span
+                        >{{ t("savings.redesign.contribution") }}
+                        <strong>{{ money(entry.contribution) }}</strong></span
+                      >
+                      <span
+                        >{{ t("savings.history.interest") }}
+                        <strong>{{ money(entry.interest) }}</strong></span
+                      >
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <article
+          class="savings-panel interest-panel monthly-chart-surface"
+          aria-labelledby="savings-interest-title"
+        >
+          <header>
+            <h2 id="savings-interest-title">
+              {{ t("savings.charts.interestTitle") }}
+            </h2>
+            <span
+              >{{ money(chartInterestTotal) }} · {{ activeRangeLabel }}</span
+            >
+          </header>
+          <MonthlyVariationChart
+            v-if="visibleInterestSeries.length && chartLabels.length"
+            class="interest-chart"
+            :labels="chartLabels"
+            :values="monthlyInterest"
+            :series="visibleInterestSeries"
+            :label="t('savings.charts.interestTitle')"
+            :selected-index="selectedInterestIndex"
+            :selected-month="chartLabels[selectedInterestIndex]"
+            show-tooltip
+            @select="selectedInterestMonth = visibleMonths[$event]"
+          />
+          <div v-else class="chart-empty interest-chart">
+            {{
+              t(
+                interestSeries.length && chartLabels.length
+                  ? "overview.monthly.selectSeries"
+                  : "savings.charts.noInterest",
+              )
+            }}
+          </div>
+          <ul
+            v-if="interestSeries.length && chartLabels.length"
+            class="liquidity-legend interest-legend"
+          >
+            <li v-for="series in interestSeries" :key="series.key">
+              <button
+                type="button"
+                :aria-pressed="!hiddenInterestAccounts.has(series.key)"
+                @click="toggleInterestAccount(series.key)"
+              >
+                <i
+                  :style="{ background: `var(${series.color})` }"
+                  aria-hidden="true"
+                />
+                <span>{{ series.label }}</span>
+              </button>
+            </li>
+          </ul>
         </article>
 
         <article class="savings-panel history-panel">
           <header>
-            <div>
-              <p class="section-label">{{ t("savings.history.eyebrow") }}</p>
-              <h2>
-                {{ t("savings.history.title") }}
-                <span>{{ displayedHistory.length }}</span>
-              </h2>
-            </div>
+            <h2>
+              {{ t("savings.history.title") }}
+              <span>{{ displayedHistory.length }}</span>
+            </h2>
             <select
               v-model="historyAccount"
               :aria-label="t('savings.history.filterAria')"
@@ -713,8 +966,11 @@ onMounted(load);
             </select>
           </header>
           <div class="history-list">
+            <p v-if="!displayedHistory.length" class="empty-chart">
+              {{ t("savings.redesign.noHistory") }}
+            </p>
             <button
-              v-for="item in displayedHistory.slice(0, 18)"
+              v-for="item in displayedHistory"
               :key="`${item.account_id}:${item.date}`"
               type="button"
               @click="openSnapshotEdit(item)"
@@ -729,7 +985,7 @@ onMounted(load);
                 ><strong>{{ money(item.balance) }}</strong></span
               >
               <span
-                ><small>{{ t("savings.history.variation") }}</small
+                ><small>{{ t("savings.redesign.contribution") }}</small
                 ><strong
                   :class="{
                     positive: item.contribution > 0,
@@ -908,755 +1164,4 @@ onMounted(load);
   </section>
 </template>
 
-<style scoped>
-.savings-page {
-  --cash-blue: #5681d8;
-  --cash-cyan: #50a9b7;
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
-}
-.section-label {
-  margin: 0 0 5px;
-  color: var(--fz-muted);
-  font-size: 8px;
-  font-weight: 780;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-.liquidity-hero,
-.savings-panel,
-.cash-account,
-.savings-error {
-  border: 1px solid var(--fz-line);
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.liquidity-hero {
-  position: relative;
-  overflow: hidden;
-  padding: 28px;
-  border-radius: 24px;
-}
-.liquidity-hero::after {
-  content: "";
-  position: absolute;
-  right: -110px;
-  bottom: -260px;
-  width: 570px;
-  height: 570px;
-  border: 1px solid color-mix(in srgb, var(--cash-cyan) 18%, transparent);
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 70px color-mix(in srgb, var(--cash-cyan) 3%, transparent),
-    0 0 0 140px color-mix(in srgb, var(--cash-blue) 2%, transparent);
-  pointer-events: none;
-}
-.liquidity-hero > header,
-.savings-panel > header,
-.cash-account > header,
-.accounts-heading,
-.savings-dialog header {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-.liquidity-hero h2,
-.savings-panel h2,
-.accounts-heading h2,
-.savings-dialog h2 {
-  margin: 0;
-  font-size: 19px;
-  letter-spacing: -0.035em;
-}
-.liquidity-hero > header p:last-child,
-.accounts-heading > p {
-  margin: 5px 0 0;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.hero-actions {
-  display: flex;
-  gap: 8px;
-}
-.hero-actions button {
-  padding: 9px 12px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.hero-actions .primary {
-  border-color: var(--cash-blue);
-  background: var(--cash-blue);
-  color: #fff;
-}
-.hero-grid {
-  position: relative;
-  z-index: 1;
-  margin-top: 28px;
-  display: grid;
-  grid-template-columns: minmax(300px, 0.9fr) minmax(560px, 1.4fr);
-  gap: 35px;
-}
-.cash-total > span,
-.savings-kpis span,
-.account-balance span,
-.account-kpis span {
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.cash-total > strong {
-  display: block;
-  margin-top: 5px;
-  font-size: clamp(35px, 4.8vw, 54px);
-  line-height: 1;
-  letter-spacing: -0.065em;
-}
-.cash-total > small {
-  display: block;
-  margin-top: 10px;
-  color: var(--fz-positive);
-  font-size: 9px;
-}
-.negative {
-  color: var(--fz-negative) !important;
-}
-.positive {
-  color: var(--fz-positive) !important;
-}
-.savings-kpis {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
-}
-.savings-kpis > div {
-  padding: 16px;
-  display: grid;
-  gap: 5px;
-  border-right: 1px solid var(--fz-line);
-  border-bottom: 1px solid var(--fz-line);
-  background: color-mix(in srgb, var(--fz-surface-soft) 45%, transparent);
-}
-.savings-kpis strong {
-  font-size: 15px;
-}
-.savings-kpis small {
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.liquidity-line {
-  position: relative;
-  z-index: 1;
-  height: 9px;
-  margin-top: 26px;
-  display: flex;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
-}
-.liquidity-line i {
-  min-width: 2px;
-  height: 100%;
-}
-.liquidity-legend {
-  position: relative;
-  z-index: 1;
-  margin-top: 10px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-}
-.liquidity-legend span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.liquidity-legend i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-.liquidity-legend strong {
-  color: var(--fz-ink);
-}
-.accounts-heading {
-  margin: 31px 0 15px;
-}
-.accounts-heading > p {
-  max-width: 430px;
-  text-align: right;
-}
-.account-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-}
-.cash-account {
-  padding: 21px;
-  border-radius: 19px;
-}
-.cash-account > header {
-  align-items: center;
-}
-.cash-account > header > div {
-  min-width: 0;
-  flex: 1;
-}
-.cash-account h3 {
-  margin: 0;
-  font-size: 13px;
-}
-.cash-account header p {
-  margin: 3px 0 0;
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.bank-mark {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: 12px;
-  font-size: 9px;
-  font-weight: 820;
-}
-.cash-account header button {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-}
-.account-balance {
-  margin-top: 19px;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: end;
-  gap: 4px 10px;
-}
-.account-balance > span {
-  grid-column: 1/-1;
-}
-.account-balance strong {
-  font-size: 25px;
-  letter-spacing: -0.04em;
-}
-.account-balance small {
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.account-rail {
-  height: 4px;
-  margin-top: 12px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
-}
-.account-rail i {
-  height: 100%;
-  display: block;
-  min-width: 2px;
-}
-.account-kpis {
-  margin-top: 17px;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
-}
-.account-kpis > div {
-  padding: 11px;
-  display: grid;
-  gap: 4px;
-  border-right: 1px solid var(--fz-line);
-  border-bottom: 1px solid var(--fz-line);
-}
-.account-kpis strong {
-  font-size: 10px;
-}
-.cash-account > footer {
-  margin-top: 14px;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.cash-account footer small {
-  flex: 1;
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.cash-account footer button {
-  padding: 7px 9px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.yield-badge,
-.cash-badge {
-  padding: 5px 7px;
-  border-radius: 99px;
-  background: color-mix(in srgb, var(--fz-accent) 10%, transparent);
-  color: var(--fz-positive);
-  font-size: 7px;
-  font-weight: 760;
-}
-.yield-badge i {
-  width: 5px;
-  height: 5px;
-  display: inline-block;
-  border-radius: 50%;
-  background: var(--fz-accent);
-}
-.cash-badge {
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-}
-.savings-panel {
-  min-width: 0;
-  padding: 24px;
-  border-radius: 21px;
-}
-.balance-panel {
-  margin-top: 20px;
-}
-.range-control {
-  padding: 4px;
-  display: flex;
-  border-radius: 11px;
-  background: var(--fz-surface-soft);
-}
-.range-control button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.range-control button.active {
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
-}
-.lower-grid {
-  margin-top: 20px;
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(440px, 1.1fr);
-  gap: 20px;
-}
-.interest-panel > header > span {
-  padding: 6px 9px;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-positive);
-  font-size: 8px;
-}
-.history-panel h2 span {
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.history-panel header select {
-  padding: 8px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 8px;
-}
-.history-list {
-  max-height: 330px;
-  margin-top: 14px;
-  overflow: auto;
-}
-.history-list > button {
-  width: 100%;
-  min-width: 560px;
-  padding: 9px 6px;
-  display: grid;
-  grid-template-columns: 5px minmax(100px, 1fr) repeat(3, minmax(82px, 0.7fr));
-  align-items: center;
-  gap: 9px;
-  border: 0;
-  border-bottom: 1px solid var(--fz-line);
-  background: transparent;
-  color: var(--fz-ink);
-  text-align: left;
-}
-.history-list > button > i {
-  width: 4px;
-  height: 27px;
-  border-radius: 99px;
-}
-.history-list span {
-  display: grid;
-}
-.history-list small {
-  color: var(--fz-muted);
-  font-size: 7px;
-}
-.history-list strong {
-  font-size: 8px;
-}
-.empty-chart {
-  height: 290px;
-  display: grid;
-  place-content: center;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.savings-dialog {
-  width: min(590px, calc(100vw - 32px));
-  padding: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 21px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-}
-.savings-dialog::backdrop {
-  background: rgba(5, 10, 8, 0.7);
-  backdrop-filter: blur(5px);
-}
-.savings-dialog form {
-  padding: 24px;
-}
-.savings-dialog header > button {
-  width: 31px;
-  height: 31px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-}
-.dialog-fields {
-  margin-top: 20px;
-  padding: 17px;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.dialog-fields label {
-  display: grid;
-  gap: 6px;
-}
-.dialog-fields label.wide {
-  grid-column: 1/-1;
-}
-.dialog-fields span {
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.dialog-fields input,
-.dialog-fields select {
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font: inherit;
-  font-size: 9px;
-}
-.dialog-error {
-  color: var(--fz-negative);
-  font-size: 9px;
-}
-.savings-dialog footer {
-  margin-top: 19px;
-  display: flex;
-  gap: 9px;
-}
-.savings-dialog footer i {
-  flex: 1;
-}
-.savings-dialog footer button {
-  padding: 9px 12px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-}
-.savings-dialog footer .primary {
-  border-color: var(--cash-blue);
-  background: var(--cash-blue);
-  color: #fff;
-}
-.savings-dialog footer .danger {
-  color: var(--fz-negative);
-}
-.savings-loading {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 18px;
-}
-.savings-loading div {
-  min-height: 350px;
-  border-radius: 22px;
-  background: var(--fz-surface-soft);
-}
-.savings-loading div:first-child {
-  grid-column: 1/-1;
-  min-height: 270px;
-}
-.savings-error {
-  padding: 20px;
-  border-radius: 18px;
-}
-.savings-error p {
-  color: var(--fz-muted);
-}
-@media (max-width: 1100px) {
-  .hero-grid,
-  .lower-grid {
-    grid-template-columns: 1fr;
-  }
-  .account-grid {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 720px) {
-  .savings-page {
-    padding: 4px 18px 32px;
-  }
-  .liquidity-hero,
-  .savings-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .liquidity-hero > header,
-  .accounts-heading {
-    flex-direction: column;
-  }
-  .hero-actions {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr;
-  }
-  .savings-kpis {
-    grid-template-columns: 1fr;
-  }
-  .accounts-heading > p {
-    text-align: left;
-  }
-  .account-kpis {
-    grid-template-columns: 1fr;
-  }
-  .cash-account > footer {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .cash-account footer button {
-    width: 100%;
-  }
-  .dialog-fields {
-    grid-template-columns: 1fr;
-  }
-  .dialog-fields label.wide {
-    grid-column: auto;
-  }
-  .savings-dialog footer {
-    flex-wrap: wrap;
-  }
-  .savings-dialog footer .danger {
-    order: 2;
-    width: 100%;
-  }
-}
-.cash-account header button {
-  display: grid;
-  place-items: center;
-}
-.cash-account header button svg {
-  width: 14px;
-  fill: currentColor;
-}
-/* Savings: type scale with 10 px as the readable minimum. */
-.savings-page {
-  --savings-type-min: 10px;
-  --savings-type-caption: 11px;
-  --savings-type-body: 12px;
-}
-.section-label {
-  margin-bottom: 6px;
-  font-size: var(--savings-type-caption);
-}
-.liquidity-hero h2,
-.savings-panel h2,
-.accounts-heading h2,
-.savings-dialog h2 {
-  font-size: 20px;
-  line-height: 1.2;
-}
-.liquidity-hero > header p:last-child,
-.accounts-heading > p {
-  margin-top: 7px;
-  font-size: var(--savings-type-caption);
-  line-height: 1.55;
-}
-.hero-actions button {
-  padding: 10px 13px;
-  font-size: var(--savings-type-caption);
-  font-weight: 680;
-}
-.cash-total > span,
-.savings-kpis span,
-.account-balance span,
-.account-kpis span {
-  font-size: var(--savings-type-caption);
-  font-weight: 620;
-}
-.cash-total > small {
-  margin-top: 11px;
-  font-size: var(--savings-type-caption);
-}
-.savings-kpis > div {
-  padding: 18px;
-  gap: 6px;
-}
-.savings-kpis strong {
-  font-size: 17px;
-}
-.savings-kpis small {
-  font-size: var(--savings-type-min);
-  line-height: 1.45;
-}
-.liquidity-legend {
-  margin-top: 12px;
-  gap: 9px 20px;
-}
-.liquidity-legend span {
-  font-size: var(--savings-type-min);
-}
-.cash-account {
-  padding: 23px;
-}
-.cash-account h3 {
-  font-size: 15px;
-}
-.cash-account header p {
-  margin-top: 4px;
-  font-size: var(--savings-type-caption);
-}
-.bank-mark {
-  width: 40px;
-  height: 40px;
-  font-size: var(--savings-type-min);
-}
-.account-balance {
-  margin-top: 21px;
-}
-.account-balance strong {
-  font-size: 27px;
-}
-.account-balance small {
-  font-size: var(--savings-type-min);
-}
-.account-kpis > div {
-  min-height: 62px;
-  padding: 12px;
-  gap: 5px;
-}
-.account-kpis strong {
-  font-size: var(--savings-type-body);
-}
-.cash-account > footer {
-  margin-top: 16px;
-  gap: 10px;
-}
-.cash-account footer small {
-  font-size: var(--savings-type-min);
-}
-.cash-account footer button {
-  padding: 8px 10px;
-  font-size: var(--savings-type-caption);
-}
-.yield-badge,
-.cash-badge {
-  font-size: var(--savings-type-min);
-}
-.savings-panel {
-  padding: 26px;
-}
-.range-control button {
-  padding: 8px 11px;
-  font-size: var(--savings-type-caption);
-  font-weight: 680;
-}
-.lower-grid {
-  grid-template-columns: minmax(0, 0.9fr) minmax(470px, 1.1fr);
-}
-.interest-panel > header > span {
-  font-size: var(--savings-type-min);
-}
-.history-panel h2 span {
-  font-size: var(--savings-type-min);
-}
-.history-panel header select {
-  font-size: var(--savings-type-caption);
-}
-.history-list > button {
-  min-width: 620px;
-  padding: 11px 8px;
-  grid-template-columns: 5px minmax(130px, 1fr) repeat(3, minmax(94px, 0.7fr));
-  gap: 10px;
-}
-.history-list small {
-  font-size: var(--savings-type-min);
-  line-height: 1.35;
-}
-.history-list strong {
-  font-size: var(--savings-type-caption);
-}
-.empty-chart {
-  font-size: var(--savings-type-caption);
-}
-.savings-dialog {
-  width: min(620px, calc(100vw - 32px));
-}
-.dialog-fields span {
-  font-size: var(--savings-type-caption);
-  font-weight: 650;
-}
-.dialog-fields input,
-.dialog-fields select {
-  font-size: var(--savings-type-body);
-}
-.dialog-error {
-  font-size: var(--savings-type-caption);
-}
-.savings-dialog footer button {
-  font-size: var(--savings-type-caption);
-  font-weight: 650;
-}
-.savings-error {
-  font-size: var(--savings-type-body);
-}
-@media (max-width: 1100px) {
-  .lower-grid {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 720px) {
-  .liquidity-hero,
-  .savings-panel {
-    padding: 19px 17px;
-  }
-  .cash-account {
-    padding: 20px 18px;
-  }
-}
-</style>
+<style scoped src="./balanceAccounts.css"></style>

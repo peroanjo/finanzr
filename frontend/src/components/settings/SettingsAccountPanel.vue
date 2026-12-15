@@ -95,7 +95,6 @@ function savePassword() {
     <div class="account-form-grid">
       <form class="account-form-card" @submit.prevent="saveIdentity">
         <header>
-          <span aria-hidden="true">@</span>
           <div>
             <p>{{ t("settings.identification") }}</p>
             <h4>{{ t("settings.profileAndEmail") }}</h4>
@@ -152,7 +151,6 @@ function savePassword() {
 
       <form class="account-form-card" @submit.prevent="savePassword">
         <header>
-          <span aria-hidden="true">••</span>
           <div>
             <p>{{ t("settings.security") }}</p>
             <h4>{{ t("settings.password") }}</h4>
@@ -216,7 +214,7 @@ function savePassword() {
 
 <style scoped>
 .account-document {
-  padding: 34px 38px 48px;
+  padding: 28px var(--gutter) 42px;
 }
 .account-document-header {
   display: flex;
@@ -227,24 +225,19 @@ function savePassword() {
 .account-document-header p {
   margin: 0 0 6px;
   color: var(--fz-muted);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 760;
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
 .account-document-header h3 {
   margin: 0;
-  font-size: 29px;
+  font-size: 23px;
   letter-spacing: -0.045em;
 }
 .account-document-header > span {
-  padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--fz-accent) 24%, var(--fz-line));
-  border-radius: 99px;
-  background: var(--fz-accent-soft);
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 780;
+  font-size: 13px;
+  color: var(--selected);
 }
 .account-intro {
   max-width: 650px;
@@ -257,17 +250,13 @@ function savePassword() {
   margin-top: 27px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 36px;
   align-items: start;
 }
 .account-form-card {
   min-width: 0;
-  padding: 19px;
   display: grid;
   gap: 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 16px;
-  background: var(--fz-surface-soft);
 }
 .account-form-card > header {
   display: flex;
@@ -276,17 +265,6 @@ function savePassword() {
   padding-bottom: 13px;
   border-bottom: 1px solid var(--fz-line);
 }
-.account-form-card > header > span {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: var(--fz-accent-soft);
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 820;
-}
 .account-form-card > header div {
   display: grid;
   gap: 2px;
@@ -294,7 +272,7 @@ function savePassword() {
 .account-form-card > header p {
   margin: 0;
   color: var(--fz-accent);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 780;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -308,7 +286,7 @@ function savePassword() {
   min-height: 29px;
   margin: 0;
   color: var(--fz-muted);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.55;
 }
 .account-form-card label {
@@ -317,7 +295,7 @@ function savePassword() {
 }
 .account-form-card label > span {
   color: var(--fz-muted);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
 }
 .account-form-card input {
@@ -346,8 +324,8 @@ function savePassword() {
   border: 0;
   border-radius: 10px;
   background: var(--fz-accent);
-  color: #092418;
-  font-size: 11px;
+  color: var(--fz-surface);
+  font-size: 13px;
   font-weight: 780;
   cursor: pointer;
 }
@@ -360,7 +338,7 @@ function savePassword() {
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 680;
 }
 .account-form-message.error {
@@ -388,9 +366,6 @@ function savePassword() {
   }
   .account-form-grid {
     margin-top: 20px;
-  }
-  .account-form-card {
-    padding: 16px;
   }
 }
 </style>

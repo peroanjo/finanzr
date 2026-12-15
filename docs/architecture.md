@@ -4,6 +4,9 @@ Finanzr is a self-hosted application intended for one household or a small
 team. The public application uses Vue for the frontend, Django REST Framework
 for the API and PostgreSQL for operational data.
 
+The [technical audit](optimization/01-baseline.md) records the performance baseline,
+current bottlenecks, proposed architecture and staged optimization plan.
+
 ## Runtime components
 
 ```text
@@ -42,6 +45,9 @@ modules. There is no aggregate `views.py` or compatibility export facade.
   catalogue identities; `market_views.py` handles prices, charts and splits.
 - `analysis_views.py`, `performance_views.py` and `overview_views.py` own position
   analysis, historical investment performance and consolidated overview routes.
+  The overview screen reads `GET /api/overview` for `summary` and `history`
+  from one calculation. The separate `/api/summary` and `/api/net-worth-history`
+  contracts remain available. Projects load independently through `/api/real-estate`.
   Manual portfolio, real estate and budget routes have their own view modules.
 - Domain query modules provide data shared by endpoints and exports. They do not
   import view modules. Projection modules translate between stored records,
@@ -57,12 +63,15 @@ cross-domain integration and export cases. Pure financial rules remain in
 
 ## Ownership and boundaries
 
-Every financial row is owned by a workspace. Django resolves the active
+Every financial row is owned by one canonical workspace. Explicit `AssetShare`
+grants can expose an individual account or asset to another shared workspace
+without copying its rows. Django resolves the active
 workspace from the authenticated session and applies role checks at the API
 boundary; clients must not select another user's workspace by posting an ID.
 The roles are `owner`, `editor` and `viewer`. Market metadata may be shared,
 but transactions, balances, imports, audit events and settings remain scoped to
-the owning workspace.
+the owning workspace, with financial reads/writes also honoring explicit resource
+grants. Credentials and workspace settings are never included in those grants.
 
 Administrative user creation provisions a new, empty personal workspace and an
 `owner` membership for that user. It must not grant access to the administrator's
@@ -130,6 +139,44 @@ projection are recorded in:
 - [`adr/0002-unified-accounts-and-transactions.md`](adr/0002-unified-accounts-and-transactions.md)
 - [`adr/0003-portfolio-as-calculated-projection.md`](adr/0003-portfolio-as-calculated-projection.md)
 - [`adr/0004-personal-workspace-provisioning.md`](adr/0004-personal-workspace-provisioning.md)
+- [`adr/0005-shared-workspaces-and-resource-grants.md`](adr/0005-shared-workspaces-and-resource-grants.md)
+- [`adr/0006-canonical-resource-counting.md`](adr/0006-canonical-resource-counting.md)
 
 Changes that alter data ownership, authentication, import semantics, currency
 conversion or backup/restore should add or update an ADR and focused tests.
+
+## Installation release information
+
+Administrators can open **Settings → Version → Git** to inspect the installed
+`VERSION`, published GitHub release notes, and commits available on the installed
+branch. `GET /api/installation/version` checks the application administrator role
+before making any external requests. It reads only the canonical public
+`peroanjo/finanzr` repository; no credentials or financial data are sent.
+
+The service checks up to ten recent releases, including prereleases, and verifies
+that each release tag is an ancestor of the installed branch. GitHub release
+bodies provide the changelog and are rendered as plain text. Release availability
+and development commits are reported separately using GitHub commit ancestry.
+The latest release is selected by its distance from the installed branch,
+independently of publication date. Results are cached for one hour per installed
+revision and branch. Missing refs or network failures produce an unknown status.
+The configured cache backend determines whether results are shared across workers.
+
+Source checkouts detect their branch and commit through Git. Detached/tagged or
+packaged builds must provide `FINANZR_GIT_BRANCH` to identify their update branch;
+otherwise update checks stay unavailable rather than assuming `main`.
+`FINANZR_GIT_COMMIT` optionally supplies the full 40-character build commit.
+Without a commit, comparisons fall back to `v<VERSION>` with a visible warning.
+The install and deployment scripts automatically capture the checkout metadata
+and preserve explicit environment overrides for detached builds. Both Compose
+configurations forward these variables. For local Docker
+development, capture the source metadata when starting or recreating the backend:
+
+```bash
+FINANZR_GIT_BRANCH="$(git symbolic-ref --quiet --short HEAD)" \
+FINANZR_GIT_COMMIT="$(git rev-parse HEAD)" docker compose up -d
+```
+
+Recreate the backend with updated metadata after switching branches or updating
+the checkout. Packaged deployments should provide metadata matching the installed
+build. This panel is informational and does not install updates.

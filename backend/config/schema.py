@@ -55,7 +55,9 @@ from apps.api.schemas import (
     NativeSavingsSnapshotRequestSerializer,
     NativeSavingsSnapshotResponseSerializer,
     NativeStockPositionResponseSerializer,
+    NetWorthHistoryPointSerializer,
     OkSerializer,
+    OverviewResponseSerializer,
     PasswordRequestSerializer,
     PasswordResetConfirmRequestSerializer,
     PasswordResetRequestSerializer,
@@ -74,6 +76,7 @@ from apps.api.schemas import (
     StockTransactionRequestSerializer,
     StockTransactionResponseSerializer,
     StockTransactionUpdateRequestSerializer,
+    SummaryResponseSerializer,
     TradedAccountRequestSerializer,
     TradedAccountUpdateRequestSerializer,
     UploadRequestSerializer,
@@ -439,6 +442,12 @@ class PublicAutoSchema(AutoSchema):
             response = AdminUserSerializer(many=self.method == "GET")
         elif path == "/api/administration/users/{user_id}":
             response = AdminUserSerializer
+        elif path == "/api/overview":
+            response = OverviewResponseSerializer
+        elif path == "/api/summary":
+            response = SummaryResponseSerializer
+        elif path == "/api/net-worth-history":
+            response = NetWorthHistoryPointSerializer(many=True)
         elif family_path in {"/api/funds", "/api/stocks", "/api/cryptos"}:
             response = InstrumentSerializer(many=self.method == "GET")
         elif family_path == "/api/savings/accounts":

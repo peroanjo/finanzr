@@ -5,17 +5,18 @@ import { instrumentTicker } from "../domain/instruments";
 import ImportStatementDialog from "../components/ImportStatementDialog.vue";
 import { applyLocale, applyReportingCurrency, registerMessages } from "../i18n";
 import { stocksMessages } from "../i18n/stocksMessages";
+import {
+  defineImporterCatalogResilienceTests,
+  testSavedAssetAccountSwitch,
+} from "../test/importerCatalogResilience";
 import type { StockInstrument, StockOrder, StockSplit } from "../types/api";
 import StocksView from "./StocksView.vue";
 
 registerMessages(stocksMessages);
 
-vi.mock("../api/client", () => ({
+vi.mock("../api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/client")>()),
   api: vi.fn(),
-  json: (method: string, body: unknown) => ({
-    method,
-    body: JSON.stringify(body),
-  }),
 }));
 vi.mock("../components/CryptoCandlestickChart.vue", () => ({
   default: {
@@ -1036,5 +1037,27 @@ describe("StocksView", () => {
       "Histórico insuficiente",
     );
     expect(wrapper.text()).not.toContain("Rendimiento no disponible");
+  });
+
+  testSavedAssetAccountSwitch(StocksView, apiMock, accountOneId);
+  defineImporterCatalogResilienceTests({
+    view: StocksView,
+    apiMock,
+    basePath: "/app/acciones",
+    accountOneId,
+    accountTwoId,
+    secondAccountName: secondAccount.name,
+    importer: stockImporter,
+    importEndpointFor: (accountId) => `/account-imports/stocks/${accountId}`,
+    primaryPositionName: position.name,
+    accountOneOnlyPositionName: position.name,
+    expectedPositionCount: stockPositions.length,
+    secondAccountPositionName: secondAccountPosition.name,
+    expectedSecondAccountPositionCount: 1,
+    movementTypeSelector: 'select[aria-label="Filtrar por tipo"]',
+    movementFilterValue: "in",
+    expectedFilteredMovementCount: 15,
+    accountDialogSelector:
+      'dialog[aria-labelledby="stocks-account-dialog-title"]',
   });
 });

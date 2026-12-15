@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   CategoryScale,
+  type ScriptableContext,
   Chart,
   Filler,
   LineController,
@@ -12,6 +13,7 @@ import {
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { reportingCurrency } from "../i18n";
+import ChartHoverDetail, { type ChartHoverData } from "./ChartHoverDetail.vue";
 
 export interface LineChartSeries {
   key: string;
@@ -35,14 +37,17 @@ const props = defineProps<{
   series?: LineChartSeries[];
   totalLabel?: string;
   ariaLabel?: string;
+  featured?: boolean;
 }>();
 const { locale, t } = useI18n();
 const canvas = ref<HTMLCanvasElement>();
+const hoverDetail = ref<ChartHoverData | null>(null);
 let chart: Chart | null = null;
 let themeObserver: MutationObserver | null = null;
 
 function render() {
   chart?.destroy();
+  hoverDetail.value = null;
   if (!canvas.value) return;
   const styles = getComputedStyle(canvas.value);
   const muted = styles.getPropertyValue("--fz-muted").trim() || "#8fa49a";
@@ -54,7 +59,9 @@ function render() {
     styles.getPropertyValue("--fz-tooltip-text").trim() || "#edf3ef";
   const ink = styles.getPropertyValue("--fz-ink").trim() || "#152019";
   const totalLine =
-    styles.getPropertyValue("--fz-chart-total-line").trim() || ink;
+    (props.featured
+      ? styles.getPropertyValue("--fz-accent").trim()
+      : styles.getPropertyValue("--fz-chart-total-line").trim()) || ink;
   const areaOpacity =
     Number.parseFloat(
       styles.getPropertyValue("--fz-chart-composition-opacity").trim(),
@@ -73,6 +80,22 @@ function render() {
     const rgb = color.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
     return rgb ? `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})` : color;
   };
+  const gradientFill =
+    (color: string, opacity: number) =>
+    (context: ScriptableContext<"line">) => {
+      const { ctx, chartArea } = context.chart;
+      if (!chartArea) return withAlpha(color, 0);
+      const gradient = ctx.createLinearGradient(
+        0,
+        chartArea.top,
+        0,
+        chartArea.bottom,
+      );
+      gradient.addColorStop(0, withAlpha(color, opacity));
+      gradient.addColorStop(0.65, withAlpha(color, opacity * 0.3));
+      gradient.addColorStop(1, withAlpha(color, 0));
+      return gradient;
+    };
   const money = new Intl.NumberFormat(locale.value, {
     style: "currency",
     currency: reportingCurrency.value,
@@ -88,17 +111,25 @@ function render() {
           label: props.totalLabel,
           data: props.values,
           borderColor: totalLine,
-          backgroundColor: totalLine,
-          borderWidth: 3.75,
-          fill: false,
+          backgroundColor: props.featured
+            ? gradientFill(totalLine, 0.12)
+            : totalLine,
+          borderWidth: props.featured ? 2.5 : 3.75,
+          fill: props.featured ? "origin" : false,
           tension: 0.24,
-          pointRadius: 0,
+          pointRadius: (context) =>
+            props.featured && context.dataIndex === props.values.length - 1
+              ? 3.5
+              : 0,
+          pointBackgroundColor: totalLine,
+          pointBorderColor: surface,
+          pointBorderWidth: 2,
           pointHoverRadius: 4,
           pointHoverBackgroundColor: totalLine,
           pointHoverBorderColor: surface,
           pointHoverBorderWidth: 2,
           stack: "total",
-          order: 20,
+          order: props.featured ? 0 : 20,
         },
         ...(props.series ?? []).map((item) => {
           const color = resolveColor(item.color);
@@ -106,9 +137,11 @@ function render() {
             label: item.label,
             data: item.values,
             borderColor: color,
-            backgroundColor: withAlpha(color, areaOpacity),
+            backgroundColor: props.featured
+              ? color
+              : withAlpha(color, areaOpacity),
             borderWidth: 1.5,
-            fill: true,
+            fill: !props.featured,
             tension: 0.24,
             pointRadius: 0,
             pointHoverRadius: 3,
@@ -124,10 +157,38 @@ function render() {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      layout: {
+        padding: {
+          left: 0,
+          right: props.featured ? 6 : 0,
+        },
+      },
+      animation: {
+        duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? 0
+          : 350,
+      },
       interaction: { intersect: false, mode: "index" },
       plugins: {
         legend: { display: false },
         tooltip: {
+          enabled: !props.featured,
+          external: props.featured
+            ? ({ tooltip: model }) => {
+                hoverDetail.value = model.opacity
+                  ? {
+                      x: model.x,
+                      y: model.y,
+                      title: model.title?.join(" · ") ?? "",
+                      rows: model.dataPoints.map((point) => ({
+                        label: point.dataset.label ?? "",
+                        value: money.format(Number(point.parsed.y)),
+                        color: String(point.dataset.borderColor),
+                      })),
+                    }
+                  : null;
+              }
+            : undefined,
           backgroundColor: tooltip,
           titleColor: tooltipText,
           bodyColor: tooltipText,
@@ -148,18 +209,37 @@ function render() {
           grid: { display: false },
           ticks: {
             color: muted,
+            align: props.featured ? "inner" : "center",
+            autoSkip: !props.featured,
+            callback: props.featured
+              ? function (_value, index) {
+                  const last = props.labels.length - 1;
+                  const intervals = this.chart.width < 480 ? 2 : 4;
+                  const visible = new Set(
+                    Array.from({ length: intervals + 1 }, (_, step) =>
+                      Math.round((step * last) / intervals),
+                    ),
+                  );
+                  return visible.has(index) ? props.labels[index] : null;
+                }
+              : undefined,
             maxTicksLimit: 6,
             maxRotation: 0,
             font: { size: 10, weight: 600 },
           },
         },
         y: {
-          stacked: true,
+          display: true,
+          stacked: !props.featured,
+          bounds: props.featured ? "data" : "ticks",
+          grace: props.featured ? "8%" : 0,
+          beginAtZero: props.featured,
           border: { display: false },
           grid: { color: grid },
           ticks: {
             color: muted,
             maxTicksLimit: 4,
+            includeBounds: !props.featured,
             callback: (value) => money.format(Number(value)),
             font: { size: 10, weight: 600 },
           },
@@ -185,6 +265,7 @@ watch(
     props.values,
     props.series,
     props.totalLabel,
+    props.featured,
     locale.value,
     reportingCurrency.value,
   ],
@@ -204,5 +285,12 @@ onBeforeUnmount(() => {
       role="img"
       :aria-label="ariaLabel || t('shared.lineChart.aria')"
     />
+    <ChartHoverDetail v-if="featured && hoverDetail" :detail="hoverDetail" />
   </div>
 </template>
+
+<style scoped>
+.line-chart {
+  position: relative;
+}
+</style>

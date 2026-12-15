@@ -14,13 +14,25 @@ vi.mock("../api/client", () => ({
     body: JSON.stringify(body),
   }),
 }));
-vi.mock("../components/AccountSnapshotChart.vue", () => ({
+vi.mock("../components/LineChart.vue", () => ({
   default: {
-    props: ["labels", "series", "mode"],
-    template:
-      '<div :data-testid="`account-${mode}`">{{ labels.length }}-{{ series.length }}</div>',
+    props: ["labels", "series", "values"],
+    template: '<div data-testid="account-balance">{{ values.join(",") }}</div>',
   },
 }));
+vi.mock("../components/MonthlyVariationChart.vue", () => ({
+  default: {
+    props: ["series", "values"],
+    template:
+      '<div data-testid="account-pnl">{{ series.length }} · {{ values.join(",") }}</div>',
+  },
+}));
+
+function mountInvestmentBalances() {
+  return mount(InvestmentBalancesView, {
+    global: { stubs: { Teleport: true } },
+  });
+}
 
 const apiMock = vi.mocked(api);
 const accounts = [
@@ -30,6 +42,8 @@ const accounts = [
     platform: "MyInvestor",
     type: "Fondos indexados",
     currency: "EUR",
+    workspace_id: "33333333-3333-3333-3333-333333333333",
+    workspace_name: "Titular de prueba",
   },
   {
     id: "22222222-2222-2222-2222-222222222222",
@@ -37,6 +51,8 @@ const accounts = [
     platform: "Finizens",
     type: "Cartera gestionada",
     currency: "EUR",
+    workspace_id: "33333333-3333-3333-3333-333333333333",
+    workspace_name: "Titular de prueba",
   },
 ];
 const history = [
@@ -108,6 +124,7 @@ const history = [
 
 describe("InvestmentBalancesView", () => {
   beforeEach(() => {
+    applyLocale("es-ES");
     HTMLDialogElement.prototype.showModal = vi.fn(function (
       this: HTMLDialogElement,
     ) {
@@ -127,32 +144,34 @@ describe("InvestmentBalancesView", () => {
   });
 
   it("summarizes balances, contributions, and returns by platform", async () => {
-    const wrapper = mount(InvestmentBalancesView);
+    const wrapper = mountInvestmentBalances();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Una cifra por plataforma");
-    expect(wrapper.get(".value-block").text()).toContain("5700,00");
-    expect(wrapper.get(".closing-line").text()).toContain("+700,00");
-    expect(wrapper.findAll(".platform-card")).toHaveLength(2);
-    expect(wrapper.get('[data-testid="account-balance"]').text()).toBe("2-2");
-    expect(wrapper.get('[data-testid="account-pnl"]').text()).toBe("2-2");
+    expect(wrapper.text()).toContain("Valor consolidado");
+    expect(wrapper.get(".cash-total").text()).toContain("5700,00");
+    expect(wrapper.get(".savings-kpis").text()).toContain("+700,00");
+    expect(wrapper.findAll(".cash-account")).toHaveLength(2);
+    expect(wrapper.get('[data-testid="account-balance"]').text()).toBe(
+      "5000,5700",
+    );
+    expect(wrapper.get('[data-testid="account-pnl"]').text()).toBe("2 · 20,0");
   });
 
   it("saves the month-end close and lets Django calculate P&L", async () => {
-    const wrapper = mount(InvestmentBalancesView);
+    const wrapper = mountInvestmentBalances();
     await flushPromises();
 
     const newClose = wrapper
-      .findAll(".hero-actions button")
+      .findAll(".savings-topbar-actions button")
       .find((button) => button.text().includes("Registrar cierre"));
     await newClose!.trigger("click");
     await wrapper
-      .get('.balances-dialog[open] input[type="month"]')
+      .get('.savings-dialog[open] input[type="month"]')
       .setValue("2028-02");
     await wrapper
-      .get('.balances-dialog[open] input[required][type="number"]')
+      .get('.savings-dialog[open] input[required][type="number"]')
       .setValue("2800");
-    await wrapper.get(".balances-dialog[open] form").trigger("submit");
+    await wrapper.get(".savings-dialog[open] form").trigger("submit");
     await flushPromises();
 
     const saveCall = apiMock.mock.calls.find(
@@ -168,13 +187,45 @@ describe("InvestmentBalancesView", () => {
     expect(payload).not.toHaveProperty("interest");
   });
 
-  it("renders the view in English", async () => {
-    applyLocale("en");
-    const wrapper = mount(InvestmentBalancesView);
+  it("sorts balances, expands account history, and filters the P&L chart by account", async () => {
+    const wrapper = mountInvestmentBalances();
     await flushPromises();
 
-    expect(wrapper.text()).toContain("One figure per platform");
-    expect(wrapper.get(".value-block").text()).toContain("€5,700.00");
+    const names = () =>
+      wrapper.findAll(".account-identity strong").map((item) => item.text());
+    const balanceHeader = wrapper.get(
+      ".account-columns .account-column-balance",
+    );
+    await balanceHeader.get("button").trigger("click");
+    expect(balanceHeader.attributes("aria-sort")).toBe("descending");
+    expect(names()).toEqual(["Gestionada", "Indexados"]);
+    await balanceHeader.get("button").trigger("click");
+    expect(names()).toEqual(["Indexados", "Gestionada"]);
+
+    const firstRow = wrapper.get(".cash-account");
+    expect(firstRow.get(".account-owner").text()).toBe("Titular de prueba");
+    await firstRow.get(".account-identity").trigger("click");
+    expect(firstRow.findAll(".account-detail-history button")).toHaveLength(2);
+
+    const [indexados, gestionada] = wrapper.findAll(".interest-legend button");
+    await indexados.trigger("click");
+    expect(indexados.attributes("aria-pressed")).toBe("false");
+    expect(wrapper.get('[data-testid="account-pnl"]').text()).toBe(
+      "1 · -20,-50",
+    );
+    await gestionada.trigger("click");
+    expect(wrapper.find('[data-testid="account-pnl"]').exists()).toBe(false);
+    await indexados.trigger("click");
+    expect(wrapper.get('[data-testid="account-pnl"]').text()).toBe("1 · 40,50");
+  });
+
+  it("renders the view in English", async () => {
+    applyLocale("en");
+    const wrapper = mountInvestmentBalances();
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Consolidated value");
+    expect(wrapper.get(".cash-total").text()).toContain("€5,700.00");
     expect(wrapper.get(".history-panel select").attributes("aria-label")).toBe(
       "Filter closes by account",
     );

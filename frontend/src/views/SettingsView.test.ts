@@ -151,6 +151,21 @@ describe("SettingsView", () => {
       "Trade Republic Transactions",
     );
     expect(wrapper.text()).toContain("Se admiten activos STOCK y ETF");
+    expect(wrapper.get(".importer-group button.active").text()).toBe(
+      "Trade Republic Transactions",
+    );
+    expect(
+      wrapper.get<HTMLSelectElement>(".settings-secondary select").element
+        .value,
+    ).toBe("trade_republic");
+    await wrapper.get(".settings-secondary select").setValue("kraken_spot");
+    expect(wrapper.get(".document-header h3").text()).toBe(
+      "KrakenPro Spot Trades",
+    );
+    await wrapper.get(".settings-primary select").setValue("interface");
+    expect(wrapper.get(".settings-primary button.active").text()).toBe(
+      "Interfaz",
+    );
 
     await wrapper.get(".settings-modal-header button").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
@@ -201,8 +216,10 @@ describe("SettingsView", () => {
     session.user = { ...session.user!, role: "user" };
     const userWrapper = mount(SettingsView);
     await flushPromises();
-    expect(userWrapper.text()).toContain("Correo y contraseña");
-    expect(userWrapper.text()).not.toContain("Usuarios y accesos");
+    expect(userWrapper.get(".settings-primary").text()).toContain("Cuenta");
+    expect(userWrapper.get(".settings-primary").text()).not.toContain(
+      "Administración",
+    );
     userWrapper.unmount();
 
     session.user = { ...session.user!, role: "demo" };
@@ -211,7 +228,7 @@ describe("SettingsView", () => {
     expect(demoWrapper.findAll(".settings-primary > button")).toHaveLength(3);
     expect(demoWrapper.text()).toContain("Interfaz");
     expect(demoWrapper.text()).toContain("Secciones");
-    expect(demoWrapper.text()).not.toContain("Correo y contraseña");
+    expect(demoWrapper.get(".settings-primary").text()).not.toContain("Cuenta");
   });
 
   it("shows Language inside Interface with flags and visual selection", async () => {
@@ -243,8 +260,9 @@ describe("SettingsView", () => {
       .find((item) => item.text().includes("Interfaz"));
     await interfaceButton!.trigger("click");
 
-    expect(wrapper.get(".settings-secondary .active strong").text()).toBe(
-      "Idioma",
+    expect(wrapper.find(".settings-secondary").exists()).toBe(false);
+    expect(wrapper.get(".interface-document-header h3").text()).toBe(
+      i18n.global.t("settings.interfaceLanguageTitle"),
     );
     expect(
       wrapper.findAll(".language-flag").map((item) => item.text()),
@@ -317,10 +335,7 @@ describe("SettingsView", () => {
     // 4. Update the withholding rate and submit
     const taxInput = wrapper.get<HTMLInputElement>(".tax-rate-field input");
     await taxInput.setValue("21.5");
-    const taxForm = wrapper
-      .findAll("form")
-      .find((item) => item.text().includes("Retención IRPF"));
-    await taxForm!.trigger("submit");
+    await wrapper.get('form[aria-label="Retención IRPF"]').trigger("submit");
     await flushPromises();
 
     expect(wrapper.text()).toContain(
@@ -465,6 +480,108 @@ describe("SettingsView", () => {
     const moved = included.find((item) => item.text().includes("Fondos"));
     expect(document.activeElement).toBe(moved!.element);
     expect(wrapper.findAll("svg")).not.toHaveLength(0);
+    wrapper.unmount();
+  });
+  it.each(["user", "demo"] as const)(
+    "hides version settings for %s accounts",
+    async (role) => {
+      useSessionStore().user!.role = role;
+      const fetchMock = vi.fn(async (_url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () => catalog,
+      }));
+      vi.stubGlobal("fetch", fetchMock);
+      const wrapper = mount(SettingsView);
+      await flushPromises();
+      expect(
+        wrapper
+          .findAll(".settings-primary > button")
+          .some((button) => button.text().includes("Versión")),
+      ).toBe(false);
+      expect(
+        fetchMock.mock.calls.some((args) =>
+          String(args[0]).includes("installation/version"),
+        ),
+      ).toBe(false);
+      wrapper.unmount();
+    },
+  );
+
+  it("opens the Git panel for administrators only on navigation", async () => {
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () =>
+        url.includes("installation/version")
+          ? {
+              installed_version: "1.0.0",
+              installed_commit: null,
+              installed_branch: "dev",
+              checked_at: "2026-01-01T00:00:00Z",
+              repository_url: "https://github.com/example/synthetic",
+              release_status: "available",
+              release_update: "unknown",
+              releases: [],
+              branch_comparison: null,
+            }
+          : catalog,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const wrapper = mount(SettingsView);
+    await flushPromises();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const button = wrapper
+      .findAll(".settings-primary > button")
+      .find((item) => item.text().includes("Versión"));
+    await button!.trigger("click");
+    await flushPromises();
+    expect(wrapper.find(".settings-secondary").exists()).toBe(false);
+    expect(wrapper.get(".version-panel header p").text()).toContain("Git");
+    expect(wrapper.text()).toContain("Versión instalada");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/installation/version",
+      expect.any(Object),
+    );
+    wrapper.unmount();
+  });
+  it("keeps workspace management selected while reloading the newly active workspace", async () => {
+    const session = useSessionStore();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () =>
+          url.includes("workspaces/settings")
+            ? {
+                id: session.user!.active_workspace_id,
+                name: session.user!.active_workspace_id,
+                is_personal: false,
+                role: "owner",
+                members: [],
+                invitations: [],
+              }
+            : url.includes("workspaces/shares")
+              ? { resources: [], targets: [], incoming: [], outgoing: [] }
+              : catalog,
+      })),
+    );
+    const wrapper = mount(SettingsView);
+    await flushPromises();
+    const button = wrapper
+      .findAll(".settings-primary > button")
+      .find((item) => item.text().includes("Espacios"))!;
+    await button.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".workspace-panel").text()).toContain("workspace-1");
+    session.user!.active_workspace_id = "workspace-2";
+    await flushPromises();
+    expect(wrapper.get(".settings-primary > button.active").text()).toContain(
+      "Espacios",
+    );
+    expect(wrapper.get(".workspace-panel").text()).toContain("workspace-2");
+    expect(wrapper.get(".workspace-panel").text()).not.toContain("workspace-1");
     wrapper.unmount();
   });
 });

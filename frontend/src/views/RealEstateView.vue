@@ -8,9 +8,14 @@ import {
   type PropType,
 } from "vue";
 import { useI18n } from "vue-i18n";
+import NavIcon from "../components/NavIcon.vue";
 import { api, json } from "../api/client";
 import type { RealEstateInvestment } from "../types/api";
 import { useSessionStore } from "../stores/session";
+import { registerMessages } from "../i18n";
+import { realEstateMessages } from "../i18n/realEstateMessages";
+
+registerMessages(realEstateMessages);
 
 const { t, n, d } = useI18n();
 const session = useSessionStore();
@@ -319,7 +324,7 @@ const ProjectCard = defineComponent({
             h("span", t("realEstate.returnedCapital")),
             h(
               "strong",
-              { class: { positive: item.returned_capital > 0 } },
+              { class: { gain: item.returned_capital > 0 } },
               money(item.returned_capital),
             ),
           ]),
@@ -327,7 +332,7 @@ const ProjectCard = defineComponent({
             h("span", t("realEstate.netProfit")),
             h(
               "strong",
-              { class: { positive: realizedNet(item) > 0 } },
+              { class: { gain: realizedNet(item) > 0 } },
               money(realizedNet(item)),
             ),
             h(
@@ -339,7 +344,7 @@ const ProjectCard = defineComponent({
           ]),
           h("div", [
             h("span", t("realEstate.expectedNet")),
-            h("strong", { class: "clay" }, money(expectedNet(item))),
+            h("strong", { class: "expected" }, money(expectedNet(item))),
             h(
               "small",
               t("realEstate.grossAmount", {
@@ -523,11 +528,14 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="estate-page">
-    <p v-if="error" class="estate-error" role="alert">{{ error }}</p>
+  <section class="estate-page dashboard-page">
+    <div v-if="error" class="estate-error" role="alert">
+      {{ error }}
+      <button type="button" @click="load">{{ t("common.retry") }}</button>
+    </div>
 
     <div
-      v-if="loading"
+      v-else-if="loading"
       class="estate-loading"
       :aria-label="t('realEstate.loading')"
     >
@@ -537,51 +545,35 @@ onMounted(load);
     </div>
 
     <template v-else>
-      <article class="estate-hero">
-        <header class="hero-header">
-          <div class="hero-heading">
-            <span class="building-mark" aria-hidden="true">
-              <svg viewBox="0 0 48 48" fill="none">
-                <path d="M10 41V13L26 7v34M26 17h12v24M6 41h36" />
-                <path d="M16 17h4m-4 7h4m-4 7h4m16-7h-4m4 7h-4" />
-              </svg>
-            </span>
-            <div>
-              <p class="eyebrow">{{ t("realEstate.hero.eyebrow") }}</p>
-              <h2>{{ t("realEstate.hero.title") }}</h2>
-              <p>
-                {{
-                  t("realEstate.hero.activeProjects", {
-                    count: activeInvestments.length,
-                  })
-                }}
-                ·
-                {{
-                  t("realEstate.hero.completedProjects", {
-                    count: completedInvestments.length,
-                  })
-                }}
-              </p>
-            </div>
-          </div>
-          <button class="add-project" type="button" @click="openCreate">
-            <span>＋</span> {{ t("realEstate.actions.newInvestment") }}
-          </button>
-        </header>
-
-        <div class="hero-body">
-          <div class="live-capital">
-            <span>{{ t("realEstate.liveCapital") }}</span>
+      <Teleport to="#app-topbar-page-actions">
+        <button class="add-project" type="button" @click="openCreate">
+          <span aria-hidden="true">＋</span>
+          {{ t("realEstate.actions.newInvestment") }}
+        </button>
+      </Teleport>
+      <div v-if="investments.length" class="dashboard-lead">
+        <article class="estate-hero">
+          <header class="live-capital">
+            <h2>{{ t("realEstate.liveCapital") }}</h2>
             <strong>{{ money(totalLive) }}</strong>
             <p>
               {{
-                t("realEstate.hero.returnedToCash", {
-                  amount: money(totalReturned),
+                t("realEstate.hero.activeProjects", {
+                  count: activeInvestments.length,
+                })
+              }}
+              ·
+              {{
+                t("realEstate.hero.completedProjects", {
+                  count: completedInvestments.length,
                 })
               }}
             </p>
+          </header>
+          <div v-if="totalInitial" class="distribution">
             <div
               class="capital-rail"
+              role="img"
               :aria-label="t('realEstate.hero.capitalDistributionAria')"
             >
               <i :style="{ width: `${liveShare}%` }" />
@@ -603,67 +595,88 @@ onMounted(load);
                 }}</span
               >
             </div>
+            <p>
+              {{
+                t("realEstate.hero.returnedToCash", {
+                  amount: money(totalReturned),
+                })
+              }}
+            </p>
           </div>
-
-          <div class="general-kpis">
-            <div>
-              <span>{{ t("realEstate.contributedCapital") }}</span>
-              <strong>{{ money(totalNewCapital) }}</strong>
-              <small>{{ t("realEstate.hero.newMoney") }}</small>
+          <section class="maturity-strip">
+            <h2>{{ t("realEstate.maturities.title") }}</h2>
+            <div v-if="nextMaturities.length" class="maturity-list">
+              <button
+                v-for="maturity in nextMaturities"
+                :key="maturity.id"
+                type="button"
+                @click="openEdit(maturity)"
+                :title="
+                  t('realEstate.actions.editNamed', { name: maturity.name })
+                "
+              >
+                <span class="maturity-date">{{
+                  displayDate(maturity.maturity_date)
+                }}</span>
+                <span class="maturity-project"
+                  ><strong>{{ maturity.name }}</strong
+                  ><small>{{
+                    maturity.platform || t("realEstate.projects.noPlatform")
+                  }}</small></span
+                >
+                <span class="maturity-value"
+                  ><strong>{{ money(liveCapital(maturity)) }}</strong
+                  ><small
+                    :class="{ overdue: (daysToMaturity(maturity) ?? 0) < 0 }"
+                    >{{ maturityCopy(maturity) }}</small
+                  ></span
+                >
+              </button>
             </div>
-            <div>
-              <span>{{ t("realEstate.hero.collectedProfit") }}</span>
-              <strong class="positive">{{
-                signedMoney(totalProfitNet)
-              }}</strong>
-              <small>{{ t("realEstate.hero.netAfterRetention") }}</small>
-            </div>
-            <div>
-              <span>{{ t("realEstate.hero.expectedProfit") }}</span>
-              <strong class="clay">{{ signedMoney(totalExpectedNet) }}</strong>
-              <small>{{
+            <p v-else>{{ t("realEstate.maturities.empty") }}</p>
+          </section>
+        </article>
+        <dl class="general-kpis">
+          <div>
+            <dt>
+              <NavIcon name="wallet" />{{ t("realEstate.contributedCapital") }}
+            </dt>
+            <dd>{{ money(totalNewCapital) }}</dd>
+            <dd>{{ t("realEstate.hero.newMoney") }}</dd>
+          </div>
+          <div>
+            <dt>
+              <NavIcon name="currency" />{{
+                t("realEstate.hero.collectedProfit")
+              }}
+            </dt>
+            <dd>{{ signedMoney(totalProfitNet) }}</dd>
+            <dd>{{ t("realEstate.hero.netAfterRetention") }}</dd>
+          </div>
+          <div>
+            <dt>
+              <NavIcon name="trend" />{{ t("realEstate.hero.expectedProfit") }}
+            </dt>
+            <dd>{{ signedMoney(totalExpectedNet) }}</dd>
+            <dd>
+              {{
                 t("realEstate.hero.estimatedGross", {
                   amount: money(totalExpectedGross),
                 })
-              }}</small>
-            </div>
-            <div>
-              <span>{{ t("realEstate.hero.weightedIrr") }}</span>
-              <strong>{{ percent(weightedIrr, 2) }}</strong>
-              <small>{{ t("realEstate.hero.onLiveCapital") }}</small>
-            </div>
+              }}
+            </dd>
           </div>
-        </div>
-      </article>
-
-      <article v-if="nextMaturities.length" class="maturity-strip">
-        <header>
-          <p class="eyebrow">{{ t("realEstate.maturities.eyebrow") }}</p>
-          <h2>{{ t("realEstate.maturities.title") }}</h2>
-        </header>
-        <div class="maturity-list">
-          <div v-for="(maturity, index) in nextMaturities" :key="maturity.id">
-            <span class="maturity-index">{{
-              String(index + 1).padStart(2, "0")
-            }}</span>
-            <span>
-              <strong>{{ maturity.name }}</strong>
-              <small>{{ maturity.platform }}</small>
-            </span>
-            <span>
-              <strong>{{ displayDate(maturity.maturity_date) }}</strong>
-              <small>{{ maturityCopy(maturity) }}</small>
-            </span>
-            <strong>{{ money(liveCapital(maturity)) }}</strong>
+          <div>
+            <dt>
+              <NavIcon name="tax" />{{ t("realEstate.hero.weightedIrr") }}
+            </dt>
+            <dd>{{ percent(weightedIrr, 2) }}</dd>
+            <dd>{{ t("realEstate.hero.onLiveCapital") }}</dd>
           </div>
-        </div>
-      </article>
-
-      <header class="projects-heading">
-        <div>
-          <p class="eyebrow">{{ t("realEstate.projects.eyebrow") }}</p>
-          <h2>{{ t("realEstate.projects.title") }}</h2>
-        </div>
+        </dl>
+      </div>
+      <header v-if="activeProjectCards.length" class="projects-heading">
+        <h2>{{ t("realEstate.projects.title") }}</h2>
         <p>{{ t("realEstate.projects.description") }}</p>
       </header>
 
@@ -686,7 +699,7 @@ onMounted(load);
       </article>
 
       <article v-else class="empty-estate">
-        <span aria-hidden="true">⌂</span>
+        <NavIcon name="building" />
         <h2>{{ t("realEstate.empty.title") }}</h2>
         <p>{{ t("realEstate.empty.description") }}</p>
         <button type="button" @click="openCreate">
@@ -927,289 +940,287 @@ onMounted(load);
 
 <style scoped>
 .estate-page {
-  --estate-clay: #c78359;
-  --estate-sage: #6e9b7c;
-  --estate-stone: #8e8378;
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
+  --returned: #629889;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dashboard-section-gap);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.estate-error {
-  padding: 14px 18px;
-  border: 1px solid color-mix(in srgb, var(--fz-negative) 35%, var(--fz-line));
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--fz-negative) 7%, var(--fz-surface));
-  color: var(--fz-negative);
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+h2 {
+  font-size: 18px;
+  letter-spacing: -0.03em;
+}
+p,
+small {
+  color: var(--fz-muted);
+  font-size: 12px;
+}
+.add-project,
+.empty-estate button,
+.estate-error button {
+  min-height: 40px;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fz-accent);
+  color: var(--fz-canvas);
+  font-size: 12px;
+  font-weight: 700;
+}
+.add-project:hover,
+.empty-estate button:hover,
+.estate-error button:hover {
+  filter: brightness(0.92);
 }
 .estate-hero,
-.maturity-strip,
 :deep(.project-card),
-.empty-estate {
+.empty-estate,
+.estate-error {
+  min-width: 0;
   border: 1px solid var(--fz-line);
+  border-radius: 20px;
   background: var(--fz-surface);
   box-shadow: var(--fz-shadow);
 }
 .estate-hero {
-  position: relative;
-  overflow: hidden;
-  padding: 28px;
-  border-radius: 24px;
-}
-.estate-hero::after {
-  content: "";
-  position: absolute;
-  right: -92px;
-  bottom: -160px;
-  width: 420px;
-  height: 420px;
-  border: 1px solid color-mix(in srgb, var(--estate-clay) 22%, transparent);
-  border-radius: 50%;
-  box-shadow:
-    0 0 0 54px color-mix(in srgb, var(--estate-clay) 4%, transparent),
-    0 0 0 108px color-mix(in srgb, var(--estate-clay) 3%, transparent);
-  pointer-events: none;
-}
-.hero-header,
-.hero-heading,
-:deep(.project-card > header),
-:deep(.project-identity),
-:deep(.project-actions),
-.projects-heading {
+  padding: 24px 28px;
+  background:
+    radial-gradient(
+      ellipse at 95% 0%,
+      color-mix(in srgb, var(--fz-accent) 9%, transparent),
+      transparent 60%
+    ),
+    var(--fz-surface);
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 24px;
 }
-.hero-header {
-  position: relative;
-  z-index: 1;
-  justify-content: space-between;
-  gap: 20px;
-}
-.hero-heading {
-  gap: 14px;
-}
-.building-mark {
-  width: 48px;
-  height: 48px;
+.live-capital {
   display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: 15px;
-  background: color-mix(
-    in srgb,
-    var(--estate-clay) 14%,
-    var(--fz-surface-soft)
-  );
-  color: var(--estate-clay);
+  gap: 8px;
 }
-.building-mark svg {
-  width: 29px;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.eyebrow {
-  margin: 0 0 4px;
+.live-capital h2 {
+  font-size: 15px;
   color: var(--fz-muted);
-  font-size: 8px;
-  font-weight: 780;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-weight: 600;
 }
-.hero-heading h2,
-.projects-heading h2,
-.maturity-strip h2,
-.empty-estate h2 {
-  margin: 0;
-  color: var(--fz-ink);
-  font-size: 19px;
-  letter-spacing: -0.035em;
-}
-.hero-heading > div > p:last-child,
-.projects-heading > p {
-  margin: 4px 0 0;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.add-project {
-  padding: 10px 14px;
-  border: 1px solid color-mix(in srgb, var(--estate-clay) 42%, var(--fz-line));
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--estate-clay) 10%, var(--fz-surface));
-  color: var(--fz-ink);
-  font-size: 9px;
-  font-weight: 760;
-  cursor: pointer;
-}
-.add-project span {
-  margin-right: 5px;
-  color: var(--estate-clay);
-  font-size: 13px;
-}
-.hero-body {
-  position: relative;
-  z-index: 1;
-  margin-top: 28px;
-  display: grid;
-  grid-template-columns: minmax(260px, 0.9fr) minmax(500px, 1.35fr);
-  gap: 36px;
-}
-.live-capital > span,
-:deep(.project-value > span),
-:deep(.project-kpis span),
-.general-kpis span {
-  color: var(--fz-muted);
-  font-size: 8px;
-}
-.live-capital > strong {
-  display: block;
-  margin-top: 5px;
-  font-size: clamp(32px, 4vw, 48px);
-  line-height: 1;
-  letter-spacing: -0.06em;
-}
-.live-capital > p {
-  margin: 8px 0 18px;
-  color: var(--fz-muted);
-  font-size: 9px;
+.live-capital strong {
+  font-size: clamp(32px, 3.4vw, 52px);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
 }
 .capital-rail {
-  height: 7px;
   display: flex;
   overflow: hidden;
-  border-radius: 99px;
-  background: var(--fz-surface-soft);
+  height: 12px;
+  border-radius: 12px;
 }
-.capital-rail i {
-  height: 100%;
-  background: var(--estate-clay);
+.capital-rail i,
+.rail-labels i {
+  background: var(--fz-accent);
 }
-.capital-rail .returned {
-  background: var(--estate-sage);
+.capital-rail .returned,
+.rail-labels span:last-child i {
+  background: var(--returned);
 }
 .rail-labels {
-  margin-top: 9px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 12px;
-  color: var(--fz-muted);
-  font-size: 8px;
+  gap: 6px;
+  margin: 10px 0 6px;
+  font-weight: 650;
+  font-size: 12px;
 }
 .rail-labels span {
   display: flex;
+  gap: 7px;
   align-items: center;
-  gap: 6px;
 }
 .rail-labels i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.maturity-strip {
+  border-top: 1px solid var(--fz-line);
+  padding-top: 20px;
+}
+.maturity-strip h2 {
+  margin-bottom: 12px;
+}
+.maturity-list button {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  text-align: left;
+  width: 100%;
+  padding: 12px 0 12px 22px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+}
+.maturity-list button::before,
+.maturity-list button::after {
+  position: absolute;
+  content: "";
+  left: 5px;
+}
+.maturity-list button::before {
+  width: 2px;
+  top: 0;
+  bottom: 0;
+  background: var(--fz-line);
+}
+.maturity-list button:first-child::before {
+  top: 50%;
+}
+.maturity-list button:last-child::before {
+  bottom: 50%;
+}
+.maturity-list button::after {
+  left: 1px;
   width: 6px;
   height: 6px;
+  border: 2px solid var(--fz-accent);
   border-radius: 50%;
-  background: var(--estate-clay);
+  background: var(--fz-surface);
 }
-.rail-labels span:last-child i {
-  background: var(--estate-sage);
+.maturity-list button:first-child::after,
+.maturity-list button:hover::after {
+  background: var(--fz-accent);
+}
+.maturity-date {
+  font-size: 12px;
+  color: var(--fz-accent);
+  font-weight: 700;
+}
+.maturity-project,
+.maturity-value {
+  display: grid;
+  gap: 3px;
+}
+.maturity-value {
+  text-align: right;
+}
+.maturity-list button:hover strong {
+  color: var(--fz-accent);
+}
+.overdue {
+  color: var(--fz-negative);
 }
 .general-kpis {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
+  gap: 12px;
 }
 .general-kpis > div {
+  --tone: #527bc2;
+  display: grid;
+  align-content: center;
   min-width: 0;
-  padding: 15px 17px;
-  display: grid;
-  gap: 4px;
-  border-right: 1px solid var(--fz-line);
-  border-bottom: 1px solid var(--fz-line);
-  background: color-mix(in srgb, var(--fz-surface-soft) 45%, transparent);
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--tone) 15%, var(--fz-line));
+  border-radius: 22px;
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--tone) 9%, var(--fz-surface)),
+    var(--fz-surface) 75%
+  );
+  box-shadow: var(--fz-shadow);
 }
-.general-kpis strong,
-:deep(.project-kpis strong) {
-  font-size: 15px;
-  font-variant-numeric: tabular-nums;
+.general-kpis > div:nth-child(2) {
+  --tone: #368478;
 }
-.general-kpis small,
-:deep(.project-kpis small) {
-  color: var(--fz-muted);
-  font-size: 7px;
+.general-kpis > div:nth-child(3) {
+  --tone: #be7041;
 }
-.positive,
-:deep(.project-card .positive) {
-  color: var(--fz-positive);
+.general-kpis > div:nth-child(4) {
+  --tone: #7963bd;
 }
-.clay,
-:deep(.project-card .clay) {
-  color: var(--estate-clay);
-}
-.maturity-strip {
-  margin-top: 20px;
-  padding: 22px 24px;
-  display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
-  gap: 22px;
-  border-radius: 19px;
-}
-.maturity-strip h2 {
-  font-size: 15px;
-}
-.maturity-list {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 22px;
-}
-.maturity-list > div {
-  min-width: 0;
-  padding: 8px 0;
-  display: grid;
-  grid-template-columns: 25px minmax(90px, 1fr) minmax(100px, 0.8fr) auto;
+.general-kpis dt {
+  display: flex;
   align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid var(--fz-line);
-}
-.maturity-list > div:nth-last-child(-n + 2) {
-  border-bottom: 0;
-}
-.maturity-list span:not(.maturity-index) {
-  min-width: 0;
-  display: grid;
-}
-.maturity-list strong {
-  overflow: hidden;
-  color: var(--fz-ink);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.maturity-list small {
+  gap: 8px;
   color: var(--fz-muted);
-  font-size: 7px;
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 10px;
 }
-.maturity-index {
-  color: var(--estate-clay);
-  font-size: 8px;
-  font-weight: 800;
+.general-kpis svg {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tone) 16%, var(--fz-surface));
+  color: color-mix(in srgb, var(--tone) 55%, var(--fz-ink));
+}
+.general-kpis dd:first-of-type {
+  font-weight: 700;
+  font-size: clamp(18px, 2.4cqi, 30px);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+.general-kpis dd:last-child {
+  font-size: 12px;
+  margin-top: 5px;
+  color: var(--fz-muted);
+}
+.projects-heading,
+:deep(.project-card > header),
+:deep(.project-identity),
+:deep(.project-actions) {
+  display: flex;
+  align-items: center;
 }
 .projects-heading {
-  margin: 31px 0 15px;
   justify-content: space-between;
-  gap: 20px;
-}
-.projects-heading > p {
-  max-width: 340px;
-  text-align: right;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: -10px;
 }
 .project-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 20px;
+}
+:deep(.project-value > span),
+:deep(.project-kpis span),
+:deep(.project-kpis small) {
+  font-size: 12px;
+  color: var(--fz-muted);
+}
+:deep(.project-card .gain),
+:deep(.status.active) {
+  color: color-mix(in srgb, var(--returned) 50%, var(--fz-ink));
+}
+:deep(.project-card .expected) {
+  color: var(--fz-accent);
 }
 .active-projects-empty {
   padding: 14px 16px;
-  border: 1px dashed color-mix(in srgb, var(--estate-sage) 32%, var(--fz-line));
+  border: 1px dashed color-mix(in srgb, var(--returned) 32%, var(--fz-line));
   border-radius: 14px;
-  background: color-mix(in srgb, var(--estate-sage) 5%, var(--fz-surface));
+  background: color-mix(in srgb, var(--returned) 5%, var(--fz-surface));
 }
 .active-projects-empty p {
   margin: 0;
@@ -1217,7 +1228,6 @@ onMounted(load);
   font-size: 11px;
 }
 .completed-projects {
-  margin-top: 22px;
   border-top: 1px solid var(--fz-line);
 }
 .completed-projects summary {
@@ -1255,8 +1265,8 @@ onMounted(load);
   padding: 4px 7px;
   border-radius: 99px;
   background: var(--fz-surface-soft);
-  color: var(--estate-sage);
-  font-size: 10px;
+
+  font-size: 12px;
   font-weight: 760;
 }
 .project-grid--completed {
@@ -1271,7 +1281,7 @@ onMounted(load);
     border-color 0.18s ease;
 }
 :deep(.project-card:hover) {
-  border-color: color-mix(in srgb, var(--estate-clay) 30%, var(--fz-line));
+  border-color: color-mix(in srgb, var(--fz-accent) 30%, var(--fz-line));
   transform: translateY(-2px);
 }
 :deep(.project-card > header) {
@@ -1289,13 +1299,9 @@ onMounted(load);
   place-items: center;
   flex: 0 0 auto;
   border-radius: 12px;
-  background: color-mix(
-    in srgb,
-    var(--estate-clay) 13%,
-    var(--fz-surface-soft)
-  );
-  color: var(--estate-clay);
-  font-size: 9px;
+  background: color-mix(in srgb, var(--fz-accent) 13%, var(--fz-surface-soft));
+  color: var(--fz-accent);
+  font-size: 13px;
   font-weight: 820;
 }
 :deep(.project-identity > div) {
@@ -1304,16 +1310,15 @@ onMounted(load);
 :deep(.project-identity h3) {
   margin: 0;
   overflow: hidden;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 16px;
 }
 :deep(.project-identity p) {
   margin: 3px 0 0;
   color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 :deep(.project-actions) {
+  flex: none;
   gap: 7px;
 }
 :deep(.project-actions button) {
@@ -1337,16 +1342,15 @@ onMounted(load);
 :deep(.status) {
   padding: 5px 8px;
   border-radius: 99px;
-  font-size: 7px;
+  font-size: 11px;
   font-weight: 780;
 }
 :deep(.status.active) {
-  background: color-mix(in srgb, var(--estate-sage) 15%, transparent);
-  color: var(--estate-sage);
+  background: color-mix(in srgb, var(--returned) 15%, transparent);
 }
 :deep(.status.complete) {
   background: color-mix(in srgb, var(--fz-accent) 12%, transparent);
-  color: var(--fz-positive);
+  color: var(--fz-accent);
 }
 :deep(.status.risk) {
   background: color-mix(in srgb, var(--fz-negative) 12%, transparent);
@@ -1372,7 +1376,7 @@ onMounted(load);
 }
 :deep(.project-value small) {
   color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 :deep(.project-progress) {
   margin-top: 17px;
@@ -1383,10 +1387,10 @@ onMounted(load);
   grid-template-columns: 1fr auto 1fr;
   gap: 8px;
   color: var(--fz-muted);
-  font-size: 7px;
+  font-size: 11px;
 }
 :deep(.project-progress > div:first-child span:nth-child(2)) {
-  color: var(--estate-clay);
+  color: var(--fz-accent);
   text-align: center;
 }
 :deep(.project-progress > div:first-child span:last-child) {
@@ -1402,69 +1406,63 @@ onMounted(load);
   height: 100%;
   display: block;
   border-radius: inherit;
-  background: var(--estate-clay);
+  background: var(--fz-accent);
 }
 :deep(.project-kpis) {
   margin-top: 18px;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
 }
 :deep(.project-kpis > div) {
   min-width: 0;
-  padding: 12px;
+  padding: 12px 4px;
+  align-content: start;
   display: grid;
   gap: 4px;
-  border-right: 1px solid var(--fz-line);
+
   border-bottom: 1px solid var(--fz-line);
 }
 :deep(.project-kpis strong) {
-  overflow: hidden;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 15px;
+  letter-spacing: -0.025em;
 }
 :deep(.project-card > footer) {
   margin-top: 15px;
   padding: 11px 13px;
   border-radius: 11px;
-  background: color-mix(in srgb, var(--estate-clay) 6%, var(--fz-surface-soft));
+  background: color-mix(in srgb, var(--fz-accent) 6%, var(--fz-surface-soft));
 }
 :deep(.project-card > footer span) {
-  color: var(--estate-clay);
-  font-size: 7px;
+  color: var(--fz-accent);
+  font-size: 11px;
   font-weight: 760;
 }
 :deep(.project-card > footer p) {
   margin: 4px 0 0;
   color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 12px;
   line-height: 1.45;
 }
-.empty-estate {
-  min-height: 340px;
-  padding: 32px;
+.empty-estate,
+.estate-error {
+  padding: 40px 20px;
   display: grid;
-  place-content: center;
   justify-items: center;
-  border-radius: 20px;
+  gap: 12px;
   text-align: center;
 }
-.empty-estate > span {
-  color: var(--estate-clay);
-  font-size: 38px;
+.empty-estate svg {
+  width: 48px;
+  height: 48px;
+  padding: 10px;
+  color: var(--fz-accent);
+  background: var(--fz-accent-soft);
+  border-radius: 14px;
 }
-.empty-estate p {
-  max-width: 380px;
-  color: var(--fz-muted);
-}
-.empty-estate button {
-  padding: 10px 14px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--estate-clay);
-  color: #fff;
+.eyebrow {
+  color: var(--fz-accent);
+  font-weight: 700;
 }
 .estate-dialog {
   width: min(760px, calc(100vw - 32px));
@@ -1517,7 +1515,7 @@ onMounted(load);
 }
 .form-grid span {
   color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 12px;
 }
 .form-grid input,
 .form-grid select {
@@ -1529,11 +1527,11 @@ onMounted(load);
   background: var(--fz-surface);
   color: var(--fz-ink);
   font: inherit;
-  font-size: 9px;
+  font-size: 13px;
 }
 .dialog-error {
   color: var(--fz-negative);
-  font-size: 9px;
+  font-size: 13px;
 }
 .estate-dialog form > footer {
   margin-top: 20px;
@@ -1550,12 +1548,12 @@ onMounted(load);
   border-radius: 10px;
   background: transparent;
   color: var(--fz-muted);
-  font-size: 9px;
+  font-size: 13px;
 }
 .estate-dialog form > footer .primary {
-  border-color: var(--estate-clay);
-  background: var(--estate-clay);
-  color: #fff;
+  border-color: var(--fz-accent);
+  background: var(--fz-accent);
+  color: var(--fz-canvas);
 }
 .estate-dialog form > footer .danger {
   color: var(--fz-negative);
@@ -1579,7 +1577,7 @@ onMounted(load);
 .movement-editor > header small,
 .movement-editor > p {
   color: var(--fz-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .movement-editor > header > span {
   display: flex;
@@ -1611,7 +1609,7 @@ onMounted(load);
 }
 .movement-row label > span {
   color: var(--fz-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .movement-row input,
 .movement-row select {
@@ -1644,66 +1642,61 @@ onMounted(load);
   grid-column: 1 / -1;
   min-height: 270px;
 }
-@media (max-width: 1100px) {
-  .hero-body {
-    grid-template-columns: 1fr;
-  }
-  .maturity-strip {
-    grid-template-columns: 1fr;
-  }
-  .project-grid {
-    grid-template-columns: 1fr;
+@container dashboard (width >= 760px) {
+  .general-kpis {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: 1fr;
   }
 }
-@media (max-width: 720px) {
-  .estate-page {
-    padding: 4px 18px 32px;
-  }
-  .estate-hero {
-    padding: 20px 17px;
-    border-radius: 19px;
-  }
-  .hero-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .add-project {
-    width: 100%;
-  }
-  .hero-body {
-    margin-top: 22px;
-    gap: 25px;
-  }
-  .general-kpis {
-    grid-template-columns: 1fr;
-  }
-  .maturity-strip {
-    padding: 18px 17px;
-  }
-  .maturity-list {
-    grid-template-columns: 1fr;
-  }
-  .maturity-list > div:nth-last-child(-n + 2) {
-    border-bottom: 1px solid var(--fz-line);
-  }
-  .maturity-list > div:last-child {
-    border-bottom: 0;
-  }
-  .projects-heading {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .projects-heading > p {
-    text-align: left;
-  }
+@container dashboard (width < 560px) {
+  .estate-hero,
   :deep(.project-card) {
     padding: 18px 16px;
+  }
+  .maturity-list button {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    gap: 4px 8px;
+  }
+  .maturity-date {
+    grid-column: 1/-1;
   }
   :deep(.project-kpis) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .form-grid {
+  :deep(.project-value) {
     grid-template-columns: 1fr;
+  }
+  :deep(.project-progress > div:first-child) {
+    grid-template-columns: 1fr 1fr;
+  }
+  :deep(.project-progress > div:first-child span:nth-child(2)) {
+    grid-row: 1;
+    grid-column: 1/-1;
+  }
+}
+@container dashboard (width < 440px) {
+  .general-kpis dt {
+    min-height: 72px;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .general-kpis > div {
+    align-content: start;
+    padding: 12px;
+  }
+}
+@media (max-width: 940px) {
+  .add-project {
+    grid-area: actions;
+    min-height: 44px;
+  }
+}
+@media (max-width: 720px) {
+  .estate-dialog form {
+    padding: 14px;
+  }
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .form-grid label.wide {
     grid-column: auto;
@@ -1715,7 +1708,7 @@ onMounted(load);
     justify-content: flex-start;
   }
   .movement-row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .movement-note {
     grid-column: 1 / -1;
@@ -1735,57 +1728,10 @@ onMounted(load);
   }
 }
 
-/* Readable type scale: 10 px is the floor for secondary information. */
-.eyebrow,
-.live-capital > span,
-:deep(.project-value > span),
-:deep(.project-kpis span),
-.general-kpis span,
-.general-kpis small,
-:deep(.project-kpis small),
-.rail-labels,
-.maturity-list small,
-.maturity-index,
-:deep(.status),
-:deep(.project-value small),
-:deep(.project-progress > div:first-child),
-:deep(.project-card > footer span) {
-  font-size: 10px;
-}
-.hero-heading > div > p:last-child,
-.projects-heading > p,
-.add-project,
-.live-capital > p,
-.maturity-list strong,
-:deep(.project-identity p),
-:deep(.project-card > footer p),
-.form-grid span,
-.dialog-error,
-.estate-dialog form > footer button {
-  font-size: 11px;
-}
-.hero-heading h2,
-.projects-heading h2,
-.empty-estate h2 {
-  font-size: 20px;
-}
-.maturity-strip h2 {
-  font-size: 18px;
-}
-.general-kpis strong {
-  font-size: 17px;
-}
-:deep(.project-identity > span) {
-  font-size: 11px;
-}
-:deep(.project-identity h3) {
-  font-size: 15px;
-}
-:deep(.project-kpis strong) {
-  font-size: 13px;
-}
-.form-grid input,
-.form-grid select {
-  font-size: 12px;
+@media (pointer: coarse) {
+  :deep(.project-actions button) {
+    width: 44px;
+    height: 44px;
+  }
 }
 </style>

@@ -2,6 +2,8 @@ export interface Workspace {
   id: string;
   name: string;
   slug: string;
+  is_personal?: boolean;
+  is_shared?: boolean;
   base_currency: string;
   role: "owner" | "editor" | "viewer";
 }
@@ -93,6 +95,10 @@ export interface NetWorthPoint {
   source_totals?: Partial<Record<SummarySourceKey, number>>;
   source_contributions?: Partial<Record<SummarySourceKey, number>>;
 }
+export interface OverviewResponse {
+  summary: Summary;
+  history: NetWorthPoint[];
+}
 export interface RealEstateInvestment {
   id: string;
   name: string;
@@ -162,6 +168,8 @@ export interface SavingsAccount {
   bank: string;
   type: string;
   currency: string;
+  workspace_id: string;
+  workspace_name: string;
 }
 export interface SavingsSnapshot {
   id: string;
@@ -190,6 +198,8 @@ export interface InvestmentAccount {
   platform: string;
   type: string;
   currency: string;
+  workspace_id: string;
+  workspace_name: string;
 }
 export interface InvestmentSnapshot {
   id: string;

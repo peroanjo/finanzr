@@ -53,6 +53,46 @@ class Position:
         }
 
 
+@dataclass(slots=True)
+class PositionAccumulator:
+    """Incrementally track proportional average cost and realized P&L for one asset."""
+
+    quantity: Decimal = ZERO
+    cost: Decimal = ZERO
+    realized_pnl: Decimal = ZERO
+
+    def apply(self, order: Record) -> None:
+        """Apply a single already-adjusted, chronologically ordered trade."""
+        order_quantity = decimal(order.get("titulos"))
+        net_amount = base_amount(order)
+        if order.get("tipo_operacion") == "Compra":
+            self.quantity += order_quantity
+            self.cost += net_amount
+        else:
+            if self.quantity > ZERO:
+                sold_cost = self.cost * (order_quantity / self.quantity)
+                self.realized_pnl += net_amount - sold_cost
+                self.cost -= sold_cost
+            self.quantity -= order_quantity
+
+    def snapshot(self, *, asset_id: str, name: str, price: Any) -> Position:
+        """Build an immutable position snapshot without clamping internal state."""
+        return Position(
+            asset_id=asset_id,
+            name=name,
+            quantity=max(ZERO, self.quantity),
+            cost=max(ZERO, self.cost),
+            current_price=None if price is None else decimal(price),
+            realized_pnl=self.realized_pnl,
+        )
+
+    def value_or_cost(self, price: Decimal | None) -> float:
+        """Return marked-to-market value when priced, otherwise clamped cost basis."""
+        if price is None:
+            return as_float(max(ZERO, self.cost))
+        return as_float(max(ZERO, self.quantity) * price)
+
+
 def calculate_positions(
     orders: Iterable[Record],
     prices: Mapping[str, Any],
@@ -70,33 +110,14 @@ def calculate_positions(
     for asset_id in sorted(grouped):
         asset_orders = grouped[asset_id]
         ordered = sorted(asset_orders, key=lambda row: str(row.get("fecha_operacion", "")))
-        quantity = ZERO
-        cost = ZERO
-        realized = ZERO
-
+        accumulator = PositionAccumulator()
         for order in ordered:
-            order_quantity = decimal(order.get("titulos"))
-            net_amount = base_amount(order)
-            if order.get("tipo_operacion") == "Compra":
-                quantity += order_quantity
-                cost += net_amount
-            else:
-                if quantity > ZERO:
-                    sold_cost = cost * (order_quantity / quantity)
-                    realized += net_amount - sold_cost
-                    cost -= sold_cost
-                quantity -= order_quantity
+            accumulator.apply(order)
 
-        quantity = max(ZERO, quantity)
-        cost = max(ZERO, cost)
-        price = prices.get(asset_id)
-        position = Position(
+        position = accumulator.snapshot(
             asset_id=asset_id,
             name=str(ordered[-1].get(name_field, asset_id)),
-            quantity=quantity,
-            cost=cost,
-            current_price=None if price is None else decimal(price),
-            realized_pnl=realized,
+            price=prices.get(asset_id),
         )
         row = position.as_legacy_dict(asset_key)
         row["moneda"] = str(ordered[0].get("moneda") or "EUR")

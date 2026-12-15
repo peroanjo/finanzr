@@ -1,20 +1,28 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { api } from "../api/client";
-import AllocationChart from "../components/AllocationChart.vue";
+import { api, isWorkspaceContextChangedError } from "../api/client";
+import AllocationPie from "../components/AllocationPie.vue";
 import LineChart from "../components/LineChart.vue";
 import type { LineChartSeries } from "../components/LineChart.vue";
 import MonthlyVariationChart from "../components/MonthlyVariationChart.vue";
+import type { MonthlyVariationSeries } from "../components/MonthlyVariationChart.vue";
+import NavIcon from "../components/NavIcon.vue";
+import { registerMessages } from "../i18n";
+import { balanceChartMessages } from "../i18n/balanceChartMessages";
+import { overviewMessages } from "../i18n/overviewMessages";
 import type {
   NetWorthPoint,
+  OverviewResponse,
   RealEstateInvestment,
   Summary,
   SummarySourceKey,
 } from "../types/api";
 
+registerMessages(overviewMessages);
+registerMessages(balanceChartMessages);
+
 type Period = "6m" | "1y" | "2y" | "all";
-type PnlMode = "include" | "exclude";
 
 const { t, n, d, locale } = useI18n();
 const summarySourcesUpdatedEvent = "finanzr:summary-sources-updated";
@@ -24,9 +32,11 @@ const history = ref<NetWorthPoint[]>([]);
 const crowdfundingProjects = ref<RealEstateInvestment[]>([]);
 const loading = ref(true);
 const error = ref("");
-const period = ref<Period>("1y");
-const pnlMode = ref<PnlMode>("include");
+const sourceInfoOpen = ref(false);
+const period = ref<Period>("2y");
+const monthlyVisibility = ref({ savings: true, interest: true, pnl: true });
 const selectedVariationMonth = ref<string | null>(null);
+const previewVariationIndex = ref<number | null>(null);
 
 const periods = computed<
   Array<{ key: Period; label: string; points?: number }>
@@ -92,14 +102,14 @@ const allocation = computed(() => {
           included: true,
           label: t("overview.allocation.investments"),
           value: summary.value.total_investments,
-          color: "var(--fz-trade-buy)",
+          color: sourceColor("manual_investments"),
         },
         {
           key: "crowdfunding" as const,
           included: true,
           label: t("overview.allocation.realEstate"),
           value: summary.value.total_real_estate,
-          color: "var(--fz-chart-average)",
+          color: sourceColor("crowdfunding"),
         },
       ];
   const visibleItems = items.filter((item) => item.included);
@@ -137,14 +147,6 @@ const netWorthSourceCopy = computed(() => {
   const labels = keys.map((key) => t(`overview.sources.${key}`)).join(", ");
   return t("overview.netWorthSourceDynamic", { sources: labels });
 });
-const monthlyDescriptionCopy = computed(() =>
-  t("overview.monthly.descriptionDynamic", {
-    sources: activeSourceKeys.value
-      .map((key) => t(`overview.sources.${key}`))
-      .join(", "),
-    period: periodLabel.value,
-  }),
-);
 function sourceColor(key: SummarySourceKey) {
   const colors: Record<SummarySourceKey, string> = {
     savings: "var(--fz-source-savings)",
@@ -185,10 +187,11 @@ const trendSeries = computed<Array<LineChartSeries & { currentValue: number }>>(
 const biggestAllocation = computed(
   () => [...allocation.value].sort((a, b) => b.share - a.share)[0],
 );
-const showsCrowdfundingInsight = computed(() =>
+const includesCrowdfunding = computed(() =>
   activeSourceKeys.value.includes("crowdfunding"),
 );
 const upcomingCrowdfundingProject = computed(() => {
+  if (!includesCrowdfunding.value) return null;
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const deadline = new Date(today);
@@ -226,7 +229,9 @@ const monthlyVariationPoints = computed(() =>
       fecha: current.fecha,
       withPnl,
       withoutPnl,
-      value: pnlMode.value === "include" ? withPnl : withoutPnl,
+      savings: withoutPnl - current.ahorro_intereses,
+      interest: current.ahorro_intereses,
+      pnl: withPnl - withoutPnl,
     };
   }),
 );
@@ -241,8 +246,33 @@ const monthlyVariationLabels = computed(() =>
       .replace(".", "");
   }),
 );
-const monthlyVariationValues = computed(() =>
-  monthlyVariationPoints.value.map((item) => item.value),
+const monthlyComponents = [
+  { key: "savings", label: "overview.monthly.savingsAndMovements" },
+  { key: "interest", label: "overview.monthly.interest" },
+  { key: "pnl", label: "overview.monthly.balancePnl" },
+] as const;
+const visibleMonthlyComponents = computed(() =>
+  monthlyComponents.filter(({ key }) => monthlyVisibility.value[key]),
+);
+const hasMonthlySeries = computed(
+  () => visibleMonthlyComponents.value.length > 0,
+);
+const monthlyVariationValues = computed(() => {
+  const { savings, interest, pnl } = monthlyVisibility.value;
+  return monthlyVariationPoints.value.map((point) => {
+    if (savings && interest) return pnl ? point.withPnl : point.withoutPnl;
+    return visibleMonthlyComponents.value.reduce(
+      (total, { key }) => total + point[key],
+      0,
+    );
+  });
+});
+const monthlyVariationSeries = computed<MonthlyVariationSeries[]>(() =>
+  visibleMonthlyComponents.value.map(({ key, label }) => ({
+    key,
+    label: t(label),
+    values: monthlyVariationPoints.value.map((point) => point[key]),
+  })),
 );
 const selectedVariationIndex = computed(() => {
   const index = monthlyVariationPoints.value.findIndex(
@@ -252,61 +282,43 @@ const selectedVariationIndex = computed(() => {
     ? index
     : Math.max(0, monthlyVariationPoints.value.length - 1);
 });
-const positiveMonths = computed(
-  () => monthlyVariationValues.value.filter((value) => value > 0).length,
+const positiveMonths = computed<number>((previous = 0) =>
+  hasMonthlySeries.value
+    ? monthlyVariationValues.value.filter((value) => value > 0).length
+    : previous,
 );
 const periodPnlImpact = computed(() =>
-  monthlyVariationPoints.value.reduce(
-    (total, item) => total + item.withPnl - item.withoutPnl,
-    0,
-  ),
+  monthlyVariationPoints.value.reduce((total, item) => total + item.pnl, 0),
 );
-const monthlyVariationLabel = computed(() =>
-  pnlMode.value === "include"
-    ? t("overview.monthly.chartLabelInclude")
-    : t("overview.monthly.chartLabelExclude"),
-);
-const selectedMonthlyBreakdown = computed(() => {
-  const selected = monthlyVariationPoints.value[selectedVariationIndex.value];
-  const currentIndex = history.value.findIndex(
-    (item) => item.fecha === selected?.fecha,
-  );
-  const current = history.value[currentIndex];
-  const previous = history.value[currentIndex - 1];
-  if (!current || !previous) return null;
-  const [year, month] = current.fecha.split("-").map(Number);
+function monthlyBreakdownAt(index: number) {
+  const selected = monthlyVariationPoints.value[index];
+  if (!selected) return null;
+  const [year, month] = selected.fecha.split("-").map(Number);
   const monthName = new Intl.DateTimeFormat(locale.value, {
     month: "long",
     year: "numeric",
   }).format(new Date(year, month - 1, 1));
-  const interest = current.ahorro_intereses;
-  const savingsChange = current.ahorro - previous.ahorro;
-  const withoutPnl = savingsChange + current.inv_aportes;
-  const savings = withoutPnl - interest;
-  const pnl = current.total - previous.total - withoutPnl;
-  const withPnl = withoutPnl + pnl;
-  const total = pnlMode.value === "include" ? withPnl : withoutPnl;
-  const magnitude =
-    Math.abs(savings) +
-    Math.abs(interest) +
-    (pnlMode.value === "include" ? Math.abs(pnl) : 0);
-  const share = (value: number) =>
-    magnitude ? `${(Math.abs(value) / magnitude) * 100}%` : "0%";
   return {
+    ...selected,
     month: monthName,
-    total,
-    savings,
-    interest,
-    pnl,
-    savingsShare: share(savings),
-    interestShare: share(interest),
-    pnlShare: pnlMode.value === "include" ? share(pnl) : "0%",
+    total: monthlyVariationValues.value[index],
   };
+}
+const selectedMonthlyBreakdown = computed(() =>
+  monthlyBreakdownAt(selectedVariationIndex.value),
+);
+const visibleMonthlyBreakdown = computed(() => {
+  const index = previewVariationIndex.value;
+  return (
+    (index === null ? null : monthlyBreakdownAt(index)) ??
+    selectedMonthlyBreakdown.value
+  );
 });
 
 watch(
   monthlyVariationPoints,
   (points) => {
+    previewVariationIndex.value = null;
     if (!points.some((item) => item.fecha === selectedVariationMonth.value)) {
       selectedVariationMonth.value = points.at(-1)?.fecha ?? null;
     }
@@ -318,26 +330,54 @@ const money = (value: number) => n(value, "currency");
 const percentage = (value: number) => n(value, "percent");
 const signedMoney = (value: number) =>
   `${value >= 0 ? "+" : "−"}${money(Math.abs(value))}`;
+// Keep the space taken by a wrapped total when the empty state shows a dash.
+const monthlyTotal = computed<string>((previous = "") => {
+  const breakdown = visibleMonthlyBreakdown.value;
+  return hasMonthlySeries.value && breakdown
+    ? signedMoney(breakdown.total)
+    : previous;
+});
 function selectVariationMonth(index: number) {
-  selectedVariationMonth.value =
-    monthlyVariationPoints.value[index]?.fecha ?? null;
+  const month = monthlyVariationPoints.value[index];
+  if (month) {
+    previewVariationIndex.value = null;
+    selectedVariationMonth.value = month.fecha;
+  }
 }
 
+let activeLoadId = 0;
+
 async function load() {
+  const loadId = ++activeLoadId;
   loading.value = true;
   error.value = "";
+  let supersededByContextChange = false;
   try {
-    [summary.value, history.value, crowdfundingProjects.value] =
-      await Promise.all([
-        api<Summary>("/summary"),
-        api<NetWorthPoint[]>("/net-worth-history"),
-        api<RealEstateInvestment[]>("/real-estate").catch(() => []),
-      ]);
+    const [overview, projects] = await Promise.all([
+      api<OverviewResponse>("/overview"),
+      api<RealEstateInvestment[]>("/real-estate").catch((reason) => {
+        if (isWorkspaceContextChangedError(reason)) throw reason;
+        return [];
+      }),
+    ]);
+    if (loadId !== activeLoadId) return;
+    summary.value = overview.summary;
+    history.value = overview.history;
+    crowdfundingProjects.value = projects;
   } catch (reason) {
+    if (loadId !== activeLoadId) return;
+    if (isWorkspaceContextChangedError(reason)) {
+      supersededByContextChange = true;
+      return;
+    }
     error.value =
-      reason instanceof Error ? reason.message : t("overview.errors.load");
+      reason instanceof Error && reason.message
+        ? reason.message
+        : t("overview.errors.load");
   } finally {
-    loading.value = false;
+    if (loadId === activeLoadId && !supersededByContextChange) {
+      loading.value = false;
+    }
   }
 }
 
@@ -353,6 +393,7 @@ onMounted(() => {
   void load();
 });
 onBeforeUnmount(() => {
+  activeLoadId += 1;
   window.removeEventListener(
     summarySourcesUpdatedEvent,
     refreshAfterSummarySourcesChange,
@@ -361,7 +402,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="overview-page" aria-live="polite">
+  <section class="overview-page dashboard-page" aria-live="polite">
     <div
       v-if="loading"
       class="overview-loading"
@@ -384,15 +425,61 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else-if="summary">
-      <article class="overview-hero">
-        <div class="hero-overview-grid">
+      <div class="dashboard-lead">
+        <article
+          class="overview-hero trend-panel"
+          aria-labelledby="net-worth-title"
+        >
+          <header class="panel-header">
+            <div class="net-worth-heading">
+              <h2 id="net-worth-title" class="metric-label">
+                {{ t("overview.netWorth") }}
+              </h2>
+              <span
+                class="net-worth-info"
+                @mouseenter="sourceInfoOpen = true"
+                @mouseleave="sourceInfoOpen = false"
+                @keydown.esc.stop="sourceInfoOpen = false"
+              >
+                <button
+                  type="button"
+                  class="net-worth-info-button"
+                  :aria-label="t('overview.netWorthInfo')"
+                  aria-describedby="net-worth-source-info"
+                  @focus="sourceInfoOpen = true"
+                  @blur="sourceInfoOpen = false"
+                  @click="sourceInfoOpen = true"
+                >
+                  <span aria-hidden="true">i</span>
+                </button>
+                <span
+                  v-show="sourceInfoOpen"
+                  id="net-worth-source-info"
+                  class="net-worth-info-tooltip"
+                  role="tooltip"
+                  >{{ netWorthSourceCopy }}</span
+                >
+              </span>
+            </div>
+            <div
+              class="period-control"
+              role="group"
+              :aria-label="t('overview.periodAria')"
+            >
+              <button
+                v-for="item in periods"
+                :key="item.key"
+                type="button"
+                :class="{ active: period === item.key }"
+                :aria-pressed="period === item.key"
+                @click="period = item.key"
+              >
+                {{ item.label }}
+              </button>
+            </div>
+          </header>
           <div class="hero-metric-column">
-            <p class="metric-label">{{ t("overview.netWorth") }}</p>
             <p class="net-worth">{{ money(summary.net_worth) }}</p>
-            <p class="net-worth-source">
-              <span aria-hidden="true">i</span>
-              {{ netWorthSourceCopy }}
-            </p>
             <div class="period-delta" :class="{ negative: periodChange < 0 }">
               <span aria-hidden="true">{{
                 periodChange >= 0 ? "↗" : "↘"
@@ -408,307 +495,236 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
-
-          <section
-            class="allocation-section"
-            aria-labelledby="allocation-title"
-          >
-            <AllocationChart
-              v-if="allocation.some((item) => item.share > 0)"
-              :items="allocation"
-            />
-            <div v-else class="allocation-chart-empty" aria-hidden="true">
-              —
-            </div>
-
-            <div class="allocation-copy">
-              <p class="section-label">{{ t("overview.composition") }}</p>
-              <h3 id="allocation-title">
-                {{ t("overview.currentDistribution") }}
-              </h3>
-              <div class="allocation-legend">
-                <div v-for="item in allocation" :key="item.label">
-                  <span
-                    class="legend-dot"
-                    :style="{ background: item.color }"
-                  />
-                  <span>{{ item.label }}</span>
-                  <strong>{{ money(item.value) }}</strong>
-                  <small>{{ percentage(item.share) }}</small>
-                </div>
-              </div>
-            </div>
-          </section>
-        </div>
-      </article>
-
-      <div class="overview-grid">
-        <article class="overview-panel trend-panel">
-          <header class="panel-header trend-panel-header">
-            <div>
-              <p class="section-label">{{ t("overview.trajectory") }}</p>
-              <h2>{{ t("overview.netWorthEvolution") }}</h2>
-            </div>
-            <div class="trend-panel-actions">
-              <span class="live-indicator"
-                ><i /> {{ t("overview.workspaceData") }}</span
-              >
-              <div
-                class="period-control"
-                :aria-label="t('overview.periodAria')"
-              >
-                <button
-                  v-for="item in periods"
-                  :key="item.key"
-                  type="button"
-                  :class="{ active: period === item.key }"
-                  :aria-pressed="period === item.key"
-                  @click="period = item.key"
-                >
-                  {{ item.label }}
-                </button>
-              </div>
-            </div>
-          </header>
-
-          <div v-if="visibleHistory.length" class="chart-summary">
-            <div>
-              <small>{{ t("overview.start") }}</small
-              ><strong>{{ money(startValue) }}</strong>
-            </div>
-            <span aria-hidden="true">→</span>
-            <div>
-              <small>{{ t("overview.current") }}</small
-              ><strong>{{ money(currentValue) }}</strong>
-            </div>
-            <div class="chart-change">
-              <small>{{ t("overview.variation") }}</small>
-              <strong :class="{ negative: periodChange < 0 }">{{
-                percentage(periodChangePercent)
-              }}</strong>
-            </div>
-          </div>
           <div
-            v-if="trendSeries.length"
-            class="trend-composition"
-            role="group"
-            :aria-label="t('overview.compositionHistoryAria')"
+            class="hero-chart dashboard-trend"
+            :aria-label="t('overview.netWorthEvolution')"
           >
-            <span class="trend-total-key"
-              ><i aria-hidden="true" />{{ t("overview.totalNetWorth") }}</span
-            >
-            <ul>
-              <li v-for="item in trendSeries" :key="item.key">
-                <i :style="{ background: item.color }" aria-hidden="true" />
-                <span>{{ item.label }}</span>
-                <strong>{{ money(item.currentValue) }}</strong>
-              </li>
-            </ul>
+            <LineChart
+              v-if="visibleHistory.length"
+              :labels="chartLabels"
+              featured
+              :values="visibleHistory.map((item) => item.total)"
+              :series="trendSeries"
+              :total-label="t('overview.totalNetWorth')"
+              :aria-label="t('overview.compositionHistoryAria')"
+            />
+            <div v-else class="chart-empty">
+              <strong>{{ t("overview.noHistory.title") }}</strong>
+              <p>{{ t("overview.noHistory.description") }}</p>
+            </div>
           </div>
-          <LineChart
-            v-if="visibleHistory.length"
-            :labels="chartLabels"
-            :values="visibleHistory.map((item) => item.total)"
-            :series="trendSeries"
-            :total-label="t('overview.totalNetWorth')"
-            :aria-label="t('overview.compositionHistoryAria')"
-          />
-          <div v-else class="chart-empty">
-            <strong>{{ t("overview.noHistory.title") }}</strong>
-            <p>{{ t("overview.noHistory.description") }}</p>
-          </div>
+          <ul class="hero-legend">
+            <li v-if="visibleHistory.length" class="hero-legend-total">
+              <span aria-hidden="true" />{{ t("overview.totalNetWorth") }}
+            </li>
+            <li v-for="series in trendSeries" :key="series.key">
+              <span :style="{ background: series.color }" aria-hidden="true" />
+              {{ series.label }}
+            </li>
+          </ul>
         </article>
 
-        <aside class="overview-panel insight-panel">
-          <header class="panel-header">
-            <div>
-              <p class="section-label">{{ t("overview.periodReading") }}</p>
-              <h2>{{ t("overview.essentials") }}</h2>
-            </div>
-          </header>
+        <section
+          class="overview-panel allocation-section"
+          aria-labelledby="allocation-title"
+        >
+          <div class="allocation-copy">
+            <h2 id="allocation-title">
+              {{ t("overview.currentDistribution") }}
+            </h2>
+            <AllocationPie :items="allocation" />
+          </div>
+        </section>
+      </div>
 
-          <dl class="insight-list">
-            <div>
-              <dt>{{ t("overview.variation") }}</dt>
-              <dd
-                :class="{
-                  positive: periodChange >= 0,
-                  negative: periodChange < 0,
-                }"
-              >
-                {{ signedMoney(periodChange) }}
-              </dd>
+      <section class="overview-essentials" aria-labelledby="essentials-title">
+        <h2 id="essentials-title">{{ t("overview.essentials") }}</h2>
+        <dl class="insight-grid">
+          <div class="insight-card">
+            <dt>
+              <NavIcon name="trend" class="insight-icon" />
+              <span>{{ t("overview.variation") }}</span>
+            </dt>
+            <dd
+              class="insight-value"
+              :class="{
+                positive: periodChange >= 0,
+                negative: periodChange < 0,
+              }"
+            >
+              {{ signedMoney(periodChange) }}
+            </dd>
+            <dd class="insight-detail">
               <small>{{ periodLabel }}</small>
-            </div>
-            <div>
-              <dt>{{ t("overview.accumulatedInterest") }}</dt>
-              <dd>{{ money(summary.total_interest) }}</dd>
+            </dd>
+          </div>
+          <div class="insight-card interest-insight">
+            <dt>
+              <NavIcon name="wallet" class="insight-icon" />
+              <span>{{ t("overview.accumulatedInterest") }}</span>
+            </dt>
+            <dd class="insight-value">{{ money(summary.total_interest) }}</dd>
+            <dd class="insight-detail">
               <small>{{ t("overview.recordedHistory") }}</small>
-            </div>
-            <div class="largest-block-insight">
-              <dt>{{ t("overview.largestBlock") }}</dt>
-              <dd>{{ biggestAllocation?.label ?? t("common.noData") }}</dd>
-              <small v-if="biggestAllocation">{{
+            </dd>
+          </div>
+          <div class="insight-card largest-block-insight">
+            <dt>
+              <NavIcon name="funds" class="insight-icon" />
+              <span>{{ t("overview.largestBlock") }}</span>
+            </dt>
+            <dd class="insight-value">
+              {{ biggestAllocation?.label ?? t("common.noData") }}
+            </dd>
+            <dd v-if="biggestAllocation" class="insight-detail">
+              <small>{{
                 t("overview.ofNetWorth", {
                   share: percentage(biggestAllocation.share),
                 })
               }}</small>
-            </div>
-            <div
-              v-if="showsCrowdfundingInsight"
-              class="upcoming-project-insight"
+            </dd>
+          </div>
+          <div class="insight-card upcoming-project-insight">
+            <dt>
+              <NavIcon name="building" class="insight-icon" />
+              <span>{{ t("overview.upcomingMaturity") }}</span>
+            </dt>
+            <dd
+              class="insight-value"
+              :class="{ muted: !upcomingCrowdfundingProject }"
             >
-              <dt>{{ t("overview.upcomingMaturity") }}</dt>
-              <dd :class="{ muted: !upcomingCrowdfundingProject }">
-                {{
-                  upcomingCrowdfundingProject?.item.name ??
-                  t("overview.noUpcomingMaturity")
-                }}
-              </dd>
+              {{
+                upcomingCrowdfundingProject?.item.name ??
+                t(
+                  includesCrowdfunding
+                    ? "overview.noUpcomingMaturity"
+                    : "common.noData",
+                )
+              }}
+            </dd>
+            <dd class="insight-detail">
               <small>
                 {{
                   upcomingCrowdfundingProject
                     ? t("overview.maturesOn", {
                         date: upcomingCrowdfundingDate,
                       })
-                    : t("overview.nextThreeMonths")
+                    : t(
+                        includesCrowdfunding
+                          ? "overview.nextThreeMonths"
+                          : "overview.crowdfundingExcluded",
+                      )
                 }}
               </small>
-            </div>
-          </dl>
-        </aside>
-      </div>
+            </dd>
+          </div>
+        </dl>
+      </section>
 
-      <article class="overview-panel monthly-variation-panel">
+      <article
+        class="overview-panel monthly-variation-panel"
+        aria-labelledby="monthly-variation-title"
+      >
         <header class="panel-header monthly-variation-header">
-          <div>
-            <p class="section-label">{{ t("overview.monthly.eyebrow") }}</p>
-            <h2>{{ t("overview.monthly.title") }}</h2>
-            <p class="monthly-variation-description">
-              {{ monthlyDescriptionCopy }}
-            </p>
-          </div>
-
-          <div class="pnl-mode-control">
-            <span>{{ t("overview.monthly.balancePnl") }}</span>
-            <div
-              class="period-control"
-              :aria-label="t('overview.monthly.pnlAria')"
-            >
-              <button
-                type="button"
-                :class="{ active: pnlMode === 'include' }"
-                :aria-pressed="pnlMode === 'include'"
-                @click="pnlMode = 'include'"
-              >
-                {{ t("overview.monthly.include") }}
-              </button>
-              <button
-                type="button"
-                :class="{ active: pnlMode === 'exclude' }"
-                :aria-pressed="pnlMode === 'exclude'"
-                @click="pnlMode = 'exclude'"
-              >
-                {{ t("overview.monthly.exclude") }}
-              </button>
-            </div>
-          </div>
+          <h2 id="monthly-variation-title">
+            {{ t("overview.monthly.title") }}
+          </h2>
         </header>
 
         <div
-          v-if="monthlyVariationPoints.length && selectedMonthlyBreakdown"
+          v-if="visibleMonthlyBreakdown && selectedMonthlyBreakdown"
           class="monthly-variation-body"
         >
-          <section
-            class="monthly-breakdown-card"
-            aria-labelledby="monthly-breakdown-title"
+          <div
+            class="monthly-chart-details"
+            :aria-live="previewVariationIndex === null ? undefined : 'off'"
           >
-            <header>
-              <strong id="monthly-breakdown-title">{{
-                selectedMonthlyBreakdown.month
-              }}</strong>
-              <span>{{
-                pnlMode === "include"
-                  ? t("overview.monthly.withPnl")
-                  : t("overview.monthly.withoutPnl")
-              }}</span>
-            </header>
-
             <div class="monthly-breakdown-total">
-              <small>{{ t("overview.monthly.totalVariation") }}</small>
-              <strong
-                :class="{
-                  positive: selectedMonthlyBreakdown.total >= 0,
-                  negative: selectedMonthlyBreakdown.total < 0,
-                }"
-              >
-                {{ signedMoney(selectedMonthlyBreakdown.total) }}
-              </strong>
-            </div>
-
-            <div class="monthly-breakdown-rail" aria-hidden="true">
-              <i
-                class="savings"
-                :style="{ width: selectedMonthlyBreakdown.savingsShare }"
-              />
-              <i
-                class="interest"
-                :style="{ width: selectedMonthlyBreakdown.interestShare }"
-              />
-              <i
-                class="pnl"
-                :class="{ negative: selectedMonthlyBreakdown.pnl < 0 }"
-                :style="{ width: selectedMonthlyBreakdown.pnlShare }"
-              />
+              <div class="monthly-month-navigation">
+                <h3 id="monthly-breakdown-title">
+                  {{ visibleMonthlyBreakdown.month }}
+                </h3>
+                <div class="monthly-month-buttons">
+                  <button
+                    type="button"
+                    :aria-label="t('overview.monthly.previousMonth')"
+                    :disabled="selectedVariationIndex === 0"
+                    @click="selectVariationMonth(selectedVariationIndex - 1)"
+                  >
+                    <i
+                      class="monthly-month-arrow previous"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    :aria-label="t('overview.monthly.nextMonth')"
+                    :disabled="
+                      selectedVariationIndex ===
+                      monthlyVariationPoints.length - 1
+                    "
+                    @click="selectVariationMonth(selectedVariationIndex + 1)"
+                  >
+                    <i class="monthly-month-arrow" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+              <div class="monthly-breakdown-amount">
+                <strong
+                  :class="{
+                    'is-hidden': !hasMonthlySeries,
+                    positive:
+                      hasMonthlySeries && visibleMonthlyBreakdown.total >= 0,
+                    negative:
+                      hasMonthlySeries && visibleMonthlyBreakdown.total < 0,
+                  }"
+                  >{{ monthlyTotal }}</strong
+                >
+                <span v-show="!hasMonthlySeries" class="monthly-amount-empty"
+                  >—</span
+                >
+              </div>
             </div>
 
             <dl class="monthly-breakdown-list">
-              <div>
+              <div
+                v-for="component in monthlyComponents"
+                :key="component.key"
+                :data-series="component.key"
+                :class="{
+                  excluded: !monthlyVisibility[component.key],
+                  'is-negative': visibleMonthlyBreakdown[component.key] < 0,
+                }"
+              >
                 <dt>
-                  <i class="savings" />{{
-                    t("overview.monthly.savingsAndMovements")
-                  }}
+                  <label class="monthly-series-toggle">
+                    <input
+                      v-model="monthlyVisibility[component.key]"
+                      type="checkbox"
+                      @change="previewVariationIndex = null"
+                    />
+                    <span>{{ t(component.label) }}</span>
+                  </label>
                 </dt>
-                <dd :class="{ negative: selectedMonthlyBreakdown.savings < 0 }">
-                  {{ signedMoney(selectedMonthlyBreakdown.savings) }}
+                <dd>
+                  <span>
+                    {{ signedMoney(visibleMonthlyBreakdown[component.key]) }}
+                  </span>
                 </dd>
-              </div>
-              <div>
-                <dt>
-                  <i class="interest" />{{ t("overview.monthly.interest") }}
-                </dt>
-                <dd
-                  :class="{ negative: selectedMonthlyBreakdown.interest < 0 }"
-                >
-                  {{ signedMoney(selectedMonthlyBreakdown.interest) }}
-                </dd>
-              </div>
-              <div :class="{ excluded: pnlMode === 'exclude' }">
-                <dt>
-                  <i
-                    class="pnl"
-                    :class="{ negative: selectedMonthlyBreakdown.pnl < 0 }"
-                  />{{ t("overview.monthly.balancePnl") }}
-                </dt>
-                <dd :class="{ negative: selectedMonthlyBreakdown.pnl < 0 }">
-                  {{ signedMoney(selectedMonthlyBreakdown.pnl) }}
-                </dd>
-                <small v-if="pnlMode === 'exclude'">{{
-                  t("overview.monthly.excluded")
-                }}</small>
               </div>
             </dl>
-          </section>
 
-          <div class="monthly-chart-column">
-            <div class="monthly-chart-meta">
+            <footer
+              class="monthly-chart-meta"
+              :class="{ 'is-hidden': !hasMonthlySeries }"
+            >
               <span>{{
                 t("overview.monthly.positiveMonths", {
                   positive: positiveMonths,
                   count: monthlyVariationPoints.length,
                 })
               }}</span>
-              <span>
+              <span :class="{ 'is-hidden': !monthlyVisibility.pnl }">
                 {{ t("overview.monthly.pnlEffect") }}
                 <strong
                   :class="{
@@ -719,14 +735,24 @@ onBeforeUnmount(() => {
                   {{ signedMoney(periodPnlImpact) }}
                 </strong>
               </span>
-            </div>
+            </footer>
+          </div>
+
+          <div class="monthly-variation-plot">
             <MonthlyVariationChart
+              v-if="hasMonthlySeries"
               :labels="monthlyVariationLabels"
               :values="monthlyVariationValues"
-              :label="monthlyVariationLabel"
+              :series="monthlyVariationSeries"
+              :label="t('overview.monthly.chartLabel')"
               :selected-index="selectedVariationIndex"
+              :selected-month="selectedMonthlyBreakdown.month"
               @select="selectVariationMonth"
+              @preview="previewVariationIndex = $event"
             />
+            <div v-else class="monthly-series-empty">
+              {{ t("overview.monthly.selectSeries") }}
+            </div>
           </div>
         </div>
         <div v-else class="chart-empty monthly-variation-empty">

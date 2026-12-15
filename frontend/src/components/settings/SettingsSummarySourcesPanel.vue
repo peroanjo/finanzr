@@ -140,12 +140,11 @@ function saveSummarySources() {
   <article class="interface-document summary-sources-document">
     <header class="interface-document-header">
       <div>
-        <p>{{ t("settings.summarySources") }}</p>
-        <h3>{{ t("settings.summarySources") }}</h3>
+        <p>{{ props.scopeLabel }}</p>
+        <h3 id="summary-sources-title">{{ t("settings.summarySources") }}</h3>
         <span>{{ t("settings.summarySourcesDescription") }}</span>
       </div>
       <div class="effective-language summary-source-status" aria-live="polite">
-        <span aria-hidden="true">Σ</span>
         <p>
           <small>{{ t("settings.summarySourcesAria") }}</small
           ><strong
@@ -153,7 +152,6 @@ function saveSummarySources() {
             {{ props.summarySourceKeys.length }}</strong
           >
         </p>
-        <i />
       </div>
     </header>
 
@@ -161,13 +159,6 @@ function saveSummarySources() {
       class="summary-sources-panel"
       aria-labelledby="summary-sources-title"
     >
-      <header>
-        <div>
-          <p>{{ props.scopeLabel }}</p>
-          <h4 id="summary-sources-title">{{ t("settings.summarySources") }}</h4>
-        </div>
-        <span>{{ props.summarySources.length }}</span>
-      </header>
       <p class="document-description">{{ t("settings.summarySourcesHint") }}</p>
       <div
         class="summary-transfer"
@@ -198,9 +189,6 @@ function saveSummarySources() {
               @keydown="onSummarySourceKeydown($event, 'available', key)"
               @click="toggleSummarySource('available', key)"
             >
-              <span class="summary-source-mark" aria-hidden="true">{{
-                key.slice(0, 1).toUpperCase()
-              }}</span>
               <span>{{ t(`overview.sources.${key}`) }}</span>
             </button>
             <p
@@ -211,9 +199,6 @@ function saveSummarySources() {
             </p>
           </div>
         </section>
-        <div class="summary-transfer-rail" aria-hidden="true">
-          <span /><i /><span />
-        </div>
         <div class="summary-transfer-actions">
           <button
             type="button"
@@ -265,9 +250,6 @@ function saveSummarySources() {
               @keydown="onSummarySourceKeydown($event, 'included', key)"
               @click="toggleSummarySource('included', key)"
             >
-              <span class="summary-source-mark" aria-hidden="true">{{
-                key.slice(0, 1).toUpperCase()
-              }}</span>
               <span>{{ t(`overview.sources.${key}`) }}</span>
             </button>
             <p v-if="!props.summarySources.length" class="summary-source-empty">
@@ -305,145 +287,8 @@ function saveSummarySources() {
   </article>
 </template>
 
+<style scoped src="./settingsDocument.css"></style>
 <style scoped>
-.interface-document {
-  min-height: 100%;
-  padding: 36px 40px 48px;
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--fz-accent) 3%, transparent),
-    transparent 38%
-  );
-}
-.interface-document-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-}
-.interface-document-header > div:first-child {
-  max-width: 600px;
-}
-.interface-document-header p {
-  margin: 0 0 6px;
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-.interface-document-header h3 {
-  margin: 0;
-  font-size: 30px;
-  letter-spacing: -0.05em;
-}
-.interface-document-header > div:first-child > span {
-  display: block;
-  max-width: 590px;
-  margin-top: 11px;
-  color: var(--fz-muted);
-  font-size: 12px;
-  line-height: 1.6;
-}
-.effective-language {
-  min-width: 178px;
-  padding: 12px 14px;
-  display: grid;
-  grid-template-columns: 40px 1fr 7px;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid color-mix(in srgb, var(--fz-accent) 24%, var(--fz-line));
-  border-radius: 15px;
-  background: var(--fz-surface);
-  box-shadow: 0 12px 32px rgba(16, 44, 29, 0.07);
-}
-.effective-language > span {
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: var(--fz-surface-soft);
-  font-size: 24px;
-  box-shadow: inset 0 0 0 1px var(--fz-line);
-}
-.effective-language p {
-  margin: 0;
-  display: grid;
-  gap: 2px;
-}
-.effective-language small {
-  color: var(--fz-muted);
-  font-size: 9px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.effective-language strong {
-  font-size: 12px;
-}
-.effective-language > i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--fz-accent);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fz-accent) 12%, transparent);
-}
-.summary-sources-document {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--fz-accent) 5%, transparent),
-    transparent 46%
-  );
-}
-.summary-source-status strong {
-  font-variant-numeric: tabular-nums;
-}
-.summary-sources-panel {
-  margin-top: 32px;
-  padding: 22px;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.summary-sources-panel > header {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 18px;
-  margin-bottom: 4px;
-}
-.summary-sources-panel > header p {
-  margin: 0 0 6px;
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-.summary-sources-panel > header h4 {
-  margin: 0;
-  font-size: 17px;
-  letter-spacing: -0.025em;
-}
-.summary-sources-panel > header > span {
-  min-width: 30px;
-  padding: 5px 8px;
-  border-radius: 99px;
-  background: var(--fz-accent-soft);
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 800;
-  text-align: center;
-}
-.document-description {
-  max-width: 630px;
-  margin: 14px 0 0;
-  color: var(--fz-muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
 .summary-transfer {
   position: relative;
   margin-top: 22px;
@@ -454,95 +299,50 @@ function saveSummarySources() {
 }
 .summary-source-column {
   min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--fz-line);
-  border-radius: 16px;
-  background: var(--fz-surface-soft);
 }
 .summary-source-column > header {
   display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 2px 3px 10px;
+  align-items: baseline;
+  border-bottom: 1px solid var(--fz-line);
+  padding: 10px 0;
+  font-size: 14px;
+}
+.summary-source-column small {
   color: var(--fz-muted);
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.summary-source-column > header strong {
-  color: var(--fz-ink);
-  font-size: 10px;
-  font-weight: 800;
-}
-.summary-source-column > header small {
-  min-width: 22px;
-  padding: 3px 6px;
-  border-radius: 99px;
-  background: var(--fz-surface);
-  font-size: 9px;
-  text-align: center;
-}
-.summary-source-column.included {
-  border-color: color-mix(in srgb, var(--fz-accent) 30%, var(--fz-line));
-  background: color-mix(in srgb, var(--fz-accent) 4%, var(--fz-surface));
 }
 .summary-source-list {
-  display: grid;
-  gap: 7px;
-  min-height: 222px;
-  padding-top: 2px;
+  min-height: 180px;
+  padding-top: 6px;
 }
 .summary-source-option {
-  width: 100%;
-  min-height: 43px;
-  padding: 7px 9px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 680;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 42px;
   text-align: left;
+  padding: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--fz-ink);
+  font-size: 13px;
   cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    background 0.16s ease,
-    transform 0.16s ease;
 }
 .summary-source-option:hover:not(:disabled) {
-  transform: translateX(2px);
-  border-color: color-mix(in srgb, var(--fz-accent) 35%, var(--fz-line));
-}
-.summary-source-option:focus-visible {
-  outline: 0;
-  border-color: var(--fz-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fz-accent) 17%, transparent);
+  background: var(--fz-surface-soft);
 }
 .summary-source-option.selected {
-  border-color: var(--fz-accent);
+  color: var(--selected);
   background: var(--fz-accent-soft);
-  box-shadow: inset 3px 0 var(--fz-accent);
+  font-weight: 680;
+}
+.summary-source-option.selected::after {
+  content: "✓";
 }
 .summary-source-option:disabled {
-  cursor: not-allowed;
   opacity: 0.62;
-}
-.summary-source-mark {
-  flex: 0 0 auto;
-  width: 25px;
-  height: 25px;
-  display: grid;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--fz-accent-soft);
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 850;
+  cursor: not-allowed;
 }
 .summary-source-empty {
   align-self: center;
@@ -552,70 +352,25 @@ function saveSummarySources() {
   font-size: 10px;
   text-align: center;
 }
-.summary-transfer-rail {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 28px 0;
-}
-.summary-transfer-rail:before {
-  content: "";
-  position: absolute;
-  top: 31px;
-  bottom: 31px;
-  width: 2px;
-  background: var(--fz-accent-soft);
-}
-.summary-transfer-rail span,
-.summary-transfer-rail i {
-  z-index: 1;
-  width: 8px;
-  height: 8px;
-  border: 2px solid var(--fz-accent);
-  border-radius: 50%;
-  background: var(--fz-surface);
-}
-.summary-transfer-rail i {
-  background: var(--fz-accent);
-}
 .summary-transfer-actions {
-  position: absolute;
-  top: 50%;
-  left: 50%;
   display: grid;
-  gap: 8px;
-  transform: translate(-50%, -50%);
+  align-self: center;
+  justify-self: center;
+  gap: 10px;
 }
 .summary-transfer-button {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   display: grid;
   place-items: center;
-  border: 1px solid var(--fz-accent);
-  border-radius: 10px;
-  background: var(--fz-accent);
-  color: var(--fz-ink);
+  border: 1px solid var(--fz-line);
+  border-radius: 6px;
+  background: var(--fz-surface);
+  color: var(--selected);
   cursor: pointer;
-  box-shadow: 0 8px 18px color-mix(in srgb, var(--fz-accent) 22%, transparent);
-  transition:
-    transform 0.16s ease,
-    opacity 0.16s ease,
-    background 0.16s ease;
-}
-.summary-transfer-button:first-child {
-  transform: translateY(-47px);
-}
-.summary-transfer-button:last-child {
-  transform: translateY(47px);
 }
 .summary-transfer-button:hover:not(:disabled) {
   background: var(--fz-accent-soft);
-  transform: translateY(-49px);
-}
-.summary-transfer-button:last-child:hover:not(:disabled) {
-  transform: translateY(49px);
 }
 .summary-transfer-button:focus-visible {
   outline: 0;
@@ -647,42 +402,17 @@ function saveSummarySources() {
   margin: 0;
   flex: 1 1 220px;
 }
-.language-feedback {
-  margin: 13px 0 0;
-  padding: 9px 11px;
-  border-radius: 9px;
-  font-size: 11px;
-  font-weight: 680;
-}
-.language-feedback.error {
-  background: color-mix(in srgb, var(--fz-negative) 9%, transparent);
-  color: var(--fz-negative);
-}
-.language-feedback.success {
-  background: var(--fz-accent-soft);
-  color: var(--fz-accent);
-}
-.language-feedback.muted {
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-}
 .summary-sources-save {
   min-height: 42px;
   padding: 0 15px;
   border: 0;
-  border-radius: 11px;
+  border-radius: 6px;
   background: var(--fz-accent);
-  color: var(--fz-ink);
+  color: var(--fz-surface);
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 800;
   cursor: pointer;
-  transition:
-    opacity 0.16s ease,
-    transform 0.16s ease;
-}
-.summary-sources-save:hover:not(:disabled) {
-  transform: translateY(-1px);
 }
 .summary-sources-save:focus-visible {
   outline: 0;
@@ -692,73 +422,22 @@ function saveSummarySources() {
   opacity: 0.55;
   cursor: wait;
 }
-@media (prefers-reduced-motion: reduce) {
-  .summary-source-option,
-  .summary-transfer-button,
-  .summary-sources-save {
-    transition: none;
-  }
-  .summary-source-option:hover:not(:disabled),
-  .summary-transfer-button:hover:not(:disabled),
-  .summary-transfer-button:last-child:hover:not(:disabled),
-  .summary-sources-save:hover:not(:disabled) {
-    transform: none;
-  }
-}
 @media (max-width: 900px) {
   .summary-transfer {
     grid-template-columns: 1fr;
     gap: 10px;
   }
-  .summary-transfer-rail {
-    display: none;
-  }
   .summary-transfer-actions {
-    position: static;
     display: flex;
-    justify-content: center;
-    transform: none;
-    order: 2;
   }
-  .summary-transfer-button:first-child,
-  .summary-transfer-button:last-child {
-    transform: none;
+  .summary-source-list {
+    min-height: 70px;
   }
   .summary-transfer-button:first-child svg {
     transform: rotate(90deg);
   }
   .summary-transfer-button:last-child svg {
     transform: rotate(-90deg);
-  }
-  .summary-source-column.included {
-    order: 3;
-  }
-}
-@media (max-width: 720px) {
-  .interface-document {
-    padding: 22px 17px 34px;
-  }
-  .interface-document-header {
-    display: block;
-  }
-  .interface-document-header h3 {
-    font-size: 24px;
-  }
-  .effective-language {
-    margin-top: 18px;
-  }
-  .summary-sources-panel {
-    margin-top: 20px;
-    padding: 15px;
-  }
-  .summary-sources-panel > header {
-    align-items: start;
-  }
-  .summary-sources-panel > header h4 {
-    font-size: 15px;
-  }
-  .summary-source-list {
-    min-height: 150px;
   }
   .summary-sources-footer {
     align-items: stretch;

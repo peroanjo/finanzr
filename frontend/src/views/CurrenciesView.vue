@@ -10,6 +10,10 @@ import type {
   FxRateItem,
   FxRatePayload,
 } from "../types/api";
+import { registerMessages } from "../i18n";
+import { currenciesMessages } from "../i18n/currenciesMessages";
+
+registerMessages(currenciesMessages);
 
 const { t, d, locale } = useI18n();
 
@@ -881,16 +885,12 @@ onMounted(async () => {
   padding: 8px 48px 56px;
 }
 .currencies-page {
-  --currency-accent: #3e82d8;
   --fz-accent: var(--currency-accent);
   --fz-accent-soft: color-mix(
     in srgb,
     var(--currency-accent) 12%,
     var(--fz-surface)
   );
-}
-:global(.app-shell[data-theme="dark"]) .currencies-page {
-  --currency-accent: #74a9f5;
 }
 
 .crypto-top-grid {
