@@ -10,6 +10,10 @@ import type {
   FxRateItem,
   FxRatePayload,
 } from "../types/api";
+import { registerMessages } from "../i18n";
+import { currenciesMessages } from "../i18n/currenciesMessages";
+
+registerMessages(currenciesMessages);
 
 const { t, d, locale } = useI18n();
 

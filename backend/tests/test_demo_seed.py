@@ -44,12 +44,22 @@ def test_seed_demo_data_is_idempotent_and_serves_representative_sections() -> No
     assert login.status_code == 200
     assert login.json()["role"] == "demo"
     assert len(client.get("/api/savings/accounts").json()) == 3
+    demo_workspace = Workspace.objects.get(slug="demo")
     investment_accounts = client.get("/api/investments/accounts").json()
     assert len(investment_accounts) == 3
-    assert all(
-        set(item) == {"id", "name", "platform", "type", "currency"} and UUID(item["id"])
-        for item in investment_accounts
-    )
+    for item in investment_accounts:
+        assert set(item) == {
+            "id",
+            "name",
+            "platform",
+            "type",
+            "currency",
+            "workspace_id",
+            "workspace_name",
+        }
+        assert UUID(item["id"])
+        assert UUID(item["workspace_id"]) == demo_workspace.pk
+        assert item["workspace_name"] == demo_workspace.name
     investment_history = client.get("/api/investments/history").json()
     assert investment_history
     assert all(

@@ -4,6 +4,9 @@ Finanzr is a self-hosted application intended for one household or a small
 team. The public application uses Vue for the frontend, Django REST Framework
 for the API and PostgreSQL for operational data.
 
+The [technical audit](optimization/01-baseline.md) records the performance baseline,
+current bottlenecks, proposed architecture and staged optimization plan.
+
 ## Runtime components
 
 ```text
@@ -42,6 +45,9 @@ modules. There is no aggregate `views.py` or compatibility export facade.
   catalogue identities; `market_views.py` handles prices, charts and splits.
 - `analysis_views.py`, `performance_views.py` and `overview_views.py` own position
   analysis, historical investment performance and consolidated overview routes.
+  The overview screen reads `GET /api/overview` for `summary` and `history`
+  from one calculation. The separate `/api/summary` and `/api/net-worth-history`
+  contracts remain available. Projects load independently through `/api/real-estate`.
   Manual portfolio, real estate and budget routes have their own view modules.
 - Domain query modules provide data shared by endpoints and exports. They do not
   import view modules. Projection modules translate between stored records,

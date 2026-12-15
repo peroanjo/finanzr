@@ -9,6 +9,12 @@ import MonthlyVariationChart, {
 } from "../components/MonthlyVariationChart.vue";
 import NavIcon from "../components/NavIcon.vue";
 import type { InvestmentAccount, InvestmentSnapshot } from "../types/api";
+import { registerMessages } from "../i18n";
+import { balanceChartMessages } from "../i18n/balanceChartMessages";
+import { investmentBalancesMessages } from "../i18n/investmentBalancesMessages";
+
+registerMessages(investmentBalancesMessages);
+registerMessages(balanceChartMessages);
 
 type Range = "6m" | "12m" | "24m" | "all";
 

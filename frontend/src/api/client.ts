@@ -10,6 +10,15 @@ function contextChanged() {
   return error;
 }
 
+export function isWorkspaceContextChangedError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    error.name === "WorkspaceContextChangedError"
+  );
+}
+
 export function setWorkspaceContext(id: string | null) {
   if (id === workspaceId) return;
   workspaceId = id;
@@ -64,35 +73,40 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   if (!["GET", "HEAD", "OPTIONS"].includes(method))
     headers.set("X-CSRFToken", await csrf());
-  if (scoped && generation !== workspaceGeneration) throw contextChanged();
+  const isContextChanged = () => scoped && generation !== workspaceGeneration;
+  if (isContextChanged()) throw contextChanged();
   const controller = new AbortController();
   if (scoped) pending.add(controller);
-  let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
+    const response = await fetch(`/api${path}`, {
       ...init,
       headers,
       credentials: "same-origin",
       signal: init.signal ?? controller.signal,
     });
+    if (isContextChanged()) throw contextChanged();
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      if (isContextChanged()) throw contextChanged();
+      throw new Error(
+        errorText(body?.message) ||
+          errorText(body?.error) ||
+          errorText(body?.detail) ||
+          `HTTP error ${response.status}`,
+      );
+    }
+    if (response.status === 204) return undefined as T;
+    const data = await response.json();
+    if (isContextChanged()) throw contextChanged();
+    if (typeof data.csrfToken === "string") csrfToken = data.csrfToken;
+    return data;
+  } catch (error) {
+    if (isWorkspaceContextChangedError(error)) throw error;
+    if (isContextChanged()) throw contextChanged();
+    throw error;
   } finally {
     pending.delete(controller);
   }
-  if (scoped && generation !== workspaceGeneration) throw contextChanged();
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(
-      errorText(body?.message) ||
-        errorText(body?.error) ||
-        errorText(body?.detail) ||
-        `HTTP error ${response.status}`,
-    );
-  }
-  if (response.status === 204) return undefined as T;
-  const data = await response.json();
-  if (scoped && generation !== workspaceGeneration) throw contextChanged();
-  if (typeof data.csrfToken === "string") csrfToken = data.csrfToken;
-  return data;
 }
 
 export const json = (method: string, body: unknown): RequestInit => ({

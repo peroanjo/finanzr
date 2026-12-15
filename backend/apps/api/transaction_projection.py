@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
+from datetime import date
+from decimal import Decimal
+from typing import Any, NamedTuple
+from uuid import UUID
 
 from apps.api.projection import identifier, number, provider_name
 from apps.market_data.fx import CurrencyConversionError, normalize_currency
@@ -8,37 +11,88 @@ from apps.market_data.models import Instrument, InstrumentIdentifier
 from apps.transactions.models import Transaction
 
 
-def _calculation_operation_label(item: Transaction) -> str:
-    """Translate canonical operation types to labels expected by calculations.
+class CalculationTransaction(NamedTuple):
+    """Fields selected by the private transaction calculation query."""
 
-    ``provider_operation_type`` is provenance only.  Imported providers may
-    use arbitrary labels, so it must never decide whether a row contributes to
-    a position or cash-flow calculation.
-    """
-    if item.instrument.kind == Instrument.Kind.FUND:
-        labels: dict[str, str] = {
-            Transaction.OperationType.BUY: "SUSCRIPCION",
-            Transaction.OperationType.SELL: "REEMBOLSO",
-            Transaction.OperationType.TRANSFER_IN: "SUSCR.POR TRASPASO I",
-            Transaction.OperationType.TRANSFER_OUT: "REEMB.POR TRASPASO I",
-        }
-    else:
-        labels = {
-            Transaction.OperationType.BUY: "Compra",
-            Transaction.OperationType.SELL: "Venta",
-        }
-    return labels.get(item.operation_type, item.operation_type)
+    id: UUID
+    account_id: UUID
+    instrument_id: UUID
+    trade_date: date
+    settlement_date: date | None
+    operation_type: str
+    quantity: Decimal
+    net_amount: Decimal
+    unit_price: Decimal | None
+    fee: Decimal
+    currency: str
+    base_currency: str
+    base_net_amount: Decimal | None
+    base_unit_price: Decimal | None
+    base_fee: Decimal | None
+    fx_rate_to_base: Decimal | None
+    fx_rate_date: date | None
+    fx_source: str
+    market: str
+    is_saveback: bool
+    raw_metadata: dict[str, Any]
+    account__name: str
+    account__provider__name: str | None
+    account__provider_label: str
+
+
+_FUND_OPERATION_LABELS = {
+    Transaction.OperationType.BUY.value: "SUSCRIPCION",
+    Transaction.OperationType.SELL.value: "REEMBOLSO",
+    Transaction.OperationType.TRANSFER_IN.value: "SUSCR.POR TRASPASO I",
+    Transaction.OperationType.TRANSFER_OUT.value: "REEMB.POR TRASPASO I",
+}
+_POSITION_OPERATION_LABELS = {
+    Transaction.OperationType.BUY.value: "Compra",
+    Transaction.OperationType.SELL.value: "Venta",
+}
+
+
+def calculation_operation_label(kind: str, operation_type: str) -> str:
+    """Map canonical operations to calculation labels, independent of provider labels."""
+    labels = _FUND_OPERATION_LABELS if kind == Instrument.Kind.FUND else _POSITION_OPERATION_LABELS
+    return labels.get(operation_type, operation_type)
+
+
+def _calculation_operation_label(item: Transaction) -> str:
+    return calculation_operation_label(item.instrument.kind, item.operation_type)
+
+
+def calculation_identifier_scheme(kind: str) -> str:
+    if kind == Instrument.Kind.CRYPTO:
+        return InstrumentIdentifier.Scheme.CRYPTO_SYMBOL
+    return InstrumentIdentifier.Scheme.ISIN
 
 
 def _transaction_calculation_row(item: Transaction) -> dict[str, Any]:
     """Build the legacy-shaped record consumed by pure calculation modules."""
     instrument = item.instrument
-    is_crypto = instrument.kind == Instrument.Kind.CRYPTO
-    is_fund = instrument.kind == Instrument.Kind.FUND
-    scheme = (
-        InstrumentIdentifier.Scheme.CRYPTO_SYMBOL if is_crypto else InstrumentIdentifier.Scheme.ISIN
+    return calculation_row(
+        item,
+        kind=instrument.kind,
+        identity=identifier(instrument, calculation_identifier_scheme(instrument.kind)),
+        instrument_name=instrument.name,
+        account_name=item.account.name,
+        platform=provider_name(item.account),
     )
-    operation = _calculation_operation_label(item)
+
+
+def calculation_row(
+    item: CalculationTransaction | Transaction,
+    *,
+    kind: str,
+    identity: str,
+    instrument_name: str,
+    account_name: str,
+    platform: str,
+) -> dict[str, Any]:
+    is_crypto = kind == Instrument.Kind.CRYPTO
+    is_fund = kind == Instrument.Kind.FUND
+    operation = calculation_operation_label(kind, item.operation_type)
     try:
         quote_currency = normalize_currency(item.currency)
         base_currency = normalize_currency(item.base_currency or item.currency)
@@ -61,8 +115,8 @@ def _transaction_calculation_row(item: Transaction) -> dict[str, Any]:
         "titulos": number(item.quantity),
         "importe_neto": number(item.net_amount),
         "cuenta_id": str(item.account_id),
-        "cuenta_nombre": item.account.name,
-        "plataforma": provider_name(item.account),
+        "cuenta_nombre": account_name,
+        "plataforma": platform,
         "tipo_operacion": operation,
         "moneda": item.currency,
         "moneda_base": item.base_currency,
@@ -82,16 +136,16 @@ def _transaction_calculation_row(item: Transaction) -> dict[str, Any]:
         row.update(
             fecha_liquidacion=item.settlement_date.isoformat() if item.settlement_date else "",
             mercado=item.market,
-            isin=identifier(instrument, scheme),
-            nombre_fondo=item.raw_metadata.get("legacy_name", instrument.name),
+            isin=identity,
+            nombre_fondo=item.raw_metadata.get("legacy_name", instrument_name),
             divisa=item.currency,
             precio_neto=number(item.unit_price),
             precio_base=None if base_unit_price is None else number(base_unit_price),
         )
     else:
         row.update(
-            **{("symbol" if is_crypto else "isin"): identifier(instrument, scheme)},
-            nombre_activo=item.raw_metadata.get("legacy_name", instrument.name),
+            **{("symbol" if is_crypto else "isin"): identity},
+            nombre_activo=item.raw_metadata.get("legacy_name", instrument_name),
             precio_compra=number(item.unit_price),
             precio_base=None if base_unit_price is None else number(base_unit_price),
             comision=number(item.fee),
@@ -99,6 +153,34 @@ def _transaction_calculation_row(item: Transaction) -> dict[str, Any]:
         )
         if not is_crypto:
             row["es_saveback"] = item.is_saveback
+    return row
+
+
+def history_calculation_row(
+    *,
+    kind: str,
+    identity: str,
+    trade_date: date,
+    settlement_date: date | None,
+    operation_type: str,
+    quantity: Decimal,
+    net_amount: Decimal,
+    base_amount: float,
+    unit_price: Decimal | None,
+) -> dict[str, Any]:
+    """Project the fields consumed by monthly valuation and stock splits."""
+    row = {
+        ("symbol" if kind == Instrument.Kind.CRYPTO else "isin"): identity,
+        "fecha_operacion": trade_date.isoformat(),
+        "tipo_operacion": calculation_operation_label(kind, operation_type),
+        "titulos": number(quantity),
+        "importe_neto": number(net_amount),
+        "importe_base": base_amount,
+    }
+    if kind == Instrument.Kind.FUND:
+        row["fecha_liquidacion"] = settlement_date.isoformat() if settlement_date else ""
+    if kind == Instrument.Kind.STOCK:
+        row["precio_compra"] = number(unit_price)
     return row
 
 

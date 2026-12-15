@@ -4,7 +4,10 @@ import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useSessionStore } from "../stores/session";
 import { buildLabel } from "../buildInfo";
-import { useLocalePreference } from "../i18n";
+import { registerMessages, useLocalePreference } from "../i18n";
+import { loginMessages } from "../i18n/loginMessages";
+
+registerMessages(loginMessages);
 
 const email = ref("");
 const password = ref("");

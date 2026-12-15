@@ -8,6 +8,12 @@ from apps.api.overview_queries import _overview_calculation
 
 
 @api_view(["GET"])
+def overview(request: Request) -> Response:
+    summary_payload, history = _overview_calculation(request)
+    return Response({"summary": summary_payload, "history": history})
+
+
+@api_view(["GET"])
 def summary(request: Request) -> Response:
     summary_payload, _history = _overview_calculation(request)
     return Response(summary_payload)

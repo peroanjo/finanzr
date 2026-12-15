@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { useI18n } from "vue-i18n";
+import { hasAccountImporter } from "../../composables/useImporterCatalog";
 import ImportStatementDialog from "../ImportStatementDialog.vue";
 import type { ImportStatementDialogHandle } from "../ImportStatementDialog.vue";
+import ImporterCatalogStatus from "./ImporterCatalogStatus.vue";
 
 export interface InvestmentAccountBarLabels {
   portfolioView: string;
@@ -23,12 +26,14 @@ export interface InvestmentImportConfig {
   fileHint: string;
 }
 
-defineProps<{
-  accounts: Array<{ id: string; name: string }>;
+const props = defineProps<{
+  accounts: Array<{ id: string; name: string; importer_slug?: string | null }>;
   selectedAccount: string;
   selectedAccountLabel: string;
   labels: InvestmentAccountBarLabels;
   importConfig: InvestmentImportConfig | null;
+  importerCatalogLoading?: boolean;
+  importerCatalogError?: string;
 }>();
 
 const emit = defineEmits<{
@@ -36,9 +41,17 @@ const emit = defineEmits<{
   "open-account-dialog": [];
   "open-account-editor": [];
   imported: [];
+  "retry-importers": [];
 }>();
 
+const { t } = useI18n();
 const importDialog = ref<ImportStatementDialogHandle>();
+const accountHasImporter = computed(() =>
+  hasAccountImporter(
+    props.accounts.find((item) => String(item.id) === props.selectedAccount) ??
+      null,
+  ),
+);
 
 function changeAccount(event: Event) {
   emit("change-account", (event.target as HTMLSelectElement).value);
@@ -77,6 +90,15 @@ function changeAccount(event: Event) {
       <button v-if="importConfig" type="button" @click="importDialog?.open()">
         {{ labels.importStatement }}
       </button>
+      <button
+        v-else-if="accountHasImporter && importerCatalogLoading"
+        type="button"
+        class="import-catalog-loading"
+        disabled
+        aria-busy="true"
+      >
+        {{ t("shared.importerCatalog.loadingAction") }}
+      </button>
       <ImportStatementDialog
         v-if="importConfig"
         ref="importDialog"
@@ -101,6 +123,13 @@ function changeAccount(event: Event) {
         <span aria-hidden="true">+</span> {{ labels.add }}
       </button>
     </div>
+    <ImporterCatalogStatus
+      v-if="accountHasImporter && !importConfig"
+      variant="bar"
+      :loading="importerCatalogLoading"
+      :error="importerCatalogError"
+      @retry="emit('retry-importers')"
+    />
   </div>
 </template>
 
@@ -119,9 +148,10 @@ function changeAccount(event: Event) {
   margin-bottom: 18px;
   padding: 11px 12px 11px 14px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 12px 18px;
   border: 1px solid var(--fz-line);
   border-radius: 16px;
   background:
@@ -192,6 +222,10 @@ function changeAccount(event: Event) {
   margin-right: 3px;
   color: var(--fz-accent);
   font-size: 13px;
+}
+.fund-account-actions .import-catalog-loading {
+  opacity: 0.65;
+  cursor: wait;
 }
 :deep(.import-compact) {
   margin: 0;

@@ -119,9 +119,12 @@ def visible_market_rows[Row: (StockSplit, WorkspaceMarketPriceOverride)](
 ) -> QuerySet[Row]:
     """Apply each visible instrument's canonical market context exactly once."""
     current = workspace(request)
+    # Clear Account.Meta.ordering so SELECT DISTINCT does not include Account.name
+    # and repeat the same instrument_id once per differently named account.
     ids = list(
         visible_accounts(request)
         .filter(transactions__isnull=False)
+        .order_by()
         .values_list("transactions__instrument_id", flat=True)
         .distinct()
     )

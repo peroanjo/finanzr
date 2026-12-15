@@ -23,8 +23,12 @@ import SettingsLanguagePanel from "../components/settings/SettingsLanguagePanel.
 import SettingsSummarySourcesPanel from "../components/settings/SettingsSummarySourcesPanel.vue";
 import { useSessionStore } from "../stores/session";
 import { useLocalePreference, registerMessages } from "../i18n";
+import { overviewSourcesMessages } from "../i18n/overviewSourcesMessages";
+import { settingsMessages } from "../i18n/settingsMessages";
 import { versionMessages } from "../i18n/versionMessages";
 
+registerMessages(settingsMessages);
+registerMessages(overviewSourcesMessages);
 registerMessages(versionMessages);
 registerMessages(workspaceMessages);
 

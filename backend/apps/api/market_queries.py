@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils.translation import gettext as _
 from rest_framework.request import Request
 
@@ -37,18 +38,30 @@ def _selected_market_prices(
 ) -> tuple[Workspace, list[MarketPrice | WorkspaceMarketPriceOverride]]:
     current_workspace = workspace(request)
     instruments = workspace_instruments(request, kind)
+    latest_provider_price_id = Subquery(
+        MarketPrice.objects.filter(
+            instrument_id=OuterRef("pk"),
+            granularity=MarketPrice.Granularity.SPOT,
+        )
+        .order_by("-quoted_at", "-created_at")
+        .values("pk")[:1]
+    )
+    visible_instrument_ids = instruments.order_by().values("pk")
+    latest_provider_price_ids = (
+        Instrument.objects.filter(pk__in=visible_instrument_ids)
+        .order_by()
+        .annotate(latest_price_id=latest_provider_price_id)
+        .values("latest_price_id")
+    )
     queryset = (
         MarketPrice.objects.select_related("instrument")
         .prefetch_related("instrument__identifiers")
-        .filter(
-            instrument__in=instruments,
-            granularity=MarketPrice.Granularity.SPOT,
-        )
-        .order_by("instrument_id", "-quoted_at", "-created_at")
+        .filter(pk__in=latest_provider_price_ids)
+        .order_by("instrument_id")
     )
-    latest_by_instrument: dict[Any, MarketPrice] = {}
-    for provider_price in queryset:
-        latest_by_instrument.setdefault(provider_price.instrument_id, provider_price)
+    selected: dict[Any, MarketPrice | WorkspaceMarketPriceOverride] = {
+        provider_price.instrument_id: provider_price for provider_price in queryset
+    }
     overrides = (
         visible_market_rows(request, WorkspaceMarketPriceOverride)
         .select_related("instrument")
@@ -57,7 +70,6 @@ def _selected_market_prices(
             instrument__in=instruments,
         )
     )
-    selected: dict[Any, MarketPrice | WorkspaceMarketPriceOverride] = dict(latest_by_instrument)
     for override in overrides:
         existing = selected.get(override.instrument_id)
         if existing is None or override.quoted_at >= existing.quoted_at:

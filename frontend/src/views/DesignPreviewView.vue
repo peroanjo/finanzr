@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
+import { registerMessages } from "../i18n";
+import { designPreviewMessages } from "../i18n/designPreviewMessages";
+
+registerMessages(designPreviewMessages);
 
 type Theme = "light" | "dark";
 

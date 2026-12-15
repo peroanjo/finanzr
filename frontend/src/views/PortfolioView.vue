@@ -10,6 +10,12 @@ import type {
   PortfolioAnalysisItem,
   PortfolioAnalysisResponse,
 } from "../types/api";
+import { registerMessages } from "../i18n";
+import { balanceChartMessages } from "../i18n/balanceChartMessages";
+import { portfolioMessages } from "../i18n/portfolioMessages";
+
+registerMessages(portfolioMessages);
+registerMessages(balanceChartMessages);
 
 type Grouping = "asset" | "class" | "subtype" | "account" | "platform";
 type Sort = "value" | "name" | "weight";
