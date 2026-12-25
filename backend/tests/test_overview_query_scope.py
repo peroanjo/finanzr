@@ -382,7 +382,8 @@ def test_overview_isolates_market_scope_across_workspace_switches_and_revoked_sh
         _assert_overview_total(env.client_a, expected)
 
     _assert_overview_total(env.client_b, 600.0)
-    assert env.client_a.delete(f"/api/workspaces/shares/{share.pk}").status_code == 204
+    revoked = env.client_a.delete(f"/api/workspaces/shares/{share.pk}")
+    assert revoked.status_code == 204
     _assert_overview_total(env.client_b, 0.0)
 
 

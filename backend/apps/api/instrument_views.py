@@ -54,11 +54,11 @@ def create_instrument(request: Request, kind: str) -> Response:
     try:
         item = services.create_instrument(workspace(request), kind, data)
     except services.SharedCatalogConflict as exc:
-        return Response({"error": str(exc)}, status=409)
+        return Response({"error": exc.public_message}, status=409)
     except InstrumentIdentifierError as exc:
         return Response(serializers.ValidationError(exc.detail).detail, status=400)
     except (services.CatalogWriteError, CurrencyConversionError) as exc:
-        return Response({"error": str(exc)}, status=400)
+        return Response({"error": exc.public_message}, status=400)
     return Response(instrument_row(item), status=201)
 
 
@@ -99,11 +99,11 @@ def update_instrument(request: Request, instrument_id: UUID, kind: str) -> Respo
     try:
         item = services.update_instrument(current_workspace, item, data)
     except services.SharedCatalogConflict as exc:
-        return Response({"error": str(exc)}, status=409)
+        return Response({"error": exc.public_message}, status=409)
     except InstrumentIdentifierError as exc:
         return Response(serializers.ValidationError(exc.detail).detail, status=400)
     except (services.CatalogWriteError, CurrencyConversionError) as exc:
-        return Response({"error": str(exc)}, status=400)
+        return Response({"error": exc.public_message}, status=400)
     return Response(instrument_row(item))
 
 

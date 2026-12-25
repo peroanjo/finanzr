@@ -25,6 +25,10 @@ __all__ = ["MarketDataError"]
 class CurrencyConversionError(ValueError):
     """Raised when a transaction cannot be converted reproducibly."""
 
+    def __init__(self, message: object) -> None:
+        self.public_message = str(message)
+        super().__init__(self.public_message)
+
 
 @dataclass(frozen=True)
 class FxConversion:

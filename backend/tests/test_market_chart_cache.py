@@ -516,13 +516,12 @@ def test_intraday_chart_uses_short_ttl_cache_and_coalesces_concurrent_requests(
     crypto = _create_instrument(
         ws, kind=Instrument.Kind.CRYPTO, identity="SYNTHETH", ticker="SYNTHETH-EUR", currency="EUR"
     )
-    calls = 0
+    calls = {"count": 0}
     barrier = threading.Event()
     entered = threading.Event()
 
     def slow_chart(*_args: Any, **_kwargs: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        nonlocal calls
-        calls += 1
+        calls["count"] += 1
         entered.set()
         barrier.wait(timeout=2)
         return (
@@ -564,14 +563,14 @@ def test_intraday_chart_uses_short_ttl_cache_and_coalesces_concurrent_requests(
     t2.join(timeout=2)
 
     assert len(results) == 2
-    assert calls == 1
+    assert calls["count"] == 1
 
     # Subsequent HTTP call hits intraday memory cache (still 0 extra calls)
     monkeypatch.setattr(market_views, "yahoo_chart", slow_chart)
     resp = client.get(f"/api/crypto-chart/{crypto.pk}?range=1m&interval=1h")
     assert resp.status_code == 200
     assert resp.json()["data"][0]["close"] == 2500.0
-    assert calls == 1
+    assert calls["count"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -630,22 +629,20 @@ def test_performance_deduplicates_fx_and_serves_warm_from_db_with_shared_owner_f
             ]
         )
 
-    chart_calls = 0
+    chart_calls = {"count": 0}
 
     def fake_chart(*_args: Any, **_kwargs: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        nonlocal chart_calls
-        chart_calls += 1
+        chart_calls["count"] += 1
         return (
             {"currency": "USD"},
             [{"fecha": d.isoformat(), "precio": 100.0, "close": 100.0} for d in days],
         )
 
-    fx_calls = 0
+    fx_calls = {"count": 0}
     real_rates = fx.rates_to_base
 
     def tracked_rates(*args: Any, **kwargs: Any) -> dict[date, fx.FxConversion]:
-        nonlocal fx_calls
-        fx_calls += 1
+        fx_calls["count"] += 1
         return real_rates(*args, **kwargs)
 
     monkeypatch.setattr(performance_views, "yahoo_chart", fake_chart)
@@ -653,15 +650,15 @@ def test_performance_deduplicates_fx_and_serves_warm_from_db_with_shared_owner_f
 
     cold = client.get("/api/investment-performance/stock?account_id=all&range=1y")
     assert cold.status_code == 200
-    assert chart_calls == 3
+    assert chart_calls["count"] == 3
     # 3 USD instruments share 1 deduplicated FX call!
-    assert fx_calls == 1
+    assert fx_calls["count"] == 1
     # 3 stocks * 100 USD * 0.80 (owner override) = 240.0 EUR
     assert cold.json()["data"][-1]["value"] == 240.0
 
     warm = client.get("/api/investment-performance/stock?account_id=all&range=1y")
     assert warm.status_code == 200
-    assert chart_calls == 3  # 0 new Yahoo calls!
+    assert chart_calls["count"] == 3  # 0 new Yahoo calls!
     assert warm.json() == cold.json()
 
 

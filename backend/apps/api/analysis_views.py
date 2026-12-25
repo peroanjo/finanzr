@@ -28,7 +28,7 @@ def analysis(request: Request, kind: str) -> Response:
             )
         )
     except CurrencyConversionError as exc:
-        return Response({"error": str(exc)}, status=502)
+        return Response({"error": exc.public_message}, status=502)
 
 
 @api_view(["GET"])
@@ -58,4 +58,4 @@ def portfolio_analysis(request: Request) -> Response:
             )
         )
     except CurrencyConversionError as exc:
-        return Response({"error": str(exc)}, status=502)
+        return Response({"error": exc.public_message}, status=502)

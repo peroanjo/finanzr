@@ -221,8 +221,11 @@ def test_price_endpoint_empty_without_spot_and_tracker_disconnects(
         response = client.get("/api/stock-prices")
     assert response.status_code == 200 and response.json() == [] and normal_mat == []
 
-    with pytest.raises(RuntimeError), track_market_prices() as failed_mat:
+    def _raise_synthetic_failure() -> None:
         raise RuntimeError("synthetic failure")
+
+    with pytest.raises(RuntimeError), track_market_prices() as failed_mat:
+        _raise_synthetic_failure()
     assert MarketPrice.objects.first() is not None and normal_mat == [] and failed_mat == []
 
 

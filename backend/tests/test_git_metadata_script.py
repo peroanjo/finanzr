@@ -16,15 +16,12 @@ def metadata(checkout: Path, **overrides: str) -> list[str]:
         if key not in {"FINANZR_GIT_COMMIT", "FINANZR_GIT_BRANCH"}
     }
     environment.update(overrides)
+    shell_command = (
+        '. "$1"; finanzr_load_git_metadata; '
+        'printf "%s\\n%s\\n" "$FINANZR_GIT_BRANCH" "$FINANZR_GIT_COMMIT"'
+    )
     return subprocess.check_output(
-        [
-            "sh",
-            "-c",
-            '. "$1"; finanzr_load_git_metadata; '
-            'printf "%s\\n%s\\n" "$FINANZR_GIT_BRANCH" "$FINANZR_GIT_COMMIT"',
-            "metadata",
-            str(SCRIPT),
-        ],
+        ["sh", "-c", shell_command, "metadata", str(SCRIPT)],
         cwd=checkout,
         env=environment,
         text=True,
@@ -55,11 +52,9 @@ def checkout(tmp_path: Path) -> Path:
 
 def test_script_detects_branch_and_full_commit(checkout: Path) -> None:
     branch, revision = metadata(checkout)
+    head_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True)
     assert branch == "dev"
-    assert (
-        revision
-        == subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
-    )
+    assert revision == head_commit.strip()
 
 
 def test_detached_build_preserves_explicit_branch(checkout: Path) -> None:

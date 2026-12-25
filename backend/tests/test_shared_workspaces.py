@@ -168,9 +168,12 @@ def test_shared_edit_updates_canonical_record_and_never_duplicates(context: dict
     )
     c["account"].refresh_from_db()
     assert c["account"].name == "One original"
-    assert c["cb"].delete(f"/api/savings/accounts/{c['account'].pk}").status_code == 403
-    assert c["cb"].delete(f"/api/workspaces/shares/{share['id']}").status_code == 403
-    assert c["ca"].delete(f"/api/workspaces/shares/{share['id']}").status_code == 204
+    delete_account = c["cb"].delete(f"/api/savings/accounts/{c['account'].pk}")
+    assert delete_account.status_code == 403
+    delete_share_forbidden = c["cb"].delete(f"/api/workspaces/shares/{share['id']}")
+    assert delete_share_forbidden.status_code == 403
+    delete_share = c["ca"].delete(f"/api/workspaces/shares/{share['id']}")
+    assert delete_share.status_code == 204
     assert c["cb"].get("/api/savings/accounts").json() == []
     assert AccountSnapshot.objects.filter(account=c["account"]).count() == 1
 
@@ -305,7 +308,8 @@ def test_manual_and_real_estate_shares_edit_original_values(context: dict[str, A
     )
     asset.refresh_from_db()
     assert asset.value == 350
-    assert c["cb"].delete(f"/api/portfolio/{asset.pk}").status_code == 403
+    delete_asset = c["cb"].delete(f"/api/portfolio/{asset.pk}")
+    assert delete_asset.status_code == 403
     assert c["cb"].get("/api/real-estate").json()[0]["id"] == str(property.pk)
     assert (
         c["cb"]
@@ -361,7 +365,8 @@ def test_member_management_retains_last_owner_and_revokes_access(context: dict[s
     select(c["ca"], c["common"])
     ma = c["a"].memberships.get(workspace=c["common"])
     mb = c["b"].memberships.get(workspace=c["common"])
-    assert c["ca"].delete(f"/api/workspaces/members/{ma.pk}").status_code == 409
+    delete_last_owner = c["ca"].delete(f"/api/workspaces/members/{ma.pk}")
+    assert delete_last_owner.status_code == 409
     assert (
         c["cb"]
         .patch(f"/api/workspaces/members/{ma.pk}", {"role": "viewer"}, format="json")
@@ -374,7 +379,8 @@ def test_member_management_retains_last_owner_and_revokes_access(context: dict[s
         .status_code
         == 200
     )
-    assert c["ca"].delete(f"/api/workspaces/members/{ma.pk}").status_code == 200
+    delete_owner = c["ca"].delete(f"/api/workspaces/members/{ma.pk}")
+    assert delete_owner.status_code == 200
     assert (
         c["ca"]
         .put("/api/workspaces/current", {"workspace_id": str(c["common"].pk)}, format="json")
@@ -441,14 +447,17 @@ def test_traded_shares_preserve_positions_quotes_splits_and_private_isolation(
         == c["ca"].get(f"/api/stock-analysis?account_id={account.pk}").json()
     )
     assert c["cb"].get("/api/stock-splits").json()[0]["id"] == str(split.pk)
-    assert c["cb"].delete(f"/api/stock-splits/{split.pk}").status_code == 403
+    delete_split = c["cb"].delete(f"/api/stock-splits/{split.pk}")
+    assert delete_split.status_code == 403
     assert (
         c["cb"].put(f"/api/stock-prices/{instrument.pk}", {"close": 99}, format="json").status_code
         == 403
     )
     hidden_order = hidden.transactions.get()
-    assert c["cb"].delete(f"/api/stock-orders/{hidden_order.pk}").status_code == 404
-    assert c["cb"].delete(f"/api/stock-orders/{orders[0]['id']}").status_code == 200
+    delete_hidden = c["cb"].delete(f"/api/stock-orders/{hidden_order.pk}")
+    assert delete_hidden.status_code == 404
+    delete_order = c["cb"].delete(f"/api/stock-orders/{orders[0]['id']}")
+    assert delete_order.status_code == 200
     assert Transaction.objects.filter(account=hidden).count() == 1
 
 
@@ -475,7 +484,8 @@ def test_archiving_shared_space_preserves_original_and_prevents_selection(
     c = context
     grant(c)
     select(c["ca"], c["common"])
-    assert c["ca"].delete("/api/workspaces/settings").status_code == 200
+    archived = c["ca"].delete("/api/workspaces/settings")
+    assert archived.status_code == 200
     assert (
         c["cb"]
         .put("/api/workspaces/current", {"workspace_id": str(c["common"].pk)}, format="json")
@@ -620,7 +630,8 @@ def test_removed_member_cannot_access_shared_asset(
     grant(c, access="edit")
     select(c["ca"], c["common"])
     member = c["b"].memberships.get(workspace=c["common"])
-    assert c["ca"].delete(f"/api/workspaces/members/{member.pk}").status_code == 200
+    removed = c["ca"].delete(f"/api/workspaces/members/{member.pk}")
+    assert removed.status_code == 200
     assert c["cb"].get("/api/savings/accounts").json() == []
     assert (
         c["cb"]
@@ -654,7 +665,8 @@ def test_workspace_visibility_tracks_members_instead_of_workspace_type(
     assert accepted.status_code == 200
     assert visibility() is True
     member = c["b"].memberships.get(workspace_id=workspace_id)
-    assert c["ca"].delete(f"/api/workspaces/members/{member.pk}").status_code == 200
+    removed = c["ca"].delete(f"/api/workspaces/members/{member.pk}")
+    assert removed.status_code == 200
     assert visibility() is False
 
 

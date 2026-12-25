@@ -7,7 +7,7 @@ from django.db import IntegrityError, transaction
 from django.utils.translation import gettext as _
 
 from apps.accounts.models import Account
-from apps.market_data.fx import normalize_currency
+from apps.market_data.fx import CurrencyConversionError, normalize_currency
 from apps.market_data.models import Instrument
 from apps.transactions.currency import conversion_snapshot
 from apps.transactions.models import Transaction
@@ -61,6 +61,10 @@ def _is_transaction_external_id_conflict(error: IntegrityError) -> bool:
 
 class ManualTransactionError(ValueError):
     """A manual transaction violates a business rule."""
+
+    def __init__(self, message: object) -> None:
+        self.public_message = str(message)
+        super().__init__(self.public_message)
 
 
 class ProviderIDConflict(ManualTransactionError):
@@ -163,8 +167,10 @@ def save_manual_transaction(
             provided_source=str(data.get("fx_source") or "manual"),
             allow_pending=False,
         )
+    except CurrencyConversionError as exc:
+        raise ManualTransactionError(exc.public_message) from exc
     except ValueError as exc:
-        raise ManualTransactionError(str(exc)) from exc
+        raise ManualTransactionError(_("Invalid currency or conversion values")) from exc
     item.currency = currency
     item.base_currency = conversion["base_currency"]
     item.base_unit_price = conversion["base_unit_price"]

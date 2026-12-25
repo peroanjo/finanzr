@@ -52,16 +52,26 @@ def test_probe(api_context, monkeypatch, days):
     assert connection.vendor == "postgresql"
     client, user = api_context
     SummaryPreference.objects.create(
-        user=user, workspace=user.memberships.get().workspace,
+        user=user,
+        workspace=user.memberships.get().workspace,
         included_sources=list(SUMMARY_SOURCE_KEYS),
     )
     seeds = list(MarketPrice.objects.all())
     assert len(seeds) == 3
-    MarketPrice.objects.bulk_create([
-        MarketPrice(instrument_id=p.instrument_id, quoted_at=p.quoted_at-timedelta(days=i),
-                    granularity=p.granularity, close=p.close, currency=p.currency, source=p.source)
-        for p in seeds for i in range(1, days)
-    ])
+    MarketPrice.objects.bulk_create(
+        [
+            MarketPrice(
+                instrument_id=p.instrument_id,
+                quoted_at=p.quoted_at - timedelta(days=i),
+                granularity=p.granularity,
+                close=p.close,
+                currency=p.currency,
+                source=p.source,
+            )
+            for p in seeds
+            for i in range(1, days)
+        ]
+    )
     original = overview.market_scope
 
     def scoped(request, instrument_id):
@@ -90,7 +100,9 @@ def test_probe(api_context, monkeypatch, days):
                 start = perf_counter()
                 assert client.get(url).status_code == 200
                 elapsed.append((perf_counter() - start) * 1000)
-            print(days, url, resolver.__name__, len(queries), len(response.content), median(elapsed))
+            print(
+                days, url, resolver.__name__, len(queries), len(response.content), median(elapsed)
+            )
 ```
 
 ## Frontend de producción
