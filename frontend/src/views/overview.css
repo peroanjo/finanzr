@@ -1,0 +1,777 @@
+/* Dedicated stylesheet for the redesigned Overview page.
+   Scoped under .ov-shell to avoid colliding with legacy styles in style.css. */
+
+.ov-shell {
+  --ov-src-savings: #148a62;
+  --ov-src-manual-investments: #3b679e;
+  --ov-src-funds: #2e8b8b;
+  --ov-src-stocks: #c6822c;
+  --ov-src-crypto: #7a66b8;
+  --ov-src-crowdfunding: #b96b54;
+  --ov-src-manual-assets: #687882;
+
+  --ov-bar-savings: #148a62;
+  --ov-bar-outflow: #5e7794;
+  --ov-bar-interest: #c88a2e;
+  --ov-bar-pnl: #5a73c9;
+  --ov-bar-pnl-neg: #c95151;
+
+  width: min(100%, 1440px);
+  margin: 0 auto;
+  padding: 6px 48px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.app-shell[data-theme="dark"] .ov-shell {
+  --ov-src-savings: #4bd2a0;
+  --ov-src-manual-investments: #78a6df;
+  --ov-src-funds: #52bdbd;
+  --ov-src-stocks: #e5ad5e;
+  --ov-src-crypto: #a793e5;
+  --ov-src-crowdfunding: #e3947d;
+  --ov-src-manual-assets: #99a9b3;
+
+  --ov-bar-savings: #4bd2a0;
+  --ov-bar-outflow: #7a97b8;
+  --ov-bar-interest: #e5ad5e;
+  --ov-bar-pnl: #859be8;
+  --ov-bar-pnl-neg: #ff8585;
+}
+
+/* Loading & Error States */
+.ov-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ov-skeleton {
+  border-radius: 16px;
+  border: 1px solid var(--fz-line);
+  background: linear-gradient(
+    90deg,
+    var(--fz-surface) 0%,
+    var(--fz-surface-soft) 50%,
+    var(--fz-surface) 100%
+  );
+  background-size: 200% 100%;
+  animation: ov-shimmer 1.6s ease-in-out infinite;
+}
+
+.ov-skeleton-hero {
+  height: 410px;
+}
+
+.ov-skeleton-row {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 20px;
+}
+
+.ov-skeleton-card {
+  height: 340px;
+}
+
+@keyframes ov-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ov-error {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  border: 1px solid color-mix(in srgb, var(--fz-negative) 32%, var(--fz-line));
+  border-radius: 14px;
+  background: var(--fz-surface);
+}
+
+.ov-error-mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fz-negative) 12%, transparent);
+  color: var(--fz-negative);
+  font-weight: 700;
+}
+
+.ov-error strong {
+  display: block;
+  font-size: 14px;
+  color: var(--fz-ink);
+}
+
+.ov-error p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--fz-muted);
+}
+
+.ov-error button {
+  margin-left: auto;
+  padding: 9px 16px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ov-error button:hover {
+  border-color: var(--fz-accent);
+}
+
+/* Command Toolbar (Sources transparency + Global Period Selector) */
+.ov-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ov-sources-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ov-sources-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border: 1px solid var(--fz-line);
+  border-radius: 999px;
+  background: var(--fz-surface);
+  color: var(--fz-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.ov-sources-trigger:hover,
+.ov-sources-trigger[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--fz-ink) 26%, var(--fz-line));
+  color: var(--fz-ink);
+}
+
+.ov-sources-dots {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ov-sources-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid var(--fz-surface);
+  margin-left: -2px;
+}
+
+.ov-sources-dots i:first-child {
+  margin-left: 0;
+}
+
+.ov-sources-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 20;
+  width: min(340px, calc(100vw - 48px));
+  padding: 12px 14px;
+  border: 1px solid var(--fz-line);
+  border-radius: 12px;
+  background: var(--fz-surface);
+  box-shadow: 0 12px 32px rgba(15, 23, 18, 0.12);
+  color: var(--fz-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ov-period-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--fz-line);
+  border-radius: 10px;
+  background: var(--fz-surface-soft);
+}
+
+.ov-period-group button {
+  min-width: 44px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fz-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.ov-period-group button:hover:not(.active) {
+  color: var(--fz-ink);
+}
+
+.ov-period-group button.active {
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 1px 3px rgba(15, 23, 18, 0.08);
+}
+
+/* Zone 1: Editorial Net Worth Hero Card */
+.ov-hero {
+  border: 1px solid var(--fz-line);
+  border-radius: 16px;
+  background: var(--fz-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.03);
+  overflow: hidden;
+}
+
+.ov-hero-top {
+  padding: 26px 28px 10px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ov-hero-statement {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ov-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ov-hero-eyebrow h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fz-muted);
+  letter-spacing: -0.01em;
+}
+
+.ov-date-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-muted);
+  font-size: 11px;
+  font-weight: 600;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.ov-date-pill.is-scrubbing {
+  background: color-mix(in srgb, var(--fz-accent) 14%, transparent);
+  color: var(--fz-accent);
+}
+
+.ov-net-worth {
+  margin: 0;
+  font-size: clamp(34px, 4vw, 52px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-net-worth-frac {
+  font-size: 0.56em;
+  font-weight: 500;
+  color: var(--fz-muted);
+  letter-spacing: -0.02em;
+}
+
+.ov-delta-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.ov-delta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--fz-accent) 12%, transparent);
+  color: var(--fz-accent);
+}
+
+.ov-delta-badge.is-negative {
+  background: color-mix(in srgb, var(--fz-negative) 12%, transparent);
+  color: var(--fz-negative);
+}
+
+.ov-delta-badge.is-neutral {
+  background: var(--fz-surface-soft);
+  color: var(--fz-muted);
+}
+
+.ov-delta-context {
+  font-size: 12.5px;
+  color: var(--fz-muted);
+}
+
+.ov-delta-divider {
+  color: var(--fz-line);
+}
+
+.ov-delta-month {
+  font-size: 12.5px;
+  color: var(--fz-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-mode-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface-soft);
+}
+
+.ov-mode-toggle button {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.ov-mode-toggle button:hover:not(.active) {
+  color: var(--fz-ink);
+}
+
+.ov-mode-toggle button.active {
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.08);
+}
+
+.ov-hero-chart {
+  padding: 8px 28px 18px;
+}
+
+.ov-composition-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  color: var(--fz-muted);
+}
+
+.ov-composition-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ov-composition-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.ov-empty-chart {
+  min-height: 200px;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  gap: 6px;
+  padding: 24px;
+}
+
+.ov-empty-chart strong {
+  font-size: 14px;
+  color: var(--fz-ink);
+}
+
+.ov-empty-chart p {
+  margin: 0;
+  max-width: 340px;
+  font-size: 12.5px;
+  color: var(--fz-muted);
+  line-height: 1.5;
+}
+
+/* Integrated Period Attribution Rail */
+.ov-attribution-rail {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--fz-line);
+  background: color-mix(in srgb, var(--fz-surface-soft) 32%, var(--fz-surface));
+}
+
+.ov-attr-cell {
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-right: 1px solid var(--fz-line);
+  min-width: 0;
+}
+
+.ov-attr-cell:last-child {
+  border-right: 0;
+}
+
+.ov-attr-cell dt {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.ov-attr-value {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-attr-value.positive {
+  color: var(--fz-accent);
+}
+
+.ov-attr-value.negative {
+  color: var(--fz-negative);
+}
+
+.ov-attr-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--fz-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Zone 2: Analytical Workspace (Allocation + Monthly Pulse) */
+.ov-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+/* Monthly Pulse Card */
+.ov-pulse-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  padding: 24px 26px;
+  border: 1px solid var(--fz-line);
+  border-radius: 16px;
+  background: var(--fz-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.03);
+}
+
+.ov-pulse-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ov-pulse-heading h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--fz-ink);
+}
+
+.ov-pulse-month-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.ov-pulse-month-row h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fz-muted);
+  min-width: 112px;
+}
+
+.ov-stepper {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.ov-stepper button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--fz-line);
+  border-radius: 7px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.ov-stepper button:hover:not(:disabled) {
+  background: var(--fz-surface-soft);
+  border-color: color-mix(in srgb, var(--fz-ink) 25%, var(--fz-line));
+}
+
+.ov-stepper button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ov-pulse-total {
+  text-align: right;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--fz-ink);
+}
+
+.ov-pulse-total.positive {
+  color: var(--fz-accent);
+}
+
+.ov-pulse-total.negative {
+  color: var(--fz-negative);
+}
+
+.ov-pulse-total.muted {
+  color: var(--fz-muted);
+}
+
+/* Interactive series filter chips */
+.ov-series-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ov-series-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--fz-line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fz-surface-soft) 45%, var(--fz-surface));
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    opacity 0.15s ease;
+}
+
+.ov-series-chip:hover {
+  border-color: color-mix(in srgb, var(--fz-ink) 24%, var(--fz-line));
+}
+
+.ov-series-chip.is-off {
+  opacity: 0.48;
+  background: transparent;
+}
+
+.ov-series-chip-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.ov-series-chip-label i {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 2.5px;
+  background: var(--chip-color);
+}
+
+.ov-series-chip.is-off .ov-series-chip-label span {
+  text-decoration: line-through;
+}
+
+.ov-series-chip-value {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-pulse-plot {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 224px;
+}
+
+.ov-pulse-empty-selection {
+  min-height: 224px;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  border: 1px dashed var(--fz-line);
+  border-radius: 12px;
+  padding: 20px;
+  font-size: 12.5px;
+  color: var(--fz-muted);
+}
+
+.ov-pulse-footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--fz-line) 75%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--fz-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-pulse-footer strong {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-weight: 650;
+  color: var(--fz-ink);
+}
+
+.ov-pulse-footer strong.positive {
+  color: var(--fz-accent);
+}
+
+.ov-pulse-footer strong.negative {
+  color: var(--fz-negative);
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1200px) {
+  .ov-shell {
+    padding-inline: 24px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .ov-attribution-rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ov-attr-cell:nth-child(2) {
+    border-right: 0;
+  }
+  .ov-attr-cell:nth-child(1),
+  .ov-attr-cell:nth-child(2) {
+    border-bottom: 1px solid var(--fz-line);
+  }
+  .ov-workspace,
+  .ov-skeleton-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .ov-shell {
+    padding: 6px 16px 36px;
+    gap: 16px;
+  }
+  .ov-hero-top {
+    padding: 20px 18px 8px;
+  }
+  .ov-hero-chart {
+    padding: 6px 16px 14px;
+  }
+  .ov-attr-cell {
+    padding: 14px 16px;
+  }
+  .ov-pulse-card {
+    padding: 20px 18px;
+  }
+  .ov-series-strip {
+    grid-template-columns: 1fr;
+  }
+  .ov-series-chip {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 460px) {
+  .ov-attribution-rail {
+    grid-template-columns: 1fr;
+  }
+  .ov-attr-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--fz-line);
+  }
+  .ov-attr-cell:last-child {
+    border-bottom: 0;
+  }
+}

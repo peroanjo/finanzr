@@ -8,6 +8,7 @@ import "@fontsource-variable/manrope";
 import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "./style.css";
+import "./components/charts/chartTooltip.css";
 
 registerMessages(shellMessages);
 

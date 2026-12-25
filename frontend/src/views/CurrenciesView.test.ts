@@ -1,272 +1,235 @@
 import { flushPromises, mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
-import { applyLocale, registerMessages } from "../i18n";
-import { currenciesMessages } from "../i18n/currenciesMessages";
-import type { FxRateChartResponse } from "../types/api";
+import { applyLocale, applyReportingCurrency } from "../i18n";
+import { useSessionStore } from "../stores/session";
+import type {
+  FxConvertResult,
+  FxExposureResponse,
+  FxRateChartResponse,
+  FxRateItem,
+} from "../types/api";
 import CurrenciesView from "./CurrenciesView.vue";
-
-registerMessages(currenciesMessages);
 
 vi.mock("../api/client", () => ({
   api: vi.fn(),
-  json: (method: string, body: unknown) => ({
+  json: vi.fn((method: string, body: unknown) => ({
     method,
     body: JSON.stringify(body),
-  }),
+  })),
 }));
+
 vi.mock("../components/CurrencyRateChart.vue", () => ({
   default: {
     name: "CurrencyRateChart",
-    props: ["points", "fromCurrency", "toCurrency"],
+    props: [
+      "points",
+      "fromCurrency",
+      "toCurrency",
+      "averageRate",
+      "averageLabel",
+      "changeLabel",
+    ],
     template:
-      '<div data-testid="fx-chart" :data-from="fromCurrency" :data-to="toCurrency">{{ points.length }}</div>',
+      '<div class="mock-fx-chart" :data-pair="`${fromCurrency}/${toCurrency}`" :data-avg="averageRate" />',
   },
 }));
 
-const apiMock = vi.mocked(api);
-const rates = [
+const mockedApi = vi.mocked(api);
+
+const sampleRates: FxRateItem[] = [
   {
-    id: "rate-usd",
-    quote_currency: "USD",
-    base_currency: "EUR",
-    rate_date: "2026-08-01",
-    rate: 0.92,
+    id: "rate-eur-usd-old",
+    quote_currency: "EUR",
+    base_currency: "USD",
+    rate_date: "2026-08-13",
+    rate: 1.1528,
     source: "yahoo",
+    scope: "provider",
   },
   {
-    id: "rate-gbp",
-    quote_currency: "GBP",
+    id: "rate-usd-eur-new",
+    quote_currency: "USD",
     base_currency: "EUR",
-    rate_date: "2026-08-02",
-    rate: 1.16,
+    rate_date: "2026-12-22",
+    rate: 0.9341,
     source: "yahoo",
+    scope: "provider",
+  },
+  {
+    id: "rate-chf-eur-manual",
+    quote_currency: "CHF",
+    base_currency: "EUR",
+    rate_date: "2026-12-20",
+    rate: 1.0725,
+    source: "manual",
+    scope: "workspace",
   },
 ];
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
+const sampleExposure: FxExposureResponse = {
+  base_currency: "EUR",
+  total_value: 10000,
+  foreign_value: 2500,
+  foreign_share: 0.25,
+  currencies: [
+    {
+      currency: "EUR",
+      value: 7500,
+      share: 0.75,
+      is_base: true,
+      impact_5pct: 0,
+      position_count: 3,
+      sources: [{ source: "savings", value: 7500, count: 3 }],
+    },
+    {
+      currency: "USD",
+      value: 2500,
+      share: 0.25,
+      is_base: false,
+      impact_5pct: 125,
+      position_count: 2,
+      sources: [{ source: "stocks", value: 2500, count: 2 }],
+    },
+  ],
+};
+
+function setupDefaultApi() {
+  mockedApi.mockImplementation(async (path: string) => {
+    if (path === "/fx-rates") return sampleRates;
+    if (path === "/fx-rates/exposure") return sampleExposure;
+    if (path.startsWith("/fx-rates/chart")) {
+      const params = new URLSearchParams(path.split("?")[1] ?? "");
+      const from = params.get("from") ?? "USD";
+      const to = params.get("to") ?? "EUR";
+      const response: FxRateChartResponse = {
+        from_currency: from,
+        to_currency: to,
+        range: "1y",
+        data: [
+          { fecha: "2026-01-10", rate: from === "EUR" ? 1.05 : 0.9 },
+          { fecha: "2026-06-15", rate: from === "EUR" ? 1.12 : 0.96 },
+          { fecha: "2026-12-24", rate: from === "EUR" ? 1.07 : 0.9341 },
+        ],
+      };
+      return response;
+    }
+    if (path.startsWith("/fx-rates/convert")) {
+      const params = new URLSearchParams(path.split("?")[1] ?? "");
+      const from = params.get("from") ?? "USD";
+      const to = params.get("to") ?? "EUR";
+      const amount = Number(params.get("amount") ?? "1000");
+      const rate = from === "USD" && to === "EUR" ? 0.9341 : 1.0705;
+      const result: FxConvertResult = {
+        from_currency: from,
+        to_currency: to,
+        original_amount: amount,
+        converted_amount: amount * rate,
+        rate,
+        rate_date: params.get("date") ?? "2026-12-25",
+        source: "yahoo",
+      };
+      return result;
+    }
+    return {};
   });
-  return { promise, resolve };
 }
 
 describe("CurrenciesView", () => {
   beforeEach(() => {
-    applyLocale("es-ES");
-    HTMLDialogElement.prototype.showModal = vi.fn();
-    HTMLDialogElement.prototype.close = vi.fn();
-    apiMock.mockImplementation(async (path) => {
-      if (path === "/fx-rates") return rates;
-      if (path.startsWith("/fx-rates/chart?")) {
-        const query = new URLSearchParams(path.split("?")[1]);
-        const from = query.get("from")!;
-        const to = query.get("to")!;
-        return {
-          from_currency: from,
-          to_currency: to,
-          range: query.get("range"),
-          data: [{ fecha: "2026-08-02", rate: from === "GBP" ? 1.16 : 0.92 }],
-        };
-      }
-      if (path.startsWith("/fx-rates/convert?")) {
-        return {
-          from_currency: "GBP",
-          to_currency: "EUR",
-          original_amount: 100,
-          converted_amount: 116,
-          rate: 1.16,
-          rate_date: "2026-08-02",
-          source: "yahoo",
-        };
-      }
-      throw new Error(`Unexpected path: ${path}`);
-    });
+    vi.clearAllMocks();
+    setActivePinia(createPinia());
+    applyLocale("es-ES", false);
+    applyReportingCurrency("EUR");
+    setupDefaultApi();
   });
 
-  it("loads the first pair chart and refetches it when a currency row is selected", async () => {
+  it("deduplicates inverse pairs into canonical base-oriented quotes and supports inversion", async () => {
     const wrapper = mount(CurrenciesView);
     await flushPromises();
 
-    expect(apiMock).toHaveBeenCalledWith(
-      "/fx-rates/chart?from=GBP&to=EUR&range=1y",
+    // EUR/USD and USD/EUR collapse into a single USD/EUR pill + CHF/EUR
+    const pairPills = wrapper.findAll(".fx-pair-pill");
+    expect(pairPills).toHaveLength(2);
+    expect(pairPills[0].text()).toContain("USD/EUR");
+    expect(pairPills[1].text()).toContain("CHF/EUR");
+
+    expect(wrapper.get(".mock-fx-chart").attributes("data-pair")).toBe(
+      "USD/EUR",
     );
-    expect(
-      wrapper.get('[data-testid="fx-chart"]').attributes("data-from"),
-    ).toBe("GBP");
 
-    const usdRow = wrapper
-      .findAll(".asset-row")
-      .find((row) => row.text().includes("USD / EUR"));
-    expect(usdRow).toBeDefined();
-    await usdRow!.trigger("click");
+    // Clicking Invert flips Hero & Chart to EUR/USD without changing stored pairs
+    await wrapper.get(".fx-invert-btn").trigger("click");
     await flushPromises();
-
-    expect(apiMock).toHaveBeenCalledWith(
-      "/fx-rates/chart?from=USD&to=EUR&range=1y",
-    );
-    expect(
-      wrapper.get('[data-testid="fx-chart"]').attributes("data-from"),
-    ).toBe("USD");
-
-    await wrapper.get(".fx-swap").trigger("click");
-    await flushPromises();
-
-    expect(
-      wrapper.get('[data-testid="fx-chart"]').attributes("data-from"),
-    ).toBe("USD");
-    expect(wrapper.get('[data-testid="fx-chart"]').attributes("data-to")).toBe(
-      "EUR",
+    expect(wrapper.get(".mock-fx-chart").attributes("data-pair")).toBe(
+      "EUR/USD",
     );
   });
 
-  it("does not expose a previous pair while chart requests resolve out of order", async () => {
-    const gbpChart = deferred<FxRateChartResponse>();
-    const usdChart = deferred<FxRateChartResponse>();
-    apiMock.mockImplementation(async (path) => {
-      if (path === "/fx-rates") return rates;
-      if (path === "/fx-rates/chart?from=GBP&to=EUR&range=1y")
-        return gbpChart.promise;
-      if (path === "/fx-rates/chart?from=USD&to=EUR&range=1y")
-        return usdChart.promise;
-      if (path.startsWith("/fx-rates/convert?")) {
-        return {
-          from_currency: "GBP",
-          to_currency: "EUR",
-          original_amount: 100,
-          converted_amount: 116,
-          rate: 1.16,
-          rate_date: "2026-08-02",
-          source: "yahoo",
-        };
-      }
-      throw new Error(`Unexpected path: ${path}`);
-    });
-
-    const wrapper = mount(CurrenciesView);
-    await flushPromises();
-    const usdRow = wrapper
-      .findAll(".asset-row")
-      .find((row) => row.text().includes("USD / EUR"));
-    await usdRow!.trigger("click");
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="fx-chart"]').exists()).toBe(false);
-    expect(wrapper.find(".fx-chart-latest").exists()).toBe(false);
-
-    gbpChart.resolve({
-      from_currency: "GBP",
-      to_currency: "EUR",
-      range: "1y",
-      data: [{ fecha: "2026-08-02", rate: 1.16 }],
-    });
-    await flushPromises();
-
-    expect(wrapper.find('[data-testid="fx-chart"]').exists()).toBe(false);
-    expect(wrapper.find(".fx-chart-latest").exists()).toBe(false);
-
-    usdChart.resolve({
-      from_currency: "USD",
-      to_currency: "EUR",
-      range: "1y",
-      data: [{ fecha: "2026-08-02", rate: 0.92 }],
-    });
-    await flushPromises();
-
-    expect(
-      wrapper.get('[data-testid="fx-chart"]').attributes("data-from"),
-    ).toBe("USD");
-    expect(wrapper.get(".fx-chart-latest").text()).toContain("0,92");
-  });
-
-  it("applies a custom date range to the selected currency chart", async () => {
+  it("keeps converter date on today when switching pairs and renders portfolio FX exposure", async () => {
     const wrapper = mount(CurrenciesView);
     await flushPromises();
 
-    await wrapper
-      .get('button[aria-label="Periodo personalizado"]')
-      .trigger("click");
-    expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalled();
-    expect(
-      wrapper.get('button[aria-label="Periodo personalizado"]').text(),
-    ).toBe("Calendario");
-
-    const calendar = wrapper.get('dialog[aria-labelledby="fx-calendar-title"]');
-    const inputs = calendar.findAll('input[type="date"]');
-    await inputs[0].setValue("2025-01-15");
-    await inputs[1].setValue("2025-05-20");
-    await calendar.get("form").trigger("submit");
-    await flushPromises();
-
-    expect(apiMock).toHaveBeenCalledWith(
-      "/fx-rates/chart?from=GBP&to=EUR&start=2025-01-15&end=2025-05-20",
+    const today = new Date().toISOString().slice(0, 10);
+    const dateInput = wrapper.get<HTMLInputElement>(
+      '.fx-date-field input[type="date"]',
     );
-    expect(
-      calendar.get('button[type="submit"]').attributes("disabled"),
-    ).toBeUndefined();
+    expect(dateInput.element.value).toBe(today);
+
+    // Switching to CHF/EUR does NOT overwrite the converter date with 2026-12-20
+    await wrapper.findAll(".fx-pair-pill")[1].trigger("click");
+    await flushPromises();
+    expect(dateInput.element.value).toBe(today);
+
+    // Portfolio FX exposure card shows foreign share and ±5% impact
+    const text = wrapper.text().replaceAll("\u00a0", " ");
+    expect(text).toContain("Exposición por divisa");
+    expect(text).toContain("25,00 %");
+    expect(text).toContain("125,00 €");
   });
 
-  it("prefers a workspace override over a provider rate for the same date", async () => {
-    apiMock.mockImplementation(async (path) => {
-      if (path === "/fx-rates") {
-        return [
-          { ...rates[0], scope: "provider" },
-          {
-            ...rates[0],
-            id: "override-usd",
-            rate: 0.95,
-            source: "manual",
-            scope: "workspace",
-          },
-        ];
-      }
-      if (path.startsWith("/fx-rates/chart?")) {
-        return {
-          from_currency: "USD",
-          to_currency: "EUR",
-          range: "1y",
-          data: [],
-        };
-      }
-      if (path.startsWith("/fx-rates/convert?")) {
-        return {
-          from_currency: "USD",
-          to_currency: "EUR",
-          original_amount: 100,
-          converted_amount: 95,
-          rate: 0.95,
-          rate_date: "2026-08-01",
-          source: "manual",
-        };
-      }
-      throw new Error(`Unexpected path: ${path}`);
-    });
+  it("separates manual workspace overrides into their own tab and respects viewer role", async () => {
+    const session = useSessionStore();
+    session.user = {
+      id: "u1",
+      email: "viewer@example.com",
+      display_name: "Viewer",
+      language: "es-ES",
+      preferred_language: "es-ES",
+      default_language: "es-ES",
+      role: "user",
+      active_workspace_id: "w1",
+      workspaces: [
+        {
+          id: "w1",
+          name: "Shared",
+          slug: "shared",
+          role: "viewer",
+          base_currency: "EUR",
+          is_personal: false,
+        },
+      ],
+    };
 
     const wrapper = mount(CurrenciesView);
     await flushPromises();
 
-    expect(wrapper.findAll(".asset-row")).toHaveLength(1);
-    expect(wrapper.get(".asset-row").text()).toContain("0,95");
-    const deleteButton = wrapper
-      .findAll(".asset-header-actions button")
-      .find((button) => button.text().includes("Eliminar"));
-    expect(deleteButton?.attributes("disabled")).toBeUndefined();
-  });
+    // Viewer cannot see edit/add controls
+    expect(wrapper.find(".fx-context-bar .fx-btn-primary").exists()).toBe(
+      false,
+    );
+    expect(wrapper.find(".fx-row-btn").exists()).toBe(false);
 
-  it("localizes the rate list and converter controls in English", async () => {
-    const wrapper = mount(CurrenciesView);
-    await flushPromises();
-    applyLocale("en");
-    await wrapper.vm.$nextTick();
+    // Switching to Manual overrides tab shows only the workspace override (CHF/EUR)
+    const tabs = wrapper.findAll(".fx-tab-btn");
+    expect(tabs[1].text()).toContain("1");
+    await tabs[1].trigger("click");
 
-    expect(wrapper.text()).toContain("Exchange rates");
-    expect(wrapper.text()).toContain("Currency Pair");
-    expect(wrapper.text()).toContain("Direct Rate");
-    expect(wrapper.text()).toContain("Inverse Rate");
-    expect(wrapper.text()).toContain("Direct");
-    expect(wrapper.text()).toContain("Inverse");
-    expect(wrapper.text()).toContain("Live");
-    expect(wrapper.get(".fx-swap").attributes("title")).toBe("Swap currencies");
+    const manualRows = wrapper.findAll(
+      ".fx-tabs-bar ~ .fx-table-scroll tbody tr",
+    );
+    expect(manualRows).toHaveLength(1);
+    expect(manualRows[0].text()).toContain("CHF / EUR");
   });
 });

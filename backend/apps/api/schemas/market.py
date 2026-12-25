@@ -120,3 +120,27 @@ class FxRateResponseSerializer(serializers.Serializer[dict[str, Any]]):
     rate_date = serializers.DateField()
     rate = serializers.DecimalField(max_digits=24, decimal_places=12)
     ok = serializers.BooleanField(required=False)
+
+
+class FxExposureSourceSerializer(serializers.Serializer[dict[str, Any]]):
+    source = serializers.CharField()
+    value = serializers.FloatField()
+    count = serializers.IntegerField()
+
+
+class FxExposureCurrencySerializer(serializers.Serializer[dict[str, Any]]):
+    currency = serializers.CharField()
+    value = serializers.FloatField()
+    share = serializers.FloatField()
+    is_base = serializers.BooleanField()
+    impact_5pct = serializers.FloatField()
+    position_count = serializers.IntegerField()
+    sources = FxExposureSourceSerializer(many=True)  # type: ignore[assignment]
+
+
+class FxExposureResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    base_currency = serializers.CharField()
+    total_value = serializers.FloatField()
+    foreign_value = serializers.FloatField()
+    foreign_share = serializers.FloatField()
+    currencies = FxExposureCurrencySerializer(many=True)  # type: ignore[assignment]

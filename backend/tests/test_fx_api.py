@@ -528,3 +528,112 @@ def test_fx_rate_api_rejects_invalid_pairs(auth_client: APIClient, payload: dict
         format="json",
     )
     assert response.status_code == 400
+
+
+@pytest.mark.django_db
+def test_fx_exposure_aggregates_currencies_and_respects_workspace_isolation(
+    auth_client: APIClient,
+) -> None:
+    from apps.accounts.models import Account, AccountSnapshot
+    from apps.portfolio.models import ManualAsset
+
+    workspace = Workspace.objects.get(slug="test-space")
+    other_workspace = Workspace.objects.create(
+        name="Other Space", slug="other-space", base_currency="EUR"
+    )
+    FxRate.objects.create(
+        quote_currency="USD",
+        base_currency="EUR",
+        rate_date=date(2026, 2, 1),
+        rate=Decimal("0.90"),
+        source="yahoo",
+    )
+
+    eur_savings = Account.objects.create(
+        workspace=workspace,
+        name="Main Savings",
+        kind=Account.Kind.SAVINGS,
+        currency="EUR",
+    )
+    AccountSnapshot.objects.create(
+        account=eur_savings,
+        date=date(2026, 2, 1),
+        value=Decimal("6000"),
+        currency="EUR",
+        base_currency="EUR",
+        base_value=Decimal("6000"),
+    )
+
+    usd_savings = Account.objects.create(
+        workspace=workspace,
+        name="USD Pocket",
+        kind=Account.Kind.SAVINGS,
+        currency="USD",
+    )
+    AccountSnapshot.objects.create(
+        account=usd_savings,
+        date=date(2026, 2, 1),
+        value=Decimal("2000"),
+        currency="USD",
+        base_currency="EUR",
+        base_value=Decimal("1800"),
+    )
+
+    ManualAsset.objects.create(
+        workspace=workspace,
+        name="USD Treasury",
+        asset_class="Fixed income",
+        value=Decimal("1000"),
+        currency="USD",
+        valued_at=date(2026, 2, 1),
+    )
+
+    # Foreign account in another workspace must be excluded
+    isolated = Account.objects.create(
+        workspace=other_workspace,
+        name="Hidden GBP",
+        kind=Account.Kind.SAVINGS,
+        currency="GBP",
+    )
+    AccountSnapshot.objects.create(
+        account=isolated,
+        date=date(2026, 2, 1),
+        value=Decimal("5000"),
+        currency="GBP",
+        base_currency="EUR",
+        base_value=Decimal("5800"),
+    )
+
+    response = auth_client.get("/api/fx-rates/exposure")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["base_currency"] == "EUR"
+    assert body["total_value"] == 8700.0
+    assert body["foreign_value"] == 2700.0
+    assert [row["currency"] for row in body["currencies"]] == ["EUR", "USD"]
+
+    eur_row, usd_row = body["currencies"]
+    assert eur_row["is_base"] is True
+    assert eur_row["value"] == 6000.0
+    assert eur_row["impact_5pct"] == 0.0
+
+    assert usd_row["is_base"] is False
+    assert usd_row["value"] == 2700.0
+    assert usd_row["impact_5pct"] == 135.0
+    assert usd_row["position_count"] == 2
+    assert {src["source"] for src in usd_row["sources"]} == {"savings", "manual_assets"}
+
+
+@pytest.mark.django_db
+def test_fx_exposure_empty_workspace(auth_client: APIClient) -> None:
+    response = auth_client.get("/api/fx-rates/exposure")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "base_currency": "EUR",
+        "total_value": 0.0,
+        "foreign_value": 0.0,
+        "foreign_share": 0.0,
+        "currencies": [],
+    }

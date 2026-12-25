@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { applyLocale, registerMessages } from "../i18n";
@@ -13,13 +13,6 @@ vi.mock("../api/client", () => ({
     method,
     body: JSON.stringify(body),
   }),
-}));
-vi.mock("../components/AllocationChart.vue", () => ({
-  default: {
-    props: ["items"],
-    template:
-      '<div data-testid="allocation-chart">{{ items.map((item) => item.label).join("|") }}</div>',
-  },
 }));
 
 const apiMock = vi.mocked(api);
@@ -37,7 +30,7 @@ const response = {
       plataforma: "MyInvestor",
       valor: 3000,
       peso: 3000 / 5300,
-      origen: "fund",
+      origen: "fund" as const,
     },
     {
       id: "stock:1:BBB",
@@ -50,7 +43,7 @@ const response = {
       plataforma: "Trade Republic",
       valor: 1500,
       peso: 1500 / 5300,
-      origen: "stock",
+      origen: "stock" as const,
     },
     {
       id: "crypto:1:BTC",
@@ -63,7 +56,7 @@ const response = {
       plataforma: "KrakenPro",
       valor: 800,
       peso: 800 / 5300,
-      origen: "crypto",
+      origen: "crypto" as const,
     },
   ],
 };
@@ -88,8 +81,19 @@ const responseWithManual = {
   ],
 };
 
+function normalizeSpace(value: string) {
+  return value.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
+}
+
+function mountPortfolio() {
+  return mount(PortfolioView, {
+    global: { stubs: { Teleport: true, RouterLink: RouterLinkStub } },
+  });
+}
+
 describe("PortfolioView", () => {
   beforeEach(() => {
+    applyLocale("es-ES");
     HTMLDialogElement.prototype.showModal = vi.fn(function (
       this: HTMLDialogElement,
     ) {
@@ -100,99 +104,117 @@ describe("PortfolioView", () => {
     ) {
       this.removeAttribute("open");
     });
+    apiMock.mockReset();
     apiMock.mockImplementation(async (path) => {
       if (path === "/portfolio-analysis") return response;
       throw new Error(`Unexpected path: ${path}`);
     });
   });
 
-  it("shows visualizations and reclassifies by account", async () => {
-    const wrapper = mount(PortfolioView, {
-      global: { stubs: { Teleport: true } },
-    });
+  it("shows composition ring, exposure ledger, and reclassifies by account", async () => {
+    const wrapper = mountPortfolio();
     await flushPromises();
 
     expect(wrapper.text()).toContain("Valor de cartera");
-    expect(wrapper.text()).toContain("5300,00");
-    expect(wrapper.findAll(".position-row")).toHaveLength(3);
-    expect(wrapper.get('[data-testid="allocation-chart"]').text()).toContain(
-      "Renta Variable",
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toContain(
+      "5300,00 €",
     );
-    const firstLegendRow = wrapper.findAll(".portfolio-legend > div")[0];
-    expect(firstLegendRow.get(".portfolio-legend-share").text()).toContain("%");
-    expect(firstLegendRow.get(".portfolio-legend-value").text()).toContain("€");
-    expect(firstLegendRow.get(".portfolio-legend-value").text()).not.toContain(
-      "%",
-    );
+    expect(wrapper.findAll(".pf-position-row")).toHaveLength(3);
+    expect(wrapper.findAll(".pd-slice")).toHaveLength(3);
+    expect(wrapper.get(".pd-legend").text()).toContain("Renta Variable");
+
+    const firstExposure = wrapper.findAll(".pd-row")[0];
+    expect(firstExposure.get(".pd-row-share").text()).toContain("%");
+    expect(firstExposure.get(".pd-row-value").text()).toContain("€");
+    expect(firstExposure.get(".pd-row-value").text()).not.toContain("%");
 
     const accountButton = wrapper
-      .findAll(".lens-control button")
+      .findAll(".pf-lens-group button")
       .find((button) => button.text().includes("Cuenta"));
     await accountButton!.trigger("click");
 
-    expect(wrapper.get('[data-testid="allocation-chart"]').text()).toContain(
-      "Cartera Indexada|Trade Republic|KrakenPro",
-    );
+    expect(
+      wrapper
+        .findAll(".pd-row-name")
+        .map((node) => node.text())
+        .join("|"),
+    ).toBe("Cartera Indexada|Trade Republic|KrakenPro");
   });
 
-  it("combines search and type filters over the list", async () => {
-    const wrapper = mount(PortfolioView, {
-      global: { stubs: { Teleport: true } },
-    });
+  it("drills down when clicking an exposure row and toggles the filter off on second click", async () => {
+    const wrapper = mountPortfolio();
     await flushPromises();
 
-    await wrapper.get("select").setValue("crypto");
-    expect(wrapper.findAll(".position-row")).toHaveLength(1);
-    expect(wrapper.get(".position-row").text()).toContain("Bitcoin");
+    const cryptoRow = wrapper
+      .findAll(".pd-row")
+      .find((row) => row.text().includes("Crypto"));
+    await cryptoRow!.trigger("click");
+
+    expect(wrapper.findAll(".pf-position-row")).toHaveLength(1);
+    expect(wrapper.get(".pf-position-row").text()).toContain("Bitcoin");
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toContain(
+      "800,00 €",
+    );
+
+    await wrapper.get(".pd-row").trigger("click");
+    expect(wrapper.findAll(".pf-position-row")).toHaveLength(3);
+  });
+
+  it("combines search and source filters over the list", async () => {
+    const wrapper = mountPortfolio();
+    await flushPromises();
+
+    await wrapper.get(".pf-filters select").setValue("crypto");
+    expect(wrapper.findAll(".pf-position-row")).toHaveLength(1);
+    expect(wrapper.get(".pf-position-row").text()).toContain("Bitcoin");
 
     await wrapper.get('input[type="search"]').setValue("ethereum");
-    expect(wrapper.findAll(".position-row")).toHaveLength(0);
+    expect(wrapper.findAll(".pf-position-row")).toHaveLength(0);
     expect(wrapper.text()).toContain("No hay posiciones con estos filtros");
   });
 
   it("renders English text and values", async () => {
     applyLocale("en");
-    const wrapper = mount(PortfolioView, {
-      global: { stubs: { Teleport: true } },
-    });
+    const wrapper = mountPortfolio();
     await flushPromises();
 
     expect(wrapper.text()).toContain("Portfolio value");
-    expect(wrapper.text()).toContain("€5,300.00");
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toContain(
+      "€5,300.00",
+    );
     expect(wrapper.get('input[type="search"]').attributes("aria-label")).toBe(
       "Search the portfolio",
     );
   });
 
   it("keeps group colors stable while filters update every summary", async () => {
-    const wrapper = mount(PortfolioView, {
-      global: { stubs: { Teleport: true } },
-    });
+    const wrapper = mountPortfolio();
     await flushPromises();
+
     const color = wrapper
-      .findAll(".portfolio-legend > div")
+      .findAll(".pd-row")
       .find((row) => row.text().includes("Crypto"))!
-      .get("i")
       .attributes("style");
-    await wrapper.get("select").setValue("crypto");
-    expect(wrapper.get(".portfolio-total").text()).toContain("800,00");
-    expect(wrapper.get(".portfolio-legend i").attributes("style")).toBe(color);
-    expect(wrapper.get(".portfolio-kpis").text()).toContain("Bitcoin");
-    await wrapper.get(".clear-filters").trigger("click");
-    expect(wrapper.findAll(".position-row")).toHaveLength(3);
+    await wrapper.get(".pf-filters select").setValue("crypto");
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toContain(
+      "800,00 €",
+    );
+    expect(wrapper.get(".pd-row").attributes("style")).toBe(color);
+    expect(wrapper.get(".pf-metrics-rail").text()).toContain("Bitcoin");
+    await wrapper.get(".pf-clear-btn").trigger("click");
+    expect(wrapper.findAll(".pf-position-row")).toHaveLength(3);
   });
 
   it("distinguishes an empty portfolio from an empty selection", async () => {
     apiMock.mockResolvedValue({ total: 0, items: [] });
-    const wrapper = mount(PortfolioView, {
-      global: { stubs: { Teleport: true } },
-    });
+    const wrapper = mountPortfolio();
     await flushPromises();
-    expect(wrapper.get(".empty-positions").text()).toContain(
+
+    expect(wrapper.get(".pf-empty").text()).toContain(
       "Todavía no hay posiciones valoradas",
     );
-    expect(wrapper.find(".empty-positions button").exists()).toBe(false);
-    expect(wrapper.get(".portfolio-kpis").text()).not.toContain(
+    expect(wrapper.find(".pf-empty button").exists()).toBe(false);
+    expect(wrapper.get(".pf-metrics-rail").text()).not.toContain(
       "Distribución amplia",
     );
   });
@@ -206,19 +228,17 @@ describe("PortfolioView", () => {
       throw new Error(`Unexpected path: ${path}`);
     });
 
-    const wrapper = mount(PortfolioView, {
-      global: { stubs: { Teleport: true } },
-    });
+    const wrapper = mountPortfolio();
     await flushPromises();
 
-    await wrapper.get(".manual-action").trigger("click");
-    const fields = wrapper.findAll(".manual-fields input");
+    await wrapper.get(".pf-manual-action").trigger("click");
+    const fields = wrapper.findAll(".pf-dialog-fields input");
     await fields[0].setValue("Native reserve");
     await fields[1].setValue("Cash");
     await fields[2].setValue("Liquid");
     await fields[3].setValue("Synthetic bank");
     await fields[4].setValue("100");
-    await wrapper.get(".manual-dialog form").trigger("submit");
+    await wrapper.get(".pf-dialog form").trigger("submit");
     await flushPromises();
 
     const createCall = apiMock.mock.calls.find(
@@ -236,10 +256,10 @@ describe("PortfolioView", () => {
     });
 
     const manualRow = wrapper
-      .findAll(".position-row")
+      .findAll(".pf-position-row")
       .find((row) => row.text().includes("Native reserve"));
     await manualRow!.get("button").trigger("click");
-    await wrapper.get(".manual-dialog form").trigger("submit");
+    await wrapper.get(".pf-dialog form").trigger("submit");
     await flushPromises();
 
     const updateCall = apiMock.mock.calls.find(
@@ -258,11 +278,11 @@ describe("PortfolioView", () => {
     });
 
     const reloadedRow = wrapper
-      .findAll(".position-row")
+      .findAll(".pf-position-row")
       .find((row) => row.text().includes("Native reserve"));
     await reloadedRow!.get("button").trigger("click");
-    await wrapper.get(".manual-dialog .danger").trigger("click");
-    await wrapper.get(".manual-dialog .danger").trigger("click");
+    await wrapper.get(".pf-dialog .danger").trigger("click");
+    await wrapper.get(".pf-dialog .danger").trigger("click");
     await flushPromises();
 
     expect(

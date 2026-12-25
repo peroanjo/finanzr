@@ -2,25 +2,23 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
-import type { AssetReturnMode } from "../components/AssetReturnToggle.vue";
+import FundPerformanceChart from "../components/FundPerformanceChart.vue";
 import InvestmentPerformanceDateFields from "../components/investments/InvestmentPerformanceDateFields.vue";
-import FundPerformancePanel, {
-  type FundPerformancePanelModel,
-  type PerformanceMode,
-  type PerformanceRange,
+import type {
+  PerformanceMode,
+  PerformanceRange,
 } from "../components/funds/FundPerformancePanel.vue";
 import FundMovementsPanel from "../components/funds/FundMovementsPanel.vue";
 import FundPositionsPanel from "../components/funds/FundPositionsPanel.vue";
 import InvestmentAccountDialog from "../components/investments/InvestmentAccountDialog.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
-import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
+import InvestmentHeroCard from "../components/investments/InvestmentHeroCard.vue";
 import type {
   InvestmentAccountBarLabels,
   InvestmentImportConfig,
 } from "../components/investments/InvestmentAccountBar.vue";
-import type { InvestmentOverviewLabels } from "../components/investments/InvestmentOverview.vue";
-import { registerMessages, reportingCurrency } from "../i18n";
+import { registerMessages } from "../i18n";
 import { fundsMessages } from "../i18n/fundsMessages";
 import { investmentSharedMessages } from "../i18n/investmentSharedMessages";
 import MovementDeleteDialog from "../components/MovementDeleteDialog.vue";
@@ -74,6 +72,9 @@ const selectedAccount = ref(
   new URLSearchParams(window.location.search).get("account") ?? "all",
 );
 const selectedFund = ref("");
+const activeTab = ref<"positions" | "movements">("positions");
+const allocationMode = ref<"asset" | "category">("asset");
+const hasTopbarTarget = ref(false);
 const range = ref<PerformanceRange>("1y");
 const fundRange = ref<PerformanceRange>("1y");
 const mode = ref<PerformanceMode>("value");
@@ -93,7 +94,6 @@ const fundEditDialog = ref<HTMLDialogElement>();
 const movementEditor = ref<MovementEditorHandle>();
 const movementDelete = ref<MovementDeleteHandle>();
 const refreshingPrices = ref(false);
-const assetReturnMode = ref<AssetReturnMode>("percent");
 const priceMessage = ref("");
 const editingFund = ref<FundInstrument | null>(null);
 const editFundName = ref("");
@@ -104,11 +104,9 @@ const editFundPrice = ref("");
 const editFundPriceCurrency = ref("EUR");
 const fundEditBusy = ref(false);
 const fundEditError = ref("");
-const fundBaseCurrency = computed(() => reportingCurrency.value);
 
 const {
   openPositions,
-  normalizedTopPositions,
   totalInvested,
   totalValue,
   unrealizedPnl,
@@ -199,39 +197,6 @@ const accountBarLabels = computed<InvestmentAccountBarLabels>(() => ({
   manage: t("funds.accounts.manage"),
   add: t("funds.accounts.add"),
 }));
-const overviewLabels = computed<InvestmentOverviewLabels>(() => ({
-  assets: {
-    section: t("funds.assets.section"),
-    title: t("funds.assets.title"),
-    asset: t("funds.assets.asset"),
-    portfolioValue: t("funds.assets.portfolioValue"),
-    contributed: t("funds.assets.contributed"),
-    currentPrice: t("funds.assets.currentPrice"),
-    averagePrice: t("funds.assets.averagePrice"),
-    value: t("funds.assets.value"),
-    return: t("funds.assets.return"),
-    pnl: t("funds.assets.pnl"),
-    pending: t("funds.positions.pending"),
-    emptyTitle: t("funds.assets.emptyTitle"),
-    emptyDescription: t("funds.assets.emptyDescription"),
-  },
-  kpis: {
-    section: t("funds.kpis.section"),
-    title: t("funds.kpis.title"),
-    portfolioValue: t("funds.kpis.portfolioValue"),
-    openAsset: t("funds.kpis.openAsset"),
-    openAssets: t("funds.kpis.openAssets"),
-    unrealizedPnl: t("funds.kpis.unrealizedPnl"),
-    versusCost: t("funds.kpis.versusCost"),
-    realizedPnl: t("funds.kpis.realizedPnl"),
-    recordedSales: t("funds.kpis.recordedSales"),
-    totalPnl: t("funds.kpis.totalPnl"),
-    realizedAndOpen: t("funds.kpis.realizedAndOpen"),
-    marketData: t("funds.kpis.marketData"),
-    updating: t("funds.kpis.updating"),
-    update: t("funds.kpis.update"),
-  },
-}));
 const importConfig = computed<InvestmentImportConfig | null>(() =>
   selectedImporter.value
     ? {
@@ -290,41 +255,37 @@ const periodLabel = computed(() =>
           ranges.value.find((item) => item.key === range.value)?.label ?? "",
       }),
 );
-const performancePanelModel = computed<FundPerformancePanelModel>(() => ({
-  accountLabel: selectedAccountLabel.value,
-  displayedRange: displayedRange.value,
-  range: range.value,
-  mode: mode.value,
-  ranges: ranges.value,
-  points: performancePoints.value,
-  lastPerformance: lastPerformance.value,
-  totalValue: totalValue.value,
-  totalInvested: totalInvested.value,
-  realizedPnl: realizedPnl.value,
-  periodLabel: periodLabel.value,
-  periodPnl: periodPnl.value,
-  periodPnlPercent: periodPnlPercent.value,
-  loading: performanceLoading.value,
-  error: performanceError.value,
-  formatters: { money, percentage, signedMoney },
-}));
 const fundChartPoints = computed(() =>
   fundChart.value ? adaptFundChart(fundChart.value) : [],
 );
+
 const marketValuePalette = [
-  "#3ddc97",
-  "#5b8def",
-  "#d69b3d",
-  "#9b7be8",
-  "#e67b78",
+  "#148a62",
+  "#3b679e",
+  "#c6822c",
+  "#7a66b8",
+  "#b96b54",
 ];
-const otherMarketValueColor = "#78909c";
+const otherMarketValueColor = "#7a8c84";
 
 function isPositiveFinite(value: number | null | undefined): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-const marketValueAllocationItems = computed(() => {
+const hasDistinctCategories = computed(() => {
+  const cats = new Set(
+    openPositions.value
+      .filter((item) => isPositiveFinite(item.current_value))
+      .map(
+        (item) =>
+          item.asset_class ||
+          t("shared.investmentNext.allocation.uncategorized"),
+      ),
+  );
+  return cats.size > 1;
+});
+
+const marketValueAllocationItems = computed<InvestmentAllocationItem[]>(() => {
   const valuedPositions = openPositions.value
     .flatMap((item) => {
       const value = item.current_value;
@@ -337,6 +298,25 @@ const marketValueAllocationItems = computed(() => {
     );
   const total = valuedPositions.reduce((sum, item) => sum + item.value, 0);
   if (!isPositiveFinite(total)) return [];
+
+  if (allocationMode.value === "category") {
+    const byCat = new Map<string, number>();
+    for (const { item, value } of valuedPositions) {
+      const cat =
+        item.asset_class || t("shared.investmentNext.allocation.uncategorized");
+      byCat.set(cat, (byCat.get(cat) ?? 0) + value);
+    }
+    return [...byCat.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, value], index) => ({
+        key: cat,
+        label: cat,
+        value,
+        share: value / total,
+        color: marketValuePalette[index % marketValuePalette.length],
+      }));
+  }
+
   const largestPositions = valuedPositions
     .slice(0, 5)
     .map(({ item, value }, index) => ({
@@ -361,6 +341,7 @@ const marketValueAllocationItems = computed(() => {
     },
   ];
 });
+
 const marketValueAllocationTotal = computed(() =>
   marketValueAllocationItems.value.reduce((sum, item) => sum + item.value, 0),
 );
@@ -381,11 +362,9 @@ const positionSortColumns = computed<
   Array<{ key: FundPositionSortKey; label: string }>
 >(() => [
   { key: "fund", label: t("funds.positions.fund") },
-  { key: "type", label: t("funds.positions.type") },
-  { key: "contributed", label: t("funds.positions.contributed") },
   { key: "shares", label: t("funds.positions.shares") },
-  { key: "averagePrice", label: t("funds.positions.averagePrice") },
   { key: "currentPrice", label: t("funds.positions.currentPrice") },
+  { key: "contributed", label: t("funds.positions.contributed") },
   { key: "value", label: t("funds.positions.value") },
   { key: "pnl", label: "P&L" },
   { key: "return", label: t("funds.positions.return") },
@@ -663,7 +642,7 @@ async function refreshFundPrices() {
           failed: failures,
         })
       : t("funds.prices.updated", { count: response.results.length });
-    await loadDashboard();
+    await loadDashboard(false);
   } catch (reason) {
     priceMessage.value =
       reason instanceof Error
@@ -777,6 +756,10 @@ function openEditMovement(order: FundOrder) {
 }
 
 function loadView() {
+  hasTopbarTarget.value = Boolean(
+    typeof document !== "undefined" &&
+    document.getElementById("app-topbar-page-actions"),
+  );
   void loadImporterCatalog();
   void loadDashboard();
 }
@@ -784,18 +767,19 @@ onMounted(loadView);
 </script>
 
 <template>
-  <section class="funds-page" aria-live="polite">
+  <section class="inv-shell" aria-live="polite">
     <div
       v-if="loading"
-      class="funds-loading"
+      class="inv-loading"
       :aria-label="t('funds.loadingAria')"
     >
-      <div />
-      <div />
+      <div class="inv-skeleton inv-skeleton-bar" />
+      <div class="inv-skeleton inv-skeleton-hero" />
+      <div class="inv-skeleton inv-skeleton-ledger" />
     </div>
 
-    <div v-else-if="error" class="overview-error" role="alert">
-      <span aria-hidden="true">!</span>
+    <div v-else-if="error" class="inv-error overview-error" role="alert">
+      <span class="inv-error-mark" aria-hidden="true">!</span>
       <div>
         <strong>{{ t("funds.errors.load") }}</strong>
         <p>{{ error }}</p>
@@ -806,6 +790,16 @@ onMounted(loadView);
     </div>
 
     <template v-else>
+      <Teleport v-if="hasTopbarTarget" to="#app-topbar-page-actions">
+        <button
+          class="inv-topbar-action"
+          type="button"
+          @click="openNewMovement"
+        >
+          + {{ t("funds.movements.add") }}
+        </button>
+      </Teleport>
+
       <InvestmentAccountBar
         :accounts="accounts"
         :selected-account="selectedAccount"
@@ -823,84 +817,161 @@ onMounted(loadView);
         @retry-importers="loadImporterCatalog"
       />
 
-      <InvestmentOverview
-        :top-positions="normalizedTopPositions"
+      <InvestmentHeroCard
+        variant="funds"
+        :account-label="selectedAccountLabel"
         :open-positions-count="openPositions.length"
         :total-value="totalValue"
+        :total-invested="totalInvested"
         :unrealized-pnl="unrealizedPnl"
         :open-return="openReturn"
         :realized-pnl="realizedPnl"
         :total-pnl="totalPnl"
+        :period-pnl="periodPnl"
+        :period-pnl-percent="periodPnlPercent"
+        :period-label="periodLabel"
+        :displayed-range="displayedRange"
         :latest-update="latestUpdate"
         :price-message="priceMessage"
         :refreshing-prices="refreshingPrices"
-        :currency-label="fundBaseCurrency"
-        :asset-return-mode="assetReturnMode"
-        :labels="overviewLabels"
+        :mode="mode"
+        :range="range"
+        :ranges="ranges"
+        :has-history="performancePoints.length >= 2"
+        :performance-loading="performanceLoading"
+        :performance-error="performanceError"
         :format-money="money"
         :format-percentage="percentage"
         :format-signed-money="signedMoney"
-        @update:asset-return-mode="assetReturnMode = $event"
-        @refresh="refreshFundPrices"
-      />
-
-      <FundPerformancePanel
-        :model="performancePanelModel"
         @update:mode="mode = $event"
         @select-range="selectRange"
         @retry="loadPerformance()"
-      />
+        @refresh="refreshFundPrices"
+      >
+        <template #chart>
+          <FundPerformanceChart :points="performancePoints" :mode="mode" />
+        </template>
+      </InvestmentHeroCard>
 
-      <FundPositionsPanel
-        :positions="positions"
-        :priced-positions="pricedPositions"
-        :price-message="priceMessage"
-        :selected-account-label="selectedAccountLabel"
-        :allocation-items="marketValueAllocationItems"
-        :allocation-total="marketValueAllocationTotal"
-        :sorted-positions="sortedPositions"
-        :position-sort-columns="positionSortColumns"
-        :position-sort-key="positionSortKey"
-        :position-sort-direction="positionSortDirection"
-        :selected-fund="selectedFund"
-        :selected-fund-position="selectedFundPosition"
-        :selected-fund-orders="selectedFundOrders"
-        :fund-chart-points="fundChartPoints"
-        :fund-chart-loading="fundChartLoading"
-        :fund-chart-error="fundChartError"
-        :fund-chart-range-label="fundChartRangeLabel"
-        :ranges="ranges"
-        :fund-range="fundRange"
-        :format-money="money"
-        :format-percentage="percentage"
-        :format-quantity="quantity"
-        :format-signed-money="signedMoney"
-        :position-identity="positionIdentity"
-        :market-value-segment-aria="marketValueSegmentAria"
-        :position-aria-sort="positionAriaSort"
-        :position-sort-aria="positionSortAria"
-        :fund-detail-id="fundDetailId"
-        @toggle-fund="toggleFund"
-        @select-range="selectFundRange"
-        @retry-chart="loadFundChart()"
-        @edit-fund="openFundEditor"
-        @sort="sortPositions"
-      />
+      <!-- Zone 2: Unified Tabbed Workspace (Positions | Transactions) -->
+      <section class="inv-workspace">
+        <header class="inv-tabs-bar">
+          <div
+            class="inv-tabs-list"
+            role="tablist"
+            :aria-label="t('shared.investmentNext.tabs.aria')"
+          >
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              :class="{ active: activeTab === 'positions' }"
+              :aria-selected="activeTab === 'positions'"
+              @click="activeTab = 'positions'"
+            >
+              <span>{{ t("shared.investmentNext.tabs.positions") }}</span>
+              <span class="inv-tab-count">{{ positions.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              :class="{ active: activeTab === 'movements' }"
+              :aria-selected="activeTab === 'movements'"
+              @click="activeTab = 'movements'"
+            >
+              <span>{{ t("shared.investmentNext.tabs.movements") }}</span>
+              <span class="inv-tab-count">{{ orders.length }}</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="inv-tab-body">
+          <div v-show="activeTab === 'positions'" role="tabpanel">
+            <FundPositionsPanel
+              embedded
+              :allocation-mode="allocationMode"
+              :positions="positions"
+              :priced-positions="pricedPositions"
+              :price-message="priceMessage"
+              :selected-account-label="selectedAccountLabel"
+              :allocation-items="marketValueAllocationItems"
+              :allocation-total="marketValueAllocationTotal"
+              :sorted-positions="sortedPositions"
+              :position-sort-columns="positionSortColumns"
+              :position-sort-key="positionSortKey"
+              :position-sort-direction="positionSortDirection"
+              :selected-fund="selectedFund"
+              :selected-fund-position="selectedFundPosition"
+              :selected-fund-orders="selectedFundOrders"
+              :fund-chart-points="fundChartPoints"
+              :fund-chart-loading="fundChartLoading"
+              :fund-chart-error="fundChartError"
+              :fund-chart-range-label="fundChartRangeLabel"
+              :ranges="ranges"
+              :fund-range="fundRange"
+              :format-money="money"
+              :format-percentage="percentage"
+              :format-quantity="quantity"
+              :format-signed-money="signedMoney"
+              :position-identity="positionIdentity"
+              :market-value-segment-aria="marketValueSegmentAria"
+              :position-aria-sort="positionAriaSort"
+              :position-sort-aria="positionSortAria"
+              :fund-detail-id="fundDetailId"
+              @toggle-fund="toggleFund"
+              @select-range="selectFundRange"
+              @retry-chart="loadFundChart()"
+              @edit-fund="openFundEditor"
+              @sort="sortPositions"
+            >
+              <template v-if="hasDistinctCategories" #allocation-controls>
+                <div
+                  class="inv-segmented"
+                  role="group"
+                  :aria-label="t('shared.investmentNext.allocation.modeAria')"
+                >
+                  <button
+                    type="button"
+                    :class="{ active: allocationMode === 'asset' }"
+                    :aria-pressed="allocationMode === 'asset'"
+                    @click="allocationMode = 'asset'"
+                  >
+                    {{ t("shared.investmentNext.allocation.byAsset") }}
+                  </button>
+                  <button
+                    type="button"
+                    :class="{ active: allocationMode === 'category' }"
+                    :aria-pressed="allocationMode === 'category'"
+                    @click="allocationMode = 'category'"
+                  >
+                    {{ t("shared.investmentNext.allocation.byCategory") }}
+                  </button>
+                </div>
+              </template>
+            </FundPositionsPanel>
+          </div>
+
+          <div v-show="activeTab === 'movements'" role="tabpanel">
+            <FundMovementsPanel
+              embedded
+              :orders="orders"
+              :positions="positions"
+              :selected-account-label="selectedAccountLabel"
+              :account-key="selectedAccount"
+              :format-money="money"
+              :format-quantity="quantity"
+              :display-date="displayDate"
+              :position-identity="positionIdentity"
+              @add="openNewMovement"
+              @edit="openEditMovement"
+              @delete="askDeleteOrder"
+            />
+          </div>
+        </div>
+      </section>
     </template>
-    <FundMovementsPanel
-      v-show="!loading && !error"
-      :orders="orders"
-      :positions="positions"
-      :selected-account-label="selectedAccountLabel"
-      :account-key="selectedAccount"
-      :format-money="money"
-      :format-quantity="quantity"
-      :display-date="displayDate"
-      :position-identity="positionIdentity"
-      @add="openNewMovement"
-      @edit="openEditMovement"
-      @delete="askDeleteOrder"
-    />
+
     <MovementEditorDialog
       ref="movementEditor"
       kind="fund"
@@ -918,25 +989,21 @@ onMounted(loadView);
     <template v-if="!loading && !error">
       <dialog
         ref="calendarDialog"
-        class="fund-dialog"
+        class="inv-dialog fund-dialog"
         aria-labelledby="fund-calendar-title"
         @cancel.prevent="closeCalendar"
       >
         <form @submit.prevent="applyCustomRange">
           <header>
-            <div>
-              <p class="section-label">
-                {{ t("funds.calendar.customPeriod") }}
-              </p>
-              <h2 id="fund-calendar-title">
-                {{ t("funds.calendar.selectDates") }}
-              </h2>
-            </div>
+            <p>{{ t("funds.calendar.customPeriod") }}</p>
+            <h2 id="fund-calendar-title">
+              {{ t("funds.calendar.selectDates") }}
+            </h2>
           </header>
           <InvestmentPerformanceDateFields
             v-model:start="draftStart"
             v-model:end="draftEnd"
-            class="fund-calendar-fields"
+            class="inv-dialog-fields inv-dialog-fields--dates fund-calendar-fields"
             :from-label="t('funds.calendar.from')"
             :to-label="t('funds.calendar.to')"
             show-separator
@@ -954,39 +1021,39 @@ onMounted(loadView);
 
       <dialog
         ref="fundPriceCalendarDialog"
-        class="fund-dialog"
+        class="inv-dialog fund-dialog"
         aria-labelledby="fund-price-calendar-title"
         @cancel.prevent="closeFundPriceCalendar"
       >
         <form @submit.prevent="applyFundCustomRange">
           <header>
-            <div>
-              <p class="section-label">
-                {{ t("funds.priceChart.historySection") }}
-              </p>
-              <h2 id="fund-price-calendar-title">
-                {{ t("funds.calendar.selectDates") }}
-              </h2>
-            </div>
+            <p>{{ t("funds.priceChart.historySection") }}</p>
+            <h2 id="fund-price-calendar-title">
+              {{ t("funds.calendar.selectDates") }}
+            </h2>
           </header>
-          <div class="fund-calendar-fields">
-            <label
-              ><span>{{ t("funds.calendar.from") }}</span
-              ><input
+          <div
+            class="inv-dialog-fields inv-dialog-fields--dates fund-calendar-fields"
+          >
+            <label>
+              <span>{{ t("funds.calendar.from") }}</span>
+              <input
                 v-model="fundDraftStart"
                 type="date"
                 :max="fundDraftEnd"
                 required
-            /></label>
+              />
+            </label>
             <span aria-hidden="true">→</span>
-            <label
-              ><span>{{ t("funds.calendar.to") }}</span
-              ><input
+            <label>
+              <span>{{ t("funds.calendar.to") }}</span>
+              <input
                 v-model="fundDraftEnd"
                 type="date"
                 :min="fundDraftStart"
                 required
-            /></label>
+              />
+            </label>
           </div>
           <footer>
             <button type="button" @click="closeFundPriceCalendar">
@@ -1005,49 +1072,48 @@ onMounted(loadView);
 
       <dialog
         ref="fundEditDialog"
-        class="fund-dialog"
+        class="inv-dialog fund-dialog"
         aria-labelledby="fund-editor-title"
       >
         <form @submit.prevent="saveFundEditor">
           <header>
-            <div>
-              <p class="section-label">{{ t("funds.editor.marketData") }}</p>
-              <h2 id="fund-editor-title">{{ t("funds.editor.title") }}</h2>
-            </div>
+            <p>{{ t("funds.editor.marketData") }}</p>
+            <h2 id="fund-editor-title">{{ t("funds.editor.title") }}</h2>
           </header>
-          <div class="fund-account-fields">
-            <label
-              ><span>{{ t("funds.editor.name") }}</span
-              ><input v-model="editFundName" type="text" required
-            /></label>
-            <label
-              ><span>{{ t("funds.editor.yahooTicker") }}</span
-              ><input
+          <div class="inv-dialog-fields fund-account-fields">
+            <label>
+              <span>{{ t("funds.editor.name") }}</span>
+              <input v-model="editFundName" type="text" required />
+            </label>
+            <label>
+              <span>{{ t("funds.editor.yahooTicker") }}</span>
+              <input
                 v-model="editFundTicker"
                 type="text"
                 :placeholder="t('funds.editor.tickerPlaceholder')"
-            /></label>
-            <label
-              ><span>{{ t("funds.editor.type") }}</span
-              ><input v-model="editFundType" type="text"
-            /></label>
-            <label
-              ><span>{{ t("funds.editor.subtype") }}</span
-              ><input v-model="editFundSubtype" type="text"
-            /></label>
-            <label
-              ><span>{{
+              />
+            </label>
+            <label>
+              <span>{{ t("funds.editor.type") }}</span>
+              <input v-model="editFundType" type="text" />
+            </label>
+            <label>
+              <span>{{ t("funds.editor.subtype") }}</span>
+              <input v-model="editFundSubtype" type="text" />
+            </label>
+            <label class="full">
+              <span>{{
                 t("funds.editor.manualPrice", {
                   currency:
                     editFundPriceCurrency ||
                     editingFund?.quote_currency ||
                     "EUR",
                 })
-              }}</span
-              ><input v-model="editFundPrice" type="number" min="0" step="any"
-            /></label>
+              }}</span>
+              <input v-model="editFundPrice" type="number" min="0" step="any" />
+            </label>
           </div>
-          <p v-if="fundEditError" class="fund-dialog-error" role="alert">
+          <p v-if="fundEditError" class="inv-dialog-error" role="alert">
             {{ fundEditError }}
           </p>
           <footer>
@@ -1073,6 +1139,7 @@ onMounted(loadView);
         </form>
       </dialog>
     </template>
+
     <InvestmentAccountDialog
       ref="accountDialog"
       kind="funds"
@@ -1086,185 +1153,4 @@ onMounted(loadView);
   </section>
 </template>
 
-<style scoped>
-.funds-page {
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
-}
-.positions-panel,
-.movement-panel-host {
-  margin-top: 18px;
-  padding: 24px;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 22px;
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.fund-dialog {
-  width: min(520px, calc(100vw - 32px));
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.34);
-}
-.fund-dialog::backdrop {
-  background: rgba(6, 11, 8, 0.68);
-  backdrop-filter: blur(5px);
-}
-.fund-dialog form {
-  padding: 23px;
-}
-.fund-dialog header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-.fund-dialog h2 {
-  margin: 0;
-  font-size: 18px;
-}
-.fund-calendar-fields,
-.fund-account-fields {
-  margin-top: 23px;
-  padding: 18px;
-  display: grid;
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.fund-calendar-fields {
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-}
-.fund-account-fields {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.fund-account-fields label:last-child {
-  grid-column: 1 / -1;
-}
-.fund-calendar-fields :deep(label),
-.fund-account-fields label {
-  display: grid;
-  gap: 7px;
-}
-.fund-calendar-fields :deep(label span),
-.fund-account-fields label span {
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 690;
-}
-.fund-calendar-fields > :deep(span) {
-  padding-bottom: 9px;
-  color: var(--fz-muted);
-}
-.fund-calendar-fields :deep(input),
-.fund-account-fields input {
-  min-width: 0;
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font-size: 10px;
-}
-.fund-dialog footer {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-}
-.fund-dialog footer button {
-  padding: 9px 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 710;
-  cursor: pointer;
-}
-.fund-dialog footer .primary {
-  border-color: var(--fz-accent);
-  background: var(--fz-accent);
-  color: #f4fff9;
-}
-.fund-dialog footer button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-.fund-dialog-error {
-  margin: 12px 2px 0;
-  color: var(--fz-negative);
-  font-size: 11px;
-}
-.funds-loading {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-.funds-loading div {
-  min-height: 120px;
-  border-radius: 17px;
-  background: linear-gradient(
-    90deg,
-    var(--fz-surface-soft),
-    var(--fz-surface),
-    var(--fz-surface-soft)
-  );
-  background-size: 220% 100%;
-  animation: skeleton 1.4s ease-in-out infinite;
-}
-.funds-loading div:last-child {
-  min-height: 520px;
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 720px) {
-  .funds-page {
-    padding: 4px 18px 32px;
-  }
-  .fund-calendar-fields,
-  .fund-account-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .fund-account-fields label:last-child {
-    grid-column: auto;
-  }
-  .fund-calendar-fields > :deep(span) {
-    display: none;
-  }
-  .positions-panel,
-  .movement-panel-host {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .funds-loading {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .funds-loading div:last-child {
-    grid-column: auto;
-  }
-}
-
-/* Type hierarchy shared with the rest of the dashboard. */
-.section-label {
-  font-size: 10px;
-}
-.fund-calendar-fields :deep(label span),
-.fund-account-fields label span,
-.fund-dialog-error {
-  font-size: 11px;
-}
-.fund-calendar-fields :deep(input),
-.fund-account-fields input,
-.fund-dialog footer button {
-  font-size: 12px;
-}
-</style>
+<style src="../components/investments/investmentsNext.css"></style>

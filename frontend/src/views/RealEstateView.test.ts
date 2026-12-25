@@ -3,8 +3,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { applyLocale, registerMessages } from "../i18n";
-import { viewMessagesA } from "../i18n/viewMessagesA";
 import { realEstateMessages } from "../i18n/realEstateMessages";
+import { viewMessagesA } from "../i18n/viewMessagesA";
 import { useSessionStore } from "../stores/session";
 import RealEstateView from "./RealEstateView.vue";
 
@@ -90,6 +90,10 @@ const returnedRiskProject = {
   maturity_date: "2027-11-30",
 };
 
+function normalizeSpace(value: string) {
+  return value.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
+}
+
 function mountView() {
   return mount(RealEstateView, { global: { stubs: { teleport: true } } });
 }
@@ -128,6 +132,7 @@ describe("RealEstateView", () => {
     ) {
       this.removeAttribute("open");
     });
+    apiMock.mockReset();
     apiMock.mockImplementation(async (path) => {
       if (path === "/real-estate") return projects;
       throw new Error(`Unexpected path: ${path}`);
@@ -136,45 +141,69 @@ describe("RealEstateView", () => {
 
   it("calculates net amounts with a custom project rate and the session default", async () => {
     const customProjects = [
-      {
-        ...projects[0],
-        tax_rate: 0, // 0% tax -> 100 gross = 100 net, 200 expected gross = 200 expected net
-      },
-      {
-        ...projects[1],
-        tax_rate: 10, // 10% tax -> 50 gross = 45 net, 100 expected gross = 90 expected net
-      },
+      { ...projects[0], tax_rate: 0 },
+      { ...projects[1], tax_rate: 10 },
     ];
     apiMock.mockResolvedValue(customProjects);
     const wrapper = mountView();
     await flushPromises();
 
-    // Project 1: net profit 100 (0% of 100), Project 2: net profit 45 (10% of 50) => Total net = 145.00
-    expect(wrapper.get(".general-kpis").text()).toContain("+145,00");
-    // Project 1: expected net 200, Project 2: expected net 90 => Total expected net = 290.00
-    expect(wrapper.get(".general-kpis").text()).toContain("+290,00");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("+145,00");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("+290,00");
   });
 
-  it("shows overall KPIs, maturities, and project metrics", async () => {
+  it("shows overall metrics, Gantt timeline, platform exposure, and unified deal ledger", async () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.get(".dashboard-lead h2").text()).toBe("Capital vivo");
+    expect(wrapper.get("#cf-live-capital-title").text()).toBe("Capital vivo");
     expect(wrapper.text()).toContain("Proyectos de crowdfunding");
-    expect(wrapper.get(".live-capital").text()).toContain("2000,00");
-    expect(wrapper.get(".general-kpis").text()).toContain("1000,00");
-    expect(wrapper.get(".general-kpis").text()).toContain("+121,50");
-    expect(wrapper.get(".general-kpis").text()).toContain("+243,00");
-    expect(wrapper.get(".general-kpis").text()).toContain(
+    expect(normalizeSpace(wrapper.get(".cf-total").text())).toContain(
+      "2000,00 €",
+    );
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("1000,00");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("+121,50");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("+243,00");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain(
       "Neto tras retenciones",
     );
-    expect(wrapper.get(".general-kpis").text()).not.toContain("19 %");
-    expect(wrapper.get(".general-kpis").text()).toMatch(/11\s%/);
-    expect(wrapper.get(".maturity-strip").text()).toContain("Barcelona");
-    expect(wrapper.findAll(".project-card")).toHaveLength(2);
-    expect(wrapper.findAll(".project-card")[1].text()).toContain(
+    expect(wrapper.get(".cf-metrics-rail").text()).not.toContain("19 %");
+    expect(wrapper.get(".cf-metrics-rail").text()).toMatch(/11\s%/);
+
+    // Gantt timeline lists active projects sorted by earliest maturity
+    const timelineRows = wrapper.findAll(".cft-row");
+    expect(timelineRows).toHaveLength(2);
+    expect(timelineRows[0].text()).toContain("Barcelona");
+
+    // Unified Deal Ledger lists active projects and expands inline detail drawer
+    const ledgerRows = wrapper.findAll(".cf-panel--active .cf-deal-group");
+    expect(ledgerRows).toHaveLength(2);
+    expect(ledgerRows[1].text()).toContain(
       "Reinversión de un proyecto anterior",
     );
+
+    await ledgerRows[1].get(".cf-deal-trigger").trigger("click");
+    expect(wrapper.find(".cf-detail-drawer").exists()).toBe(true);
+    expect(wrapper.get(".cf-detail-drawer").text()).toContain(
+      "Amortización parcial",
+    );
+    expect(wrapper.get(".cf-detail-drawer").text()).toContain(
+      "Intereses ordinarios",
+    );
+
+    // Switch to platform concentration mode
+    const modeButtons = wrapper.findAll(".cf-mode-toggle button");
+    await modeButtons[1].trigger("click");
+    expect(wrapper.findAll(".cf-platform-item")).toHaveLength(2);
+    expect(wrapper.get(".cf-platform-stage").text()).toContain("Urbanitae");
+    expect(wrapper.get(".cf-platform-stage").text()).toContain("WeCity");
+
+    // Filter active projects by platform
+    const platformButtons = wrapper.findAll(".cf-platform-filters button");
+    expect(platformButtons).toHaveLength(3);
+    await platformButtons[2].trigger("click");
+    expect(wrapper.findAll(".cf-panel--active .cf-deal-group")).toHaveLength(1);
+    expect(wrapper.get(".cf-panel--active").text()).toContain("Barcelona");
   });
 
   it("uses API-calculated net amounts to preserve the historical rate", async () => {
@@ -189,21 +218,22 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.get(".general-kpis").text()).toContain("+81,00");
-    expect(wrapper.get(".general-kpis").text()).toContain("+162,00");
-    expect(wrapper.get(".project-card").text()).toContain("81,00");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("+81,00");
+    expect(wrapper.get(".cf-metrics-rail").text()).toContain("+162,00");
+    await wrapper.get(".cf-deal-trigger").trigger("click");
+    expect(wrapper.get(".cf-detail-drawer").text()).toContain("81,00");
   });
 
-  it("opens the earliest project from the maturity timeline", async () => {
+  it("opens the earliest project from the Gantt maturity timeline", async () => {
     const wrapper = mountView();
     await flushPromises();
 
-    const first = wrapper.get(".maturity-list button");
+    const first = wrapper.get(".cft-row");
     expect(first.text()).toContain("Barcelona");
     await first.trigger("click");
-    expect(wrapper.get(".estate-dialog").attributes("open")).toBeDefined();
+    expect(wrapper.get(".cf-dialog").attributes("open")).toBeDefined();
     expect(
-      wrapper.get<HTMLInputElement>(".form-grid input").element.value,
+      wrapper.get<HTMLInputElement>(".cf-form-grid input").element.value,
     ).toBe("Barcelona");
   });
 
@@ -212,20 +242,20 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.find(".empty-estate").exists()).toBe(false);
+    expect(wrapper.find(".cf-empty").exists()).toBe(false);
     await wrapper.get('[role="alert"] button').trigger("click");
     await flushPromises();
-    expect(wrapper.findAll(".project-card")).toHaveLength(2);
+    expect(wrapper.findAll(".cf-panel--active .cf-deal-group")).toHaveLength(2);
   });
 
   it("opens the creation flow from the primary action", async () => {
     const wrapper = mountView();
     await flushPromises();
 
-    await wrapper.get(".add-project").trigger("click");
+    await wrapper.get(".cf-topbar-action").trigger("click");
 
-    expect(wrapper.get(".estate-dialog").attributes("open")).toBeDefined();
-    expect(wrapper.get(".estate-dialog").text()).toContain("Nueva inversión");
+    expect(wrapper.get(".cf-dialog").attributes("open")).toBeDefined();
+    expect(wrapper.get(".cf-dialog").text()).toContain("Nueva inversión");
   });
 
   it("edits returns and profits as dated movements", async () => {
@@ -238,16 +268,16 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    await wrapper.findAll(".project-actions button")[1].trigger("click");
+    await wrapper.findAll(".cf-edit-btn")[1].trigger("click");
 
-    expect(wrapper.findAll(".movement-row")).toHaveLength(2);
+    expect(wrapper.findAll(".cf-movement-row")).toHaveLength(2);
     expect(
-      wrapper.findAll<HTMLInputElement>(".movement-note input")[0].element
+      wrapper.findAll<HTMLInputElement>(".cf-movement-note input")[0].element
         .value,
     ).toBe("Amortización parcial");
-    await wrapper.findAll(".movement-editor header button")[1].trigger("click");
-    expect(wrapper.findAll(".movement-row")).toHaveLength(3);
-    await wrapper.get(".estate-dialog form").trigger("submit");
+    await wrapper.findAll(".cf-movements-actions button")[1].trigger("click");
+    expect(wrapper.findAll(".cf-movement-row")).toHaveLength(3);
+    await wrapper.get(".cf-dialog form").trigger("submit");
     await flushPromises();
 
     const request = apiMock.mock.calls.find(
@@ -276,12 +306,12 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    await wrapper.get(".project-actions button").trigger("click");
+    await wrapper.get(".cf-edit-btn").trigger("click");
     expect(
-      wrapper.get<HTMLInputElement>('.movement-row input[type="date"]').element
-        .value,
+      wrapper.get<HTMLInputElement>('.cf-movement-row input[type="date"]')
+        .element.value,
     ).toBe("");
-    await wrapper.get(".estate-dialog form").trigger("submit");
+    await wrapper.get(".cf-dialog form").trigger("submit");
     await flushPromises();
 
     const request = apiMock.mock.calls
@@ -300,31 +330,33 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.get(".dashboard-lead h2").text()).toBe("Active capital");
+    expect(wrapper.get("#cf-live-capital-title").text()).toBe("Active capital");
     expect(wrapper.text()).toContain("Crowdfunding projects");
-    expect(wrapper.get(".live-capital").text()).toContain("€2,000.00");
-    expect(wrapper.findAll(".status")[0].text()).toBe("Active");
-    expect(wrapper.get(".add-project").text()).toContain("New investment");
+    expect(normalizeSpace(wrapper.get(".cf-total").text())).toContain(
+      "€2,000.00",
+    );
+    expect(wrapper.findAll(".cf-status")[0].text()).toBe("Active");
+    expect(wrapper.get(".cf-topbar-action").text()).toContain("New investment");
   });
 
-  it("separates completed projects into a collapsed section with full progress", async () => {
+  it("separates completed projects into a collapsed ledger with full progress", async () => {
     apiMock.mockResolvedValue([...projects, completedProject]);
     const wrapper = mountView();
     await flushPromises();
 
-    const activeGrid = wrapper.get(".project-grid--active");
-    const completed = wrapper.get("details.completed-projects");
+    const activePanel = wrapper.get(".cf-panel--active");
+    const completed = wrapper.get("details.cf-completed");
 
-    expect(activeGrid.text()).not.toContain("Valencia Finalizado");
-    expect(activeGrid.findAll(".project-card")).toHaveLength(2);
+    expect(activePanel.text()).not.toContain("Valencia Finalizado");
+    expect(activePanel.findAll(".cf-deal-group")).toHaveLength(2);
     expect(completed.attributes("open")).toBeUndefined();
     expect(completed.get("summary").text()).toContain("Proyectos completados");
     expect(completed.get("summary").text()).toContain("1 completado");
-    expect(completed.get(".project-progress").text()).toContain("Completado");
-    expect(completed.get(".progress-track").attributes("aria-valuenow")).toBe(
-      "100",
-    );
-    expect(completed.get(".progress-track i").attributes("style")).toContain(
+    expect(completed.get(".cf-status").text()).toBe("Completado");
+    expect(
+      completed.get(".cf-progress-track").attributes("aria-valuenow"),
+    ).toBe("100");
+    expect(completed.get(".cf-progress-track i").attributes("style")).toContain(
       "width: 100%",
     );
   });
@@ -334,13 +366,13 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    const completed = wrapper.get("details.completed-projects");
+    const completed = wrapper.get("details.cf-completed");
     await completed.get("summary").trigger("click");
 
     expect(completed.attributes("open")).toBeDefined();
-    await completed.get(".project-actions button").trigger("click");
-    expect(wrapper.get(".estate-dialog").attributes("open")).toBeDefined();
-    expect(wrapper.get(".estate-dialog").text()).toContain("Editar proyecto");
+    await completed.get(".cf-edit-btn").trigger("click");
+    expect(wrapper.get(".cf-dialog").attributes("open")).toBeDefined();
+    expect(wrapper.get(".cf-dialog").text()).toContain("Editar proyecto");
   });
 
   it("treats a risky project with no live capital as completed", async () => {
@@ -348,18 +380,15 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.get(".project-grid--active").text()).not.toContain(
+    expect(wrapper.get(".cf-panel--active").text()).not.toContain(
       "Riesgo devuelto",
     );
-    const completed = wrapper.get("details.completed-projects");
+    const completed = wrapper.get("details.cf-completed");
     expect(completed.text()).toContain("Riesgo devuelto");
-    expect(completed.get(".status").text()).toBe("Completado");
-    expect(completed.get(".progress-track").attributes("aria-valuenow")).toBe(
-      "100",
-    );
-    expect(completed.get(".progress-track i").attributes("style")).toContain(
-      "width: 100%",
-    );
+    expect(completed.get(".cf-status").text()).toBe("Completado");
+    expect(
+      completed.get(".cf-progress-track").attributes("aria-valuenow"),
+    ).toBe("100");
   });
 
   it("translates the completed-projects area into English", async () => {
@@ -368,15 +397,13 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.get(".active-projects-empty").text()).toContain(
+    expect(wrapper.get(".cf-active-empty").text()).toContain(
       "No active projects",
     );
-    expect(wrapper.get("details.completed-projects summary").text()).toContain(
+    expect(wrapper.get("details.cf-completed summary").text()).toContain(
       "Completed projects",
     );
-    expect(
-      wrapper.get(".completed-projects .project-progress").text(),
-    ).toContain("Completed");
+    expect(wrapper.get(".cf-completed .cf-status").text()).toBe("Completed");
   });
 
   it("keeps the global empty state when there are no investments", async () => {
@@ -384,9 +411,7 @@ describe("RealEstateView", () => {
     const wrapper = mountView();
     await flushPromises();
 
-    expect(wrapper.get(".empty-estate").text()).toContain(
-      "Aún no hay proyectos",
-    );
-    expect(wrapper.find("details.completed-projects").exists()).toBe(false);
+    expect(wrapper.get(".cf-empty").text()).toContain("Aún no hay proyectos");
+    expect(wrapper.find("details.cf-completed").exists()).toBe(false);
   });
 });

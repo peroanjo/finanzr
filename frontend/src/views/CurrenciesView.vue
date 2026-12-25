@@ -1,27 +1,49 @@
 <script setup lang="ts">
+import { getActivePinia } from "pinia";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
 import CurrencyRateChart from "../components/CurrencyRateChart.vue";
+import { registerMessages, reportingCurrency } from "../i18n";
+import { currenciesMessages } from "../i18n/currenciesMessages";
+import { useSessionStore } from "../stores/session";
 import type {
   FetchFxRatesResult,
   FxConvertResult,
+  FxExposureCurrency,
+  FxExposureResponse,
   FxRateChartResponse,
   FxRateItem,
   FxRatePayload,
 } from "../types/api";
-import { registerMessages } from "../i18n";
-import { currenciesMessages } from "../i18n/currenciesMessages";
+import "./currenciesNext.css";
 
 registerMessages(currenciesMessages);
 
-const { t, d, locale } = useI18n();
+const { t, d, n, locale } = useI18n();
+
+const hasTopbarTarget = ref(false);
+const canEdit = computed(() => {
+  if (!getActivePinia()) return true;
+  const session = useSessionStore();
+  const active = session.user?.workspaces.find(
+    (item) => item.id === session.user?.active_workspace_id,
+  );
+  return active ? active.role !== "viewer" : true;
+});
+
+const baseCurrency = computed(() =>
+  (reportingCurrency.value || "EUR").toUpperCase(),
+);
 
 const rates = ref<FxRateItem[]>([]);
+const exposure = ref<FxExposureResponse | null>(null);
+const exposureError = ref(false);
 const loading = ref(true);
 const error = ref("");
 const actionMessage = ref("");
 const updatingYahoo = ref(false);
+
 type FxChartRange = "1m" | "6m" | "1y" | "2y" | "custom";
 const fxChartRange = ref<FxChartRange>("1y");
 const fxChartRanges: FxChartRange[] = ["1m", "6m", "1y", "2y", "custom"];
@@ -29,26 +51,33 @@ const fxChart = ref<FxRateChartResponse | null>(null);
 const fxChartLoading = ref(false);
 const fxChartError = ref("");
 let fxChartRequest = 0;
-const today = new Date();
-const yearAgo = new Date(today);
-yearAgo.setFullYear(yearAgo.getFullYear() - 1);
+
+const todayDate = new Date();
+const yearAgoDate = new Date(todayDate);
+yearAgoDate.setFullYear(yearAgoDate.getFullYear() - 1);
 const dateInput = (value: Date) => value.toISOString().slice(0, 10);
-const fxCustomStart = ref(dateInput(yearAgo));
-const fxCustomEnd = ref(dateInput(today));
+const todayIso = dateInput(todayDate);
+
+const fxCustomStart = ref(dateInput(yearAgoDate));
+const fxCustomEnd = ref(todayIso);
 const fxDraftStart = ref(fxCustomStart.value);
 const fxDraftEnd = ref(fxCustomEnd.value);
 
-// Filters
-const selectedPair = ref("all");
+// Active pair selection + invert toggle
+const selectedCanonicalKey = ref<string>("");
+const invertedPair = ref(false);
+const activeTab = ref<"quotes" | "manual">("quotes");
 
-// Live Converter State
-const calcAmount = ref<number>(100);
+// Live Converter State (always defaults to today)
+const calcAmount = ref<number>(1000);
 const calcFrom = ref("USD");
-const calcTo = ref("EUR");
-const calcDate = ref(new Date().toISOString().slice(0, 10));
+const calcTo = ref(baseCurrency.value);
+const calcDate = ref(todayIso);
 const calcResult = ref<FxConvertResult | null>(null);
 const calcLoading = ref(false);
 const calcError = ref("");
+const copiedResult = ref(false);
+const quickAmounts = [100, 500, 1000, 5000];
 
 // Dialog States
 const rateDialog = ref<HTMLDialogElement>();
@@ -57,49 +86,279 @@ const fxCalendarDialog = ref<HTMLDialogElement>();
 const dialogMode = ref<"create" | "edit">("create");
 const dialogId = ref<string | null>(null);
 const formQuoteCurrency = ref("USD");
-const formBaseCurrency = ref("EUR");
-const formRateDate = ref(new Date().toISOString().slice(0, 10));
+const formBaseCurrency = ref(baseCurrency.value);
+const formRateDate = ref(todayIso);
 const formRate = ref<number | "">("");
-const formSource = ref("manual");
 const dialogBusy = ref(false);
 const dialogError = ref("");
 
-// Rate to Delete
 const targetDeleteRate = ref<FxRateItem | null>(null);
 const deleteBusy = ref(false);
 const deleteError = ref("");
 
-const uniquePairsInfo = computed(() => {
-  const map = new Map<string, FxRateItem>();
-  const sorted = [...rates.value].sort((a, b) => {
-    const byDate = a.rate_date.localeCompare(b.rate_date);
-    if (byDate !== 0) return byDate;
-    const scopeOrder = { provider: 0, workspace: 1 };
-    return (
-      scopeOrder[a.scope ?? "provider"] - scopeOrder[b.scope ?? "provider"]
-    );
-  });
-  for (const r of sorted) {
-    map.set(`${r.quote_currency}/${r.base_currency}`, r);
+interface CanonicalPair {
+  key: string;
+  from: string;
+  to: string;
+  rate: number;
+  inverse: number;
+  rateDate: string;
+  source: string;
+  scope: "provider" | "workspace";
+  ageDays: number;
+  isStale: boolean;
+  latestItem: FxRateItem;
+}
+
+const MAJOR_CURRENCIES = [
+  "EUR",
+  "USD",
+  "GBP",
+  "CHF",
+  "JPY",
+  "CAD",
+  "AUD",
+  "SEK",
+  "NOK",
+  "MXN",
+  "BRL",
+];
+
+const EXPOSURE_PALETTE = [
+  "#2563a6",
+  "#148a62",
+  "#d97706",
+  "#7c5ce0",
+  "#c46a4a",
+  "#0e8a8a",
+];
+
+function currencyName(code: string): string {
+  try {
+    const names = new Intl.DisplayNames([locale.value], { type: "currency" });
+    const resolved = names.of(code);
+    if (!resolved) return code;
+    return resolved.charAt(0).toUpperCase() + resolved.slice(1);
+  } catch {
+    return code;
   }
-  return Array.from(map.values()).sort((a, b) => {
-    const pairA = `${a.quote_currency}/${a.base_currency}`;
-    const pairB = `${b.quote_currency}/${b.base_currency}`;
-    return pairA.localeCompare(pairB);
+}
+
+function daysBetween(isoDate: string): number {
+  const parsed = Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`);
+  const now = Date.parse(`${todayIso}T00:00:00Z`);
+  if (Number.isNaN(parsed) || Number.isNaN(now)) return 0;
+  return Math.max(0, Math.round((now - parsed) / 86_400_000));
+}
+
+function canonicalOrientation(
+  a: string,
+  b: string,
+  base: string,
+): [string, string] {
+  if (b === base) return [a, b];
+  if (a === base) return [b, a];
+  return a < b ? [a, b] : [b, a];
+}
+
+const canonicalPairs = computed<CanonicalPair[]>(() => {
+  const base = baseCurrency.value;
+  const groups = new Map<string, FxRateItem[]>();
+
+  for (const item of rates.value) {
+    const [from, to] = canonicalOrientation(
+      item.quote_currency.toUpperCase(),
+      item.base_currency.toUpperCase(),
+      base,
+    );
+    const key = `${from}/${to}`;
+    const list = groups.get(key) ?? [];
+    list.push(item);
+    groups.set(key, list);
+  }
+
+  const scopeWeight = (scope?: string) => (scope === "workspace" ? 1 : 0);
+  const result: CanonicalPair[] = [];
+
+  for (const [key, items] of groups.entries()) {
+    const [from, to] = key.split("/");
+    const sorted = [...items].sort((a, b) => {
+      const byDate = b.rate_date.localeCompare(a.rate_date);
+      if (byDate !== 0) return byDate;
+      return scopeWeight(b.scope) - scopeWeight(a.scope);
+    });
+    const winner = sorted[0];
+    if (!winner || winner.rate <= 0) continue;
+
+    const isDirect =
+      winner.quote_currency.toUpperCase() === from &&
+      winner.base_currency.toUpperCase() === to;
+    const directRate = isDirect ? winner.rate : 1 / winner.rate;
+    const ageDays = daysBetween(winner.rate_date);
+
+    result.push({
+      key,
+      from,
+      to,
+      rate: directRate,
+      inverse: directRate > 0 ? 1 / directRate : 0,
+      rateDate: winner.rate_date,
+      source: winner.source,
+      scope: winner.scope ?? "provider",
+      ageDays,
+      isStale: ageDays > 7,
+      latestItem: winner,
+    });
+  }
+
+  const priorityOrder = ["USD", "GBP", "CHF", "JPY"];
+  return result.sort((a, b) => {
+    const aBase = a.to === base ? 0 : 1;
+    const bBase = b.to === base ? 0 : 1;
+    if (aBase !== bBase) return aBase - bBase;
+    const aPrio = priorityOrder.indexOf(a.from);
+    const bPrio = priorityOrder.indexOf(b.from);
+    if (aPrio !== -1 || bPrio !== -1) {
+      if (aPrio === -1) return 1;
+      if (bPrio === -1) return -1;
+      return aPrio - bPrio;
+    }
+    return a.key.localeCompare(b.key);
   });
 });
 
-const selectedFxRate = computed(() => {
-  if (selectedPair.value === "all") return null;
+const workspaceOverrides = computed<FxRateItem[]>(() =>
+  rates.value
+    .filter((item) => item.scope === "workspace")
+    .sort((a, b) => {
+      const byDate = b.rate_date.localeCompare(a.rate_date);
+      if (byDate !== 0) return byDate;
+      return `${a.quote_currency}/${a.base_currency}`.localeCompare(
+        `${b.quote_currency}/${b.base_currency}`,
+      );
+    }),
+);
+
+const availableCurrencies = computed<string[]>(() => {
+  const set = new Set<string>([baseCurrency.value]);
+  for (const pair of canonicalPairs.value) {
+    set.add(pair.from);
+    set.add(pair.to);
+  }
+  if (exposure.value) {
+    for (const row of exposure.value.currencies) {
+      set.add(row.currency);
+    }
+  }
+  for (const code of MAJOR_CURRENCIES) set.add(code);
+  return Array.from(set);
+});
+
+const activeCanonicalPair = computed<CanonicalPair | null>(() => {
+  if (!canonicalPairs.value.length) return null;
   return (
-    uniquePairsInfo.value.find(
-      (item) =>
-        `${item.quote_currency}/${item.base_currency}` === selectedPair.value,
-    ) || null
+    canonicalPairs.value.find(
+      (item) => item.key === selectedCanonicalKey.value,
+    ) ?? canonicalPairs.value[0]
   );
 });
 
-const latestFxChartPoint = computed(() => fxChart.value?.data.at(-1) ?? null);
+const heroFrom = computed(() => {
+  const pair = activeCanonicalPair.value;
+  if (!pair) return "USD";
+  return invertedPair.value ? pair.to : pair.from;
+});
+
+const heroTo = computed(() => {
+  const pair = activeCanonicalPair.value;
+  if (!pair) return baseCurrency.value;
+  return invertedPair.value ? pair.from : pair.to;
+});
+
+const heroStoredRate = computed(() => {
+  const pair = activeCanonicalPair.value;
+  if (!pair) return null;
+  return invertedPair.value ? pair.inverse : pair.rate;
+});
+
+const periodStats = computed(() => {
+  if (
+    !fxChart.value ||
+    fxChart.value.from_currency !== heroFrom.value ||
+    fxChart.value.to_currency !== heroTo.value
+  ) {
+    return null;
+  }
+  const pts = fxChart.value.data ?? [];
+  if (!pts.length) return null;
+
+  const first = pts[0];
+  const latest = pts[pts.length - 1];
+  let minPt = first;
+  let maxPt = first;
+  let sum = 0;
+
+  for (const pt of pts) {
+    sum += pt.rate;
+    if (pt.rate < minPt.rate) minPt = pt;
+    if (pt.rate > maxPt.rate) maxPt = pt;
+  }
+
+  const average = sum / pts.length;
+  const changePct =
+    first.rate > 0 ? ((latest.rate - first.rate) / first.rate) * 100 : 0;
+  const span = maxPt.rate - minPt.rate;
+  const rangePct =
+    span > 0
+      ? Math.min(100, Math.max(0, ((latest.rate - minPt.rate) / span) * 100))
+      : 50;
+
+  return {
+    first,
+    latest,
+    min: minPt,
+    max: maxPt,
+    average,
+    changePct,
+    rangePct,
+  };
+});
+
+const heroCurrentRate = computed<number | null>(
+  () => periodStats.value?.latest.rate ?? heroStoredRate.value,
+);
+
+const heroCurrentDate = computed<string>(
+  () =>
+    periodStats.value?.latest.fecha ??
+    activeCanonicalPair.value?.rateDate ??
+    "",
+);
+
+const heroHasMarketClose = computed(() => Boolean(periodStats.value?.latest));
+
+const heroRateParts = computed(() => {
+  const value = heroCurrentRate.value;
+  if (value == null || value <= 0) return { main: "—", tail: "" };
+  const decimals = Math.abs(value) < 0.1 ? 6 : 4;
+  const formatted = new Intl.NumberFormat(locale.value, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(value);
+  const sepIndex = Math.max(
+    formatted.lastIndexOf(","),
+    formatted.lastIndexOf("."),
+  );
+  if (sepIndex === -1 || formatted.length - sepIndex <= 3) {
+    return { main: formatted, tail: "" };
+  }
+  const splitAt = Math.abs(value) < 0.1 ? sepIndex + 5 : sepIndex + 3;
+  return {
+    main: formatted.slice(0, splitAt),
+    tail: formatted.slice(splitAt),
+  };
+});
+
 const fxCustomRangeValid = computed(() =>
   Boolean(
     fxDraftStart.value &&
@@ -108,14 +367,140 @@ const fxCustomRangeValid = computed(() =>
   ),
 );
 
-function selectCurrencyPair(item: FxRateItem) {
-  selectedPair.value = `${item.quote_currency}/${item.base_currency}`;
-  calcFrom.value = item.quote_currency;
-  calcTo.value = item.base_currency;
-  calcDate.value = item.rate_date;
+const isHistoricalConverterDate = computed(
+  () => Boolean(calcDate.value) && calcDate.value !== todayIso,
+);
+
+// Cross-rate map to workspace base currency for instant multi-currency equivalents
+const rateToBaseMap = computed<Record<string, number>>(() => {
+  const base = baseCurrency.value;
+  const map: Record<string, number> = { [base]: 1 };
+
+  for (const pair of canonicalPairs.value) {
+    if (pair.to === base && pair.rate > 0) {
+      map[pair.from] = pair.rate;
+    } else if (pair.from === base && pair.rate > 0) {
+      map[pair.to] = 1 / pair.rate;
+    }
+  }
+
+  // Keep Equivalents aligned with the live converter's active conversion rate
+  if (calcResult.value && calcResult.value.rate > 0) {
+    const {
+      from_currency: fromCode,
+      to_currency: toCode,
+      rate,
+    } = calcResult.value;
+    if (toCode === base) {
+      map[fromCode] = rate;
+    } else if (fromCode === base) {
+      map[toCode] = 1 / rate;
+    }
+  }
+
+  return map;
+});
+
+const equivalentRows = computed(() => {
+  const amount = Number(calcAmount.value);
+  const fromCode = calcFrom.value.toUpperCase();
+  const map = rateToBaseMap.value;
+  const fromToBase = map[fromCode];
+  if (!Number.isFinite(amount) || amount <= 0 || !fromToBase) return [];
+
+  const targetCodes = new Set<string>([baseCurrency.value]);
+  for (const pair of canonicalPairs.value) {
+    targetCodes.add(pair.from);
+    targetCodes.add(pair.to);
+  }
+  targetCodes.delete(fromCode);
+
+  const rows: Array<{
+    code: string;
+    name: string;
+    unitRate: number;
+    converted: number;
+    canonicalKey: string | null;
+    isActive: boolean;
+  }> = [];
+
+  for (const code of targetCodes) {
+    const codeToBase = map[code];
+    if (!codeToBase || codeToBase <= 0) continue;
+    const unitRate = fromToBase / codeToBase;
+    const [cFrom, cTo] = canonicalOrientation(
+      code,
+      baseCurrency.value,
+      baseCurrency.value,
+    );
+    const matchedPair = canonicalPairs.value.find(
+      (p) =>
+        p.key === `${cFrom}/${cTo}` ||
+        (p.from === fromCode && p.to === code) ||
+        (p.from === code && p.to === fromCode),
+    );
+    rows.push({
+      code,
+      name: currencyName(code),
+      unitRate,
+      converted: amount * unitRate,
+      canonicalKey: matchedPair?.key ?? null,
+      isActive:
+        activeCanonicalPair.value !== null &&
+        matchedPair?.key === activeCanonicalPair.value.key,
+    });
+  }
+
+  return rows;
+});
+
+const exposurePaletteByCode = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {};
+  const list = exposure.value?.currencies ?? [];
+  list.forEach((row, idx) => {
+    out[row.currency] = EXPOSURE_PALETTE[idx % EXPOSURE_PALETTE.length];
+  });
+  return out;
+});
+
+function formatRate(value: number, maxDecimals = 4): string {
+  const decimals =
+    Math.abs(value) < 0.1 ? Math.max(maxDecimals, 6) : maxDecimals;
+  return new Intl.NumberFormat(locale.value, {
+    minimumFractionDigits: Math.min(2, decimals),
+    maximumFractionDigits: decimals,
+  }).format(value);
 }
 
-function formatDate(isoDate: string) {
+function formatConvertedAmount(value: number, currencyCode: string): string {
+  const decimals =
+    currencyCode === "JPY"
+      ? 0
+      : Math.abs(value) > 0 && Math.abs(value) < 1
+        ? 4
+        : 2;
+  return new Intl.NumberFormat(locale.value, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(value);
+}
+
+function formatShortDate(isoDate: string): string {
+  void locale.value;
+  if (!isoDate) return "";
+  const dt = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
+  return Number.isNaN(dt.getTime())
+    ? isoDate
+    : new Intl.DateTimeFormat(locale.value, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      })
+        .format(dt)
+        .replace(".", "");
+}
+
+function formatNumericDate(isoDate: string): string {
   void locale.value;
   const dt = new Date(`${isoDate.slice(0, 10)}T00:00:00`);
   return Number.isNaN(dt.getTime())
@@ -123,17 +508,78 @@ function formatDate(isoDate: string) {
     : d(dt, { year: "numeric", month: "2-digit", day: "2-digit" });
 }
 
-function formatRawNumber(value: number, maxDecimals = 6) {
-  return new Intl.NumberFormat(locale.value, {
+function formatPercent(value: number, signed = true): string {
+  const abs = new Intl.NumberFormat(locale.value, {
     minimumFractionDigits: 2,
-    maximumFractionDigits: maxDecimals,
-  }).format(value);
+    maximumFractionDigits: 2,
+  }).format(Math.abs(value));
+  if (!signed) return `${abs} %`;
+  return `${value >= 0 ? "+" : "−"}${abs} %`;
+}
+
+function selectPairByKey(key: string, syncConverter = true) {
+  const pair = canonicalPairs.value.find((item) => item.key === key);
+  if (!pair) return;
+  selectedCanonicalKey.value = pair.key;
+  invertedPair.value = false;
+  if (syncConverter) {
+    calcFrom.value = pair.from;
+    calcTo.value = pair.to;
+  }
+}
+
+function toggleInvertPair() {
+  invertedPair.value = !invertedPair.value;
+  calcFrom.value = heroFrom.value;
+  calcTo.value = heroTo.value;
+}
+
+function selectExposureCurrency(row: FxExposureCurrency) {
+  if (row.is_base) return;
+  const [from, to] = canonicalOrientation(
+    row.currency,
+    baseCurrency.value,
+    baseCurrency.value,
+  );
+  const key = `${from}/${to}`;
+  if (canonicalPairs.value.some((pair) => pair.key === key)) {
+    selectPairByKey(key, true);
+  } else {
+    calcFrom.value = row.currency;
+    calcTo.value = baseCurrency.value;
+  }
+}
+
+function selectEquivalentRow(row: {
+  code: string;
+  canonicalKey: string | null;
+}) {
+  if (row.canonicalKey) {
+    selectPairByKey(row.canonicalKey, true);
+  } else {
+    calcTo.value = row.code;
+  }
+}
+
+async function copyConvertedResult() {
+  if (!calcResult.value) return;
+  const text = `${formatConvertedAmount(calcResult.value.converted_amount, calcResult.value.to_currency)} ${calcResult.value.to_currency}`;
+  try {
+    await navigator.clipboard?.writeText(text);
+    copiedResult.value = true;
+    window.setTimeout(() => {
+      copiedResult.value = false;
+    }, 1500);
+  } catch {
+    copiedResult.value = false;
+  }
 }
 
 async function loadFxChart() {
-  const selection = selectedFxRate.value;
+  const from = heroFrom.value;
+  const to = heroTo.value;
   const request = ++fxChartRequest;
-  if (!selection) {
+  if (!activeCanonicalPair.value || !from || !to) {
     fxChart.value = null;
     fxChartError.value = "";
     fxChartLoading.value = false;
@@ -143,10 +589,7 @@ async function loadFxChart() {
   fxChartLoading.value = true;
   fxChartError.value = "";
   try {
-    const query = new URLSearchParams({
-      from: selection.quote_currency,
-      to: selection.base_currency,
-    });
+    const query = new URLSearchParams({ from, to });
     if (fxChartRange.value === "custom") {
       query.set("start", fxCustomStart.value);
       query.set("end", fxCustomEnd.value);
@@ -192,22 +635,36 @@ function applyFxCustomRange() {
   if (alreadyCustom) void loadFxChart();
 }
 
-function inverseRate(rate: number) {
-  return rate > 0 ? 1 / rate : 0;
-}
-
-async function loadRates() {
-  loading.value = true;
+async function loadRates(showSpinner = true) {
+  if (showSpinner) loading.value = true;
   error.value = "";
   try {
-    rates.value = await api<FxRateItem[]>("/fx-rates");
-    const pairs = uniquePairsInfo.value.map(
-      (item) => `${item.quote_currency}/${item.base_currency}`,
-    );
-    if (!pairs.includes(selectedPair.value)) {
-      const firstPair = uniquePairsInfo.value[0];
-      if (firstPair) selectCurrencyPair(firstPair);
-      else selectedPair.value = "all";
+    const [ratesData, exposureData] = await Promise.all([
+      api<FxRateItem[]>("/fx-rates"),
+      api<FxExposureResponse>("/fx-rates/exposure").catch(() => {
+        exposureError.value = true;
+        return null;
+      }),
+    ]);
+    rates.value = Array.isArray(ratesData) ? ratesData : [];
+    if (exposureData && Array.isArray(exposureData.currencies)) {
+      exposure.value = exposureData;
+      exposureError.value = false;
+    } else {
+      exposure.value = null;
+    }
+
+    const keys = canonicalPairs.value.map((item) => item.key);
+    if (!keys.includes(selectedCanonicalKey.value)) {
+      const first = canonicalPairs.value[0];
+      if (first) {
+        selectedCanonicalKey.value = first.key;
+        invertedPair.value = false;
+        calcFrom.value = first.from;
+        calcTo.value = first.to;
+      } else {
+        selectedCanonicalKey.value = "";
+      }
     }
   } catch (reason) {
     error.value =
@@ -228,7 +685,7 @@ async function runLiveConversion() {
   calcLoading.value = true;
   calcError.value = "";
   try {
-    const query = `amount=${encodeURIComponent(calcAmount.value)}&from=${encodeURIComponent(calcFrom.value)}&to=${encodeURIComponent(calcTo.value)}&date=${encodeURIComponent(calcDate.value)}`;
+    const query = `amount=${encodeURIComponent(calcAmount.value)}&from=${encodeURIComponent(calcFrom.value)}&to=${encodeURIComponent(calcTo.value)}&date=${encodeURIComponent(calcDate.value || todayIso)}`;
     calcResult.value = await api<FxConvertResult>(`/fx-rates/convert?${query}`);
   } catch (reason) {
     calcResult.value = null;
@@ -251,8 +708,8 @@ async function fetchFromYahoo() {
     actionMessage.value = t("currencies.notifications.updatedYahoo", {
       count: result.updated_count,
     });
-    await loadRates();
-    await runLiveConversion();
+    await loadRates(false);
+    await Promise.all([loadFxChart(), runLiveConversion()]);
   } catch (reason) {
     actionMessage.value =
       reason instanceof Error
@@ -263,14 +720,17 @@ async function fetchFromYahoo() {
   }
 }
 
-function openCreateDialog() {
+function openCreateDialog(prefill?: {
+  from: string;
+  to: string;
+  rate?: number;
+}) {
   dialogMode.value = "create";
   dialogId.value = null;
-  formQuoteCurrency.value = "USD";
-  formBaseCurrency.value = "EUR";
-  formRateDate.value = new Date().toISOString().slice(0, 10);
-  formRate.value = "";
-  formSource.value = "manual";
+  formQuoteCurrency.value = prefill?.from ?? heroFrom.value ?? "USD";
+  formBaseCurrency.value = prefill?.to ?? heroTo.value ?? baseCurrency.value;
+  formRateDate.value = todayIso;
+  formRate.value = prefill?.rate ? Number(prefill.rate.toFixed(6)) : "";
   dialogError.value = "";
   rateDialog.value?.showModal();
 }
@@ -282,7 +742,6 @@ function openEditDialog(item: FxRateItem) {
   formBaseCurrency.value = item.base_currency;
   formRateDate.value = item.rate_date;
   formRate.value = item.rate;
-  formSource.value = item.source || "manual";
   dialogError.value = "";
   rateDialog.value?.showModal();
 }
@@ -307,7 +766,7 @@ async function saveRate() {
       base_currency: formBaseCurrency.value.trim().toUpperCase(),
       rate_date: formRateDate.value,
       rate: Number(formRate.value),
-      source: formSource.value.trim(),
+      source: "manual",
     };
     if (dialogMode.value === "edit" && dialogId.value) {
       await api(`/fx-rates/${dialogId.value}`, json("PUT", payloadData));
@@ -316,7 +775,7 @@ async function saveRate() {
     }
     rateDialog.value?.close();
     actionMessage.value = t("currencies.notifications.saveSuccess");
-    await loadRates();
+    await loadRates(false);
     await runLiveConversion();
   } catch (reason) {
     dialogError.value =
@@ -345,13 +804,13 @@ async function confirmDeleteRate() {
   deleteBusy.value = true;
   deleteError.value = "";
   try {
-    await api(`/fx-rates/${targetDeleteRate.value.id}?scope=pair`, {
+    await api(`/fx-rates/${targetDeleteRate.value.id}`, {
       method: "DELETE",
     });
     deleteDialog.value?.close();
     targetDeleteRate.value = null;
     actionMessage.value = t("currencies.notifications.deleteSuccess");
-    await loadRates();
+    await loadRates(false);
     await runLiveConversion();
   } catch (reason) {
     deleteError.value =
@@ -365,308 +824,220 @@ function swapConverterCurrencies() {
   const temp = calcFrom.value;
   calcFrom.value = calcTo.value;
   calcTo.value = temp;
-  void runLiveConversion();
 }
 
 watch([calcAmount, calcFrom, calcTo, calcDate], () => {
   void runLiveConversion();
 });
 
-watch([selectedPair, fxChartRange], () => {
+watch([heroFrom, heroTo, fxChartRange], () => {
   void loadFxChart();
 });
 
 onMounted(async () => {
-  await loadRates();
-  await runLiveConversion();
+  hasTopbarTarget.value = Boolean(
+    typeof document !== "undefined" &&
+    document.getElementById("app-topbar-page-actions"),
+  );
+  await loadRates(true);
+  await Promise.all([loadFxChart(), runLiveConversion()]);
 });
 </script>
 
 <template>
-  <section class="crypto-page currencies-page" aria-live="polite">
+  <section class="fx-shell" aria-live="polite">
+    <Teleport v-if="hasTopbarTarget && canEdit" to="#app-topbar-page-actions">
+      <button
+        type="button"
+        class="fx-topbar-btn fx-topbar-btn--ghost"
+        :disabled="updatingYahoo || loading"
+        @click="fetchFromYahoo"
+      >
+        <span aria-hidden="true">↻</span>
+        {{
+          updatingYahoo
+            ? t("currencies.topbar.updating")
+            : t("currencies.topbar.updateYahoo")
+        }}
+      </button>
+      <button
+        type="button"
+        class="fx-topbar-btn fx-topbar-btn--primary"
+        @click="openCreateDialog()"
+      >
+        <span aria-hidden="true">+</span>
+        {{ t("currencies.topbar.addManual") }}
+      </button>
+    </Teleport>
+
     <div
       v-if="loading"
-      class="crypto-loading"
+      class="fx-loading"
       :aria-label="t('currencies.loadingAria')"
     >
-      <div />
-      <div />
-      <div />
+      <div class="fx-skeleton fx-skeleton--hero" />
+      <div class="fx-skeleton fx-skeleton--grid" />
     </div>
 
-    <div v-else-if="error" class="overview-error" role="alert">
-      <span aria-hidden="true">!</span>
+    <div v-else-if="error" class="fx-error-card" role="alert">
       <div>
         <strong>{{ t("currencies.errors.loadTitle") }}</strong>
         <p>{{ error }}</p>
       </div>
-      <button type="button" @click="loadRates">
+      <button type="button" class="fx-btn-secondary" @click="loadRates(true)">
         {{ t("currencies.actions.retry") }}
       </button>
     </div>
 
     <template v-else>
-      <div class="crypto-top-grid">
-        <article class="crypto-panel assets-panel currency-list-panel">
-          <header class="crypto-panel-header">
-            <div>
-              <p class="section-label">
-                {{ t("currencies.rates.listSection") }}
-              </p>
-              <h2>{{ t("currencies.rates.listTitle") }}</h2>
-            </div>
-            <div class="asset-header-actions">
-              <button
-                type="button"
-                :disabled="!selectedFxRate"
-                @click="selectedFxRate && openEditDialog(selectedFxRate)"
-              >
-                {{ t("currencies.rates.edit") }}
-              </button>
-              <button
-                type="button"
-                :disabled="
-                  !selectedFxRate || selectedFxRate.scope === 'provider'
-                "
-                @click="selectedFxRate && openDeleteDialog(selectedFxRate)"
-                style="color: var(--fz-danger)"
-              >
-                {{ t("currencies.rates.delete") }}
-              </button>
-              <button class="primary" type="button" @click="openCreateDialog">
-                <span aria-hidden="true">+</span>
-                {{ t("currencies.rates.add") }}
-              </button>
-              <button
-                type="button"
-                :disabled="updatingYahoo"
-                @click="fetchFromYahoo"
-                style="margin-left: 8px"
-              >
-                <span aria-hidden="true">↻</span>
-                {{
-                  updatingYahoo
-                    ? t("currencies.rates.updating")
-                    : t("currencies.rates.updateYahoo")
-                }}
-              </button>
-            </div>
-          </header>
-
-          <div v-if="uniquePairsInfo.length" class="asset-table">
-            <div class="asset-table-head" aria-hidden="true">
-              <span>{{ t("currencies.rates.pair") }}</span
-              ><span>{{ t("currencies.rates.rate") }}</span
-              ><span>{{ t("currencies.rates.inverse") }}</span>
-            </div>
-            <button
-              v-for="item in uniquePairsInfo"
-              :key="`${item.quote_currency}/${item.base_currency}`"
-              type="button"
-              class="asset-row"
-              :class="{
-                active:
-                  selectedPair ===
-                  `${item.quote_currency}/${item.base_currency}`,
-              }"
-              @click="selectCurrencyPair(item)"
-            >
-              <span class="asset-identity">
-                <i aria-hidden="true">⇄</i>
-                <span>
-                  <strong
-                    >{{ item.quote_currency }} /
-                    {{ item.base_currency }}</strong
-                  >
-                  <small>{{ formatDate(item.rate_date) }}</small>
-                </span>
-              </span>
-              <span class="asset-cell">
-                <strong>{{ formatRawNumber(item.rate, 6) }}</strong>
-                <small>{{ t("currencies.rates.direct") }}</small>
-              </span>
-              <span class="asset-cell">
-                <strong>{{
-                  formatRawNumber(inverseRate(item.rate), 6)
-                }}</strong>
-                <small>{{ t("currencies.rates.inverseLabel") }}</small>
-              </span>
-            </button>
-          </div>
-          <div v-else class="crypto-empty">
-            <strong>{{ t("currencies.rates.noRates") }}</strong>
-            <p>{{ t("currencies.rates.noRatesHint") }}</p>
-          </div>
-        </article>
-
-        <article class="crypto-panel converter-panel">
-          <header class="crypto-panel-header">
-            <div>
-              <p class="section-label">
-                {{ t("currencies.converter.section") }}
-              </p>
-              <h2>{{ t("currencies.converter.title") }}</h2>
-            </div>
-            <span class="crypto-live"
-              ><i /> {{ t("currencies.converter.live") }}</span
-            >
-          </header>
-
-          <form class="fx-converter" @submit.prevent="runLiveConversion">
-            <div class="fx-converter-body">
-              <div class="fx-input-group">
-                <label class="fx-label">{{
-                  t("currencies.converter.amount")
-                }}</label>
-                <div class="fx-input-row">
-                  <input
-                    v-model.number="calcAmount"
-                    type="number"
-                    step="any"
-                    min="0"
-                    required
-                    class="fx-amount"
-                  />
-                  <input
-                    v-model="calcFrom"
-                    class="fx-currency"
-                    maxlength="3"
-                    minlength="3"
-                    pattern="[A-Za-z]{3}"
-                    required
-                  />
-                </div>
-              </div>
-
-              <div class="fx-divider">
-                <button
-                  type="button"
-                  class="fx-swap"
-                  :title="t('currencies.converter.swapCurrencies')"
-                  :aria-label="t('currencies.converter.swapCurrencies')"
-                  @click="swapConverterCurrencies"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="20"
-                    height="20"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    fill="none"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path
-                      d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
-                    />
-                  </svg>
-                </button>
-                <div class="fx-rate-hint" v-if="calcResult">
-                  1 {{ calcResult.from_currency }} =
-                  {{ formatRawNumber(calcResult.rate, 6) }}
-                  {{ calcResult.to_currency }}
-                </div>
-              </div>
-
-              <div class="fx-input-group is-result">
-                <label class="fx-label">{{
-                  t("currencies.converter.result")
-                }}</label>
-                <div class="fx-input-row">
-                  <div v-if="calcLoading" class="fx-amount is-loading">...</div>
-                  <div v-else-if="calcError" class="fx-amount is-error">!</div>
-                  <div v-else class="fx-amount result-amount">
-                    {{
-                      calcResult
-                        ? formatRawNumber(calcResult.converted_amount)
-                        : "0.00"
-                    }}
-                  </div>
-                  <input
-                    v-model="calcTo"
-                    class="fx-currency"
-                    maxlength="3"
-                    minlength="3"
-                    pattern="[A-Za-z]{3}"
-                    required
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div class="fx-converter-footer">
-              <label class="fx-date-picker">
-                <span>{{ t("currencies.converter.date") }}</span>
-                <input v-model="calcDate" type="date" required />
-              </label>
-              <div class="fx-source-info" v-if="calcResult">
-                <span
-                  class="source-tag"
-                  :class="calcResult.source === 'manual' ? 'manual' : 'yahoo'"
-                  >{{
-                    calcResult.source === "manual"
-                      ? t("currencies.rates.sourceManual")
-                      : t("currencies.rates.sourceYahoo")
-                  }}</span
-                >
-              </div>
-            </div>
-          </form>
-        </article>
+      <div v-if="actionMessage" class="fx-banner" role="status">
+        <span>{{ actionMessage }}</span>
+        <button
+          type="button"
+          class="fx-banner-close"
+          @click="actionMessage = ''"
+        >
+          {{ t("currencies.actions.dismiss") }}
+        </button>
       </div>
 
-      <article v-if="selectedFxRate" class="crypto-panel fx-chart-panel">
-        <header class="fx-chart-header">
-          <div>
-            <p class="section-label">{{ t("currencies.chart.section") }}</p>
-            <h2>
-              {{ t("currencies.chart.title") }} ·
-              {{ selectedFxRate.quote_currency }}/{{
-                selectedFxRate.base_currency
-              }}
-            </h2>
-            <p class="fx-chart-subtitle">
-              {{
-                t("currencies.chart.subtitle", {
-                  from: selectedFxRate.quote_currency,
-                  to: selectedFxRate.base_currency,
-                })
-              }}
-            </p>
+      <!-- Context Bar: Workspace Base Currency + Deduplicated Quick Pair Selector -->
+      <div class="fx-context-bar">
+        <div class="fx-context-left">
+          <span class="fx-base-pill">
+            <span>{{ t("currencies.context.baseCurrency") }}</span>
+            <strong>{{ baseCurrency }}</strong>
+          </span>
+
+          <div
+            v-if="canonicalPairs.length"
+            class="fx-pair-pills"
+            role="tablist"
+            :aria-label="t('currencies.rates.listTitle')"
+          >
+            <button
+              v-for="pair in canonicalPairs"
+              :key="pair.key"
+              type="button"
+              role="tab"
+              class="fx-pair-pill"
+              :class="{ 'is-active': activeCanonicalPair?.key === pair.key }"
+              :aria-selected="activeCanonicalPair?.key === pair.key"
+              @click="selectPairByKey(pair.key)"
+            >
+              <span>{{ pair.from }}/{{ pair.to }}</span>
+              <span class="fx-pair-pill-rate">{{
+                formatRate(pair.rate, 4)
+              }}</span>
+            </button>
           </div>
-          <div class="fx-chart-controls">
-            <div v-if="latestFxChartPoint" class="fx-chart-latest">
-              <span>{{ t("currencies.chart.latest") }}</span>
-              <strong
-                >{{ formatRawNumber(latestFxChartPoint.rate, 6) }}
-                {{ selectedFxRate.base_currency }}</strong
-              >
-              <small>{{
-                t("currencies.chart.latestDate", {
-                  date: formatDate(latestFxChartPoint.fecha),
-                })
-              }}</small>
+        </div>
+
+        <div v-if="!hasTopbarTarget && canEdit" class="fx-hero-controls">
+          <button
+            type="button"
+            class="fx-row-btn"
+            :disabled="updatingYahoo"
+            @click="fetchFromYahoo"
+          >
+            ↻
+            {{
+              updatingYahoo
+                ? t("currencies.topbar.updating")
+                : t("currencies.topbar.updateYahoo")
+            }}
+          </button>
+          <button
+            type="button"
+            class="fx-btn-primary"
+            @click="openCreateDialog()"
+          >
+            + {{ t("currencies.topbar.addManual") }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. Hero Card: Active Currency Pair Rate + Market History Chart + 4 KPIs -->
+      <article v-if="activeCanonicalPair" class="fx-card">
+        <header class="fx-hero-top">
+          <div class="fx-hero-identity">
+            <div class="fx-hero-eyebrow-row">
+              <span class="fx-hero-eyebrow">
+                {{
+                  t("currencies.hero.pairEyebrow", {
+                    from: heroFrom,
+                    to: heroTo,
+                  })
+                }}
+                · {{ currencyName(heroFrom) }}
+              </span>
+              <span v-if="heroCurrentDate" class="fx-hero-chip">
+                {{
+                  heroHasMarketClose
+                    ? t("currencies.hero.latestClose", {
+                        date: formatShortDate(heroCurrentDate),
+                      })
+                    : t("currencies.hero.savedRate", {
+                        date: formatShortDate(heroCurrentDate),
+                      })
+                }}
+              </span>
             </div>
+
+            <div class="fx-hero-value-line">
+              <strong class="fx-hero-rate">
+                {{ heroRateParts.main
+                }}<span v-if="heroRateParts.tail" class="fx-hero-rate-tail">{{
+                  heroRateParts.tail
+                }}</span>
+              </strong>
+              <span class="fx-hero-rate-unit">{{ heroTo }}</span>
+            </div>
+
+            <div v-if="periodStats" class="fx-hero-delta-row">
+              <span
+                class="fx-delta-pill"
+                :class="{
+                  'is-positive': periodStats.changePct > 0.005,
+                  'is-negative': periodStats.changePct < -0.005,
+                }"
+              >
+                {{ formatPercent(periodStats.changePct) }}
+              </span>
+              <span class="fx-hero-span">
+                {{ formatShortDate(periodStats.first.fecha) }} →
+                {{ formatShortDate(periodStats.latest.fecha) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="fx-hero-controls">
+            <button
+              type="button"
+              class="fx-invert-btn"
+              :aria-label="
+                t('currencies.context.invertPairAria', {
+                  from: heroFrom,
+                  to: heroTo,
+                })
+              "
+              @click="toggleInvertPair"
+            >
+              <span aria-hidden="true">⇄</span>
+              {{ t("currencies.context.invertPair") }}
+            </button>
+
             <div
-              class="fx-range-control"
+              class="fx-segmented"
+              role="group"
               :aria-label="t('currencies.chart.rangeAria')"
             >
               <button
                 v-for="rangeOption in fxChartRanges"
                 :key="rangeOption"
                 type="button"
-                :class="{ active: fxChartRange === rangeOption }"
+                :class="{ 'is-active': fxChartRange === rangeOption }"
                 :aria-pressed="fxChartRange === rangeOption"
-                :aria-label="
-                  rangeOption === 'custom'
-                    ? t('currencies.chart.customPeriod')
-                    : undefined
-                "
-                :title="
-                  rangeOption === 'custom'
-                    ? t('currencies.chart.customPeriod')
-                    : undefined
-                "
                 @click="selectFxChartRange(rangeOption)"
               >
                 {{
@@ -678,143 +1049,819 @@ onMounted(async () => {
             </div>
           </div>
         </header>
-        <div v-if="fxChartLoading" class="fx-chart-state">
-          {{ t("currencies.chart.loading") }}
+
+        <div class="fx-chart-body">
+          <div v-if="fxChartLoading" class="fx-chart-state">
+            {{ t("currencies.chart.loading") }}
+          </div>
+          <div v-else-if="fxChartError" class="fx-chart-state" role="alert">
+            <strong>{{ t("currencies.chart.unavailable") }}</strong>
+            <span>{{ fxChartError }}</span>
+            <button type="button" class="fx-btn-secondary" @click="loadFxChart">
+              {{ t("currencies.actions.retry") }}
+            </button>
+          </div>
+          <CurrencyRateChart
+            v-else-if="fxChart?.data.length"
+            :points="fxChart.data"
+            :from-currency="heroFrom"
+            :to-currency="heroTo"
+            :average-rate="periodStats?.average ?? null"
+            :average-label="t('currencies.hero.average')"
+            :change-label="t('currencies.hero.periodChange')"
+          />
+          <div v-else class="fx-chart-state">
+            {{ t("currencies.chart.empty") }}
+          </div>
         </div>
-        <div
-          v-else-if="fxChartError"
-          class="fx-chart-state error-state"
-          role="alert"
-        >
-          <strong>{{ t("currencies.chart.unavailable") }}</strong>
-          <p>{{ fxChartError }}</p>
-          <button type="button" @click="loadFxChart">
-            {{ t("currencies.actions.retry") }}
-          </button>
+
+        <footer class="fx-hero-kpis">
+          <div class="fx-kpi">
+            <span class="fx-kpi-label">{{ t("currencies.hero.inverse") }}</span>
+            <strong class="fx-kpi-value">
+              {{
+                heroCurrentRate && heroCurrentRate > 0
+                  ? `${formatRate(1 / heroCurrentRate, 4)} ${heroFrom}`
+                  : "—"
+              }}
+            </strong>
+            <span class="fx-kpi-sub">
+              {{
+                t("currencies.hero.inverseMeta", {
+                  from: heroFrom,
+                  to: heroTo,
+                })
+              }}
+            </span>
+          </div>
+
+          <div class="fx-kpi">
+            <span class="fx-kpi-label">{{
+              t("currencies.hero.periodLow")
+            }}</span>
+            <strong class="fx-kpi-value">
+              {{
+                periodStats
+                  ? `${formatRate(periodStats.min.rate, 4)} ${heroTo}`
+                  : "—"
+              }}
+            </strong>
+            <span class="fx-kpi-sub">
+              {{ periodStats ? formatShortDate(periodStats.min.fecha) : "—" }}
+            </span>
+          </div>
+
+          <div class="fx-kpi">
+            <span class="fx-kpi-label">{{
+              t("currencies.hero.periodHigh")
+            }}</span>
+            <strong class="fx-kpi-value">
+              {{
+                periodStats
+                  ? `${formatRate(periodStats.max.rate, 4)} ${heroTo}`
+                  : "—"
+              }}
+            </strong>
+            <span class="fx-kpi-sub">
+              {{ periodStats ? formatShortDate(periodStats.max.fecha) : "—" }}
+            </span>
+          </div>
+
+          <div class="fx-kpi">
+            <span class="fx-kpi-label">{{ t("currencies.hero.average") }}</span>
+            <strong class="fx-kpi-value">
+              {{
+                periodStats
+                  ? `${formatRate(periodStats.average, 4)} ${heroTo}`
+                  : "—"
+              }}
+            </strong>
+            <template v-if="periodStats">
+              <div class="fx-range-meter" aria-hidden="true">
+                <span
+                  class="fx-range-meter-fill"
+                  :style="{ width: `${periodStats.rangePct}%` }"
+                />
+                <span
+                  class="fx-range-meter-dot"
+                  :style="{ left: `${periodStats.rangePct}%` }"
+                />
+              </div>
+              <span class="fx-kpi-sub">
+                {{
+                  t("currencies.hero.rangePosition", {
+                    percent: Math.round(periodStats.rangePct),
+                  })
+                }}
+              </span>
+            </template>
+          </div>
+        </footer>
+      </article>
+
+      <!-- 2. Interactive FX Desk: Converter + Multi-Currency Equivalents -->
+      <div class="fx-desk-grid">
+        <article class="fx-card">
+          <header class="fx-card-head">
+            <div>
+              <h2 class="fx-card-title">
+                {{ t("currencies.converter.title") }}
+              </h2>
+              <p class="fx-card-sub">
+                {{
+                  calcResult
+                    ? t("currencies.converter.rateUsed", {
+                        from: calcResult.from_currency,
+                        rate: formatRate(calcResult.rate, 6),
+                        to: calcResult.to_currency,
+                      })
+                    : t("currencies.converter.section")
+                }}
+              </p>
+            </div>
+            <span
+              class="fx-status-pill"
+              :class="{ 'is-historical': isHistoricalConverterDate }"
+            >
+              <i aria-hidden="true" />
+              {{
+                isHistoricalConverterDate
+                  ? t("currencies.converter.historical", {
+                      date: formatShortDate(calcDate),
+                    })
+                  : t("currencies.converter.live")
+              }}
+            </span>
+          </header>
+
+          <form class="fx-converter-body" @submit.prevent="runLiveConversion">
+            <div
+              class="fx-preset-row"
+              role="group"
+              :aria-label="t('currencies.converter.quickAmountsAria')"
+            >
+              <button
+                v-for="preset in quickAmounts"
+                :key="preset"
+                type="button"
+                class="fx-preset-btn"
+                :class="{ 'is-active': calcAmount === preset }"
+                @click="calcAmount = preset"
+              >
+                {{ new Intl.NumberFormat(locale).format(preset) }}
+              </button>
+            </div>
+
+            <div class="fx-conv-box">
+              <span class="fx-conv-label">{{
+                t("currencies.converter.amount")
+              }}</span>
+              <input
+                v-model.number="calcAmount"
+                type="number"
+                step="any"
+                min="0"
+                required
+                class="fx-conv-input"
+                :aria-label="t('currencies.converter.amount')"
+              />
+              <select
+                v-model="calcFrom"
+                class="fx-currency-select"
+                :aria-label="t('currencies.converter.from')"
+              >
+                <option
+                  v-for="code in availableCurrencies"
+                  :key="`from-${code}`"
+                  :value="code"
+                >
+                  {{ code }}
+                </option>
+              </select>
+            </div>
+
+            <div class="fx-swap-row">
+              <button
+                type="button"
+                class="fx-swap-btn"
+                :title="t('currencies.converter.swapCurrencies')"
+                :aria-label="t('currencies.converter.swapCurrencies')"
+                @click="swapConverterCurrencies"
+              >
+                ⇄
+              </button>
+              <span v-if="calcResult" class="fx-rate-caption">
+                1 {{ calcResult.to_currency }} =
+                {{
+                  calcResult.rate > 0 ? formatRate(1 / calcResult.rate, 4) : "—"
+                }}
+                {{ calcResult.from_currency }}
+              </span>
+              <button
+                v-if="calcResult && !calcLoading && !calcError"
+                type="button"
+                class="fx-copy-btn"
+                @click="copyConvertedResult"
+              >
+                {{
+                  copiedResult
+                    ? t("currencies.converter.copied")
+                    : t("currencies.converter.copy")
+                }}
+              </button>
+            </div>
+
+            <div class="fx-conv-box is-result">
+              <span class="fx-conv-label">{{
+                t("currencies.converter.result")
+              }}</span>
+              <div v-if="calcLoading" class="fx-conv-output is-muted">
+                {{ t("currencies.converter.calculating") }}
+              </div>
+              <div v-else-if="calcError" class="fx-conv-output is-error">
+                {{ calcError }}
+              </div>
+              <div v-else class="fx-conv-output">
+                {{
+                  calcResult
+                    ? formatConvertedAmount(
+                        calcResult.converted_amount,
+                        calcResult.to_currency,
+                      )
+                    : "0,00"
+                }}
+              </div>
+              <select
+                v-model="calcTo"
+                class="fx-currency-select"
+                :aria-label="t('currencies.converter.to')"
+              >
+                <option
+                  v-for="code in availableCurrencies"
+                  :key="`to-${code}`"
+                  :value="code"
+                >
+                  {{ code }}
+                </option>
+              </select>
+            </div>
+
+            <div class="fx-converter-foot">
+              <div class="fx-date-field">
+                <label>
+                  <span>{{ t("currencies.converter.date") }}</span>
+                  <input v-model="calcDate" type="date" required />
+                </label>
+                <button
+                  v-if="isHistoricalConverterDate"
+                  type="button"
+                  class="fx-today-link"
+                  @click="calcDate = todayIso"
+                >
+                  {{ t("currencies.converter.backToToday") }}
+                </button>
+              </div>
+              <span
+                v-if="calcResult"
+                class="fx-source-badge"
+                :class="{ 'is-manual': calcResult.source === 'manual' }"
+              >
+                {{
+                  calcResult.source === "manual"
+                    ? t("currencies.rates.sourceManual")
+                    : t("currencies.rates.sourceYahoo")
+                }}
+              </span>
+            </div>
+          </form>
+        </article>
+
+        <article class="fx-card">
+          <header class="fx-card-head">
+            <div>
+              <h2 class="fx-card-title">
+                {{ t("currencies.converter.equivalentsTitle") }}
+              </h2>
+              <p class="fx-card-sub">
+                {{
+                  t("currencies.converter.equivalentsSubtitle", {
+                    amount: new Intl.NumberFormat(locale).format(
+                      Number(calcAmount) || 0,
+                    ),
+                    currency: calcFrom,
+                  })
+                }}
+              </p>
+            </div>
+          </header>
+
+          <div v-if="equivalentRows.length" class="fx-equiv-list">
+            <button
+              v-for="row in equivalentRows"
+              :key="row.code"
+              type="button"
+              class="fx-equiv-row"
+              :class="{ 'is-active': row.isActive }"
+              @click="selectEquivalentRow(row)"
+            >
+              <span class="fx-code-badge">{{ row.code }}</span>
+              <span class="fx-equiv-meta">
+                <span class="fx-equiv-name">{{ row.name }}</span>
+                <span class="fx-equiv-unit">
+                  1 {{ calcFrom }} = {{ formatRate(row.unitRate, 4) }}
+                  {{ row.code }}
+                </span>
+              </span>
+              <strong class="fx-equiv-val">
+                {{ formatConvertedAmount(row.converted, row.code) }}
+                {{ row.code }}
+              </strong>
+            </button>
+          </div>
+          <div v-else class="fx-empty-inline">
+            {{ t("currencies.converter.equivalentsEmpty") }}
+          </div>
+        </article>
+      </div>
+
+      <!-- 3. Portfolio FX Exposure Card (Option B) -->
+      <article class="fx-card">
+        <header class="fx-exposure-head">
+          <div>
+            <h2 class="fx-card-title">{{ t("currencies.exposure.title") }}</h2>
+            <p class="fx-card-sub">{{ t("currencies.exposure.subtitle") }}</p>
+          </div>
+
+          <div
+            v-if="exposure && exposure.total_value > 0"
+            class="fx-exposure-summary"
+          >
+            <span class="fx-exposure-summary-label">
+              {{ t("currencies.exposure.foreignExposure") }}
+            </span>
+            <strong class="fx-exposure-summary-val">
+              <template v-if="exposure.foreign_value > 0">
+                {{ formatPercent(exposure.foreign_share * 100, false) }} ·
+                {{ n(exposure.foreign_value, "currency") }}
+              </template>
+              <template v-else>
+                {{
+                  t("currencies.exposure.allBase", {
+                    currency: exposure.base_currency,
+                  })
+                }}
+              </template>
+            </strong>
+          </div>
+        </header>
+
+        <div v-if="exposureError" class="fx-empty-inline">
+          {{ t("currencies.exposure.error") }}
         </div>
-        <CurrencyRateChart
-          v-else-if="fxChart?.data.length"
-          :points="fxChart.data"
-          :from-currency="fxChart.from_currency"
-          :to-currency="fxChart.to_currency"
-        />
-        <div v-else class="fx-chart-state">
-          {{ t("currencies.chart.empty") }}
+        <template v-else-if="exposure && exposure.currencies.length">
+          <div class="fx-exposure-strip-wrap">
+            <div class="fx-exposure-strip" aria-hidden="true">
+              <span
+                v-for="row in exposure.currencies"
+                :key="`seg-${row.currency}`"
+                class="fx-exposure-seg"
+                :style="{
+                  flexGrow: Math.max(row.share, 0.008),
+                  background: exposurePaletteByCode[row.currency],
+                }"
+              />
+            </div>
+          </div>
+
+          <div class="fx-table-scroll">
+            <table class="fx-table">
+              <thead>
+                <tr>
+                  <th>{{ t("currencies.exposure.currencyCol") }}</th>
+                  <th>{{ t("currencies.exposure.sourcesCol") }}</th>
+                  <th class="is-num">
+                    {{ t("currencies.exposure.weightCol") }}
+                  </th>
+                  <th class="is-num">
+                    {{
+                      t("currencies.exposure.valueCol", {
+                        currency: exposure.base_currency,
+                      })
+                    }}
+                  </th>
+                  <th class="is-num">
+                    {{ t("currencies.exposure.impactCol") }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="row in exposure.currencies"
+                  :key="row.currency"
+                  :class="{ 'is-clickable': !row.is_base }"
+                  @click="selectExposureCurrency(row)"
+                >
+                  <td>
+                    <div class="fx-curr-cell">
+                      <span
+                        class="fx-curr-dot"
+                        :style="{
+                          background: exposurePaletteByCode[row.currency],
+                        }"
+                        aria-hidden="true"
+                      />
+                      <div class="fx-curr-text">
+                        <div class="fx-curr-head">
+                          <strong class="fx-curr-code">{{
+                            row.currency
+                          }}</strong>
+                          <span v-if="row.is_base" class="fx-base-tag">
+                            {{ t("currencies.exposure.baseBadge") }}
+                          </span>
+                        </div>
+                        <span class="fx-curr-name">{{
+                          currencyName(row.currency)
+                        }}</span>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="fx-sources-list">
+                      <span
+                        v-for="src in row.sources"
+                        :key="`${row.currency}-${src.source}`"
+                        class="fx-source-chip"
+                      >
+                        {{ t(`currencies.exposure.sources.${src.source}`) }}
+                        ({{ src.count }})
+                      </span>
+                    </div>
+                  </td>
+                  <td class="is-num">
+                    <span class="fx-weight-cell">
+                      <span class="fx-weight-bar" aria-hidden="true">
+                        <i
+                          :style="{
+                            width: `${Math.max(row.share * 100, 2)}%`,
+                            background: exposurePaletteByCode[row.currency],
+                          }"
+                        />
+                      </span>
+                      <span class="fx-mono">
+                        {{ formatPercent(row.share * 100, false) }}
+                      </span>
+                    </span>
+                  </td>
+                  <td class="is-num fx-strong-mono">
+                    {{ n(row.value, "currency") }}
+                  </td>
+                  <td class="is-num">
+                    <span v-if="row.is_base" class="fx-muted">
+                      {{ t("currencies.exposure.noFxRisk") }}
+                    </span>
+                    <span v-else class="fx-mono">
+                      ±{{ n(row.impact_5pct, "currency") }}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+        <div v-else class="fx-empty-state">
+          <strong>{{ t("currencies.exposure.emptyTitle") }}</strong>
+          <p>{{ t("currencies.exposure.emptyHint") }}</p>
         </div>
+      </article>
+
+      <!-- 4. Bottom Tabbed Ledger: Quotes vs. Manual Overrides -->
+      <article class="fx-card">
+        <div class="fx-tabs-bar">
+          <div class="fx-tabs-nav" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="fx-tab-btn"
+              :class="{ 'is-active': activeTab === 'quotes' }"
+              :aria-selected="activeTab === 'quotes'"
+              @click="activeTab = 'quotes'"
+            >
+              <span>{{ t("currencies.tabs.quotes") }}</span>
+              <span class="fx-tab-count">{{ canonicalPairs.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="fx-tab-btn"
+              :class="{ 'is-active': activeTab === 'manual' }"
+              :aria-selected="activeTab === 'manual'"
+              @click="activeTab = 'manual'"
+            >
+              <span>{{ t("currencies.tabs.manualOverrides") }}</span>
+              <span class="fx-tab-count">{{ workspaceOverrides.length }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Deduplicated Active Pairs -->
+        <template v-if="activeTab === 'quotes'">
+          <div v-if="canonicalPairs.length" class="fx-table-scroll">
+            <table class="fx-table">
+              <thead>
+                <tr>
+                  <th>{{ t("currencies.rates.pair") }}</th>
+                  <th class="is-num">{{ t("currencies.rates.rate") }}</th>
+                  <th class="is-num">{{ t("currencies.rates.inverse") }}</th>
+                  <th>{{ t("currencies.rates.date") }}</th>
+                  <th>{{ t("currencies.rates.source") }}</th>
+                  <th v-if="canEdit" class="is-num">
+                    {{ t("currencies.rates.actions") }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="pair in canonicalPairs"
+                  :key="pair.key"
+                  class="is-clickable"
+                  :class="{
+                    'is-selected': activeCanonicalPair?.key === pair.key,
+                  }"
+                  @click="selectPairByKey(pair.key)"
+                >
+                  <td>
+                    <div class="fx-curr-text">
+                      <strong class="fx-curr-code">
+                        {{ pair.from }} / {{ pair.to }}
+                      </strong>
+                      <span class="fx-curr-name">{{
+                        currencyName(pair.from)
+                      }}</span>
+                    </div>
+                  </td>
+                  <td class="is-num fx-strong-mono">
+                    {{ formatRate(pair.rate, 6) }}
+                  </td>
+                  <td class="is-num fx-mono fx-muted">
+                    {{ formatRate(pair.inverse, 6) }}
+                  </td>
+                  <td>
+                    <div class="fx-curr-head">
+                      <span class="fx-mono">{{
+                        formatNumericDate(pair.rateDate)
+                      }}</span>
+                      <span
+                        class="fx-fresh-pill"
+                        :class="pair.isStale ? 'is-stale' : 'is-fresh'"
+                      >
+                        {{
+                          pair.isStale
+                            ? t("currencies.rates.stale", {
+                                days: pair.ageDays,
+                              })
+                            : t("currencies.rates.fresh")
+                        }}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <span
+                      class="fx-source-badge"
+                      :class="{ 'is-manual': pair.scope === 'workspace' }"
+                    >
+                      {{
+                        pair.scope === "workspace"
+                          ? t("currencies.rates.sourceManual")
+                          : t("currencies.rates.sourceYahoo")
+                      }}
+                    </span>
+                  </td>
+                  <td v-if="canEdit" class="is-num" @click.stop>
+                    <button
+                      type="button"
+                      class="fx-row-btn"
+                      @click="
+                        openCreateDialog({
+                          from: pair.from,
+                          to: pair.to,
+                          rate: pair.rate,
+                        })
+                      "
+                    >
+                      {{ t("currencies.rates.setManual") }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="fx-empty-state">
+            <strong>{{ t("currencies.rates.noRates") }}</strong>
+            <p>{{ t("currencies.rates.noRatesHint") }}</p>
+          </div>
+        </template>
+
+        <!-- Tab 2: Manual Workspace Overrides -->
+        <template v-else>
+          <div v-if="workspaceOverrides.length" class="fx-table-scroll">
+            <table class="fx-table">
+              <thead>
+                <tr>
+                  <th>{{ t("currencies.rates.pair") }}</th>
+                  <th>{{ t("currencies.rates.date") }}</th>
+                  <th class="is-num">{{ t("currencies.rates.rate") }}</th>
+                  <th class="is-num">{{ t("currencies.rates.inverse") }}</th>
+                  <th v-if="canEdit" class="is-num">
+                    {{ t("currencies.rates.actions") }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in workspaceOverrides" :key="item.id">
+                  <td>
+                    <strong class="fx-curr-code">
+                      {{ item.quote_currency }} / {{ item.base_currency }}
+                    </strong>
+                  </td>
+                  <td class="fx-mono">
+                    {{ formatNumericDate(item.rate_date) }}
+                  </td>
+                  <td class="is-num fx-strong-mono">
+                    {{ formatRate(item.rate, 6) }}
+                  </td>
+                  <td class="is-num fx-mono fx-muted">
+                    {{ item.rate > 0 ? formatRate(1 / item.rate, 6) : "—" }}
+                  </td>
+                  <td v-if="canEdit" class="is-num">
+                    <div class="fx-row-actions">
+                      <button
+                        type="button"
+                        class="fx-row-btn"
+                        @click="openEditDialog(item)"
+                      >
+                        {{ t("currencies.rates.edit") }}
+                      </button>
+                      <button
+                        type="button"
+                        class="fx-row-btn fx-row-btn--danger"
+                        @click="openDeleteDialog(item)"
+                      >
+                        {{ t("currencies.rates.delete") }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="fx-empty-state">
+            <strong>{{ t("currencies.rates.noOverridesTitle") }}</strong>
+            <p>{{ t("currencies.rates.noOverridesHint") }}</p>
+            <button
+              v-if="canEdit"
+              type="button"
+              class="fx-btn-primary"
+              @click="openCreateDialog()"
+            >
+              + {{ t("currencies.topbar.addManual") }}
+            </button>
+          </div>
+        </template>
       </article>
     </template>
 
+    <!-- Custom Date Range Dialog -->
     <dialog
       ref="fxCalendarDialog"
-      class="currency-dialog fx-calendar-dialog"
+      class="fx-dialog"
       aria-labelledby="fx-calendar-title"
       @cancel.prevent="closeFxCalendar"
     >
-      <form @submit.prevent="applyFxCustomRange">
-        <header class="currency-dialog-header">
-          <div>
-            <p class="section-label">
-              {{ t("currencies.chart.customPeriod") }}
-            </p>
-            <h2 id="fx-calendar-title">
-              {{ t("currencies.chart.selectDates") }}
-            </h2>
-          </div>
+      <form class="fx-dialog-form" @submit.prevent="applyFxCustomRange">
+        <header class="fx-dialog-head">
+          <p class="fx-dialog-eyebrow">
+            {{ t("currencies.chart.customPeriod") }}
+          </p>
+          <h2 id="fx-calendar-title">
+            {{ t("currencies.chart.selectDates") }}
+          </h2>
         </header>
-        <div class="fx-calendar-fields">
-          <label>
-            <span>{{ t("currencies.chart.fromDate") }}</span>
-            <input
-              v-model="fxDraftStart"
-              type="date"
-              :max="fxDraftEnd"
-              required
-            />
-          </label>
-          <span aria-hidden="true">→</span>
-          <label>
-            <span>{{ t("currencies.chart.toDate") }}</span>
-            <input
-              v-model="fxDraftEnd"
-              type="date"
-              :min="fxDraftStart"
-              required
-            />
-          </label>
+        <div class="fx-dialog-body">
+          <div class="fx-dialog-row-2">
+            <label class="fx-field">
+              <span>{{ t("currencies.chart.fromDate") }}</span>
+              <input
+                v-model="fxDraftStart"
+                type="date"
+                :max="fxDraftEnd"
+                required
+              />
+            </label>
+            <label class="fx-field">
+              <span>{{ t("currencies.chart.toDate") }}</span>
+              <input
+                v-model="fxDraftEnd"
+                type="date"
+                :min="fxDraftStart"
+                required
+              />
+            </label>
+          </div>
         </div>
-        <footer class="currency-dialog-actions">
-          <button type="button" @click="closeFxCalendar">
+        <footer class="fx-dialog-foot">
+          <button
+            type="button"
+            class="fx-btn-secondary"
+            @click="closeFxCalendar"
+          >
             {{ t("currencies.chart.cancel") }}
           </button>
-          <button class="primary" type="submit" :disabled="!fxCustomRangeValid">
+          <button
+            type="submit"
+            class="fx-btn-primary"
+            :disabled="!fxCustomRangeValid"
+          >
             {{ t("currencies.chart.applyPeriod") }}
           </button>
         </footer>
       </form>
     </dialog>
 
-    <!-- Create / Edit Dialog -->
-    <dialog ref="rateDialog" class="currency-dialog">
-      <form @submit.prevent="saveRate">
-        <header class="currency-dialog-header">
-          <div>
-            <p class="section-label">{{ t("currencies.rates.section") }}</p>
-            <h2>
-              {{
-                dialogMode === "edit"
-                  ? t("currencies.dialog.editTitle")
-                  : t("currencies.dialog.addTitle")
-              }}
-            </h2>
-          </div>
+    <!-- Create / Edit Manual Rate Dialog -->
+    <dialog
+      ref="rateDialog"
+      class="fx-dialog"
+      aria-labelledby="fx-rate-dialog-title"
+      @cancel.prevent="closeRateDialog"
+    >
+      <form class="fx-dialog-form" @submit.prevent="saveRate">
+        <header class="fx-dialog-head">
+          <p class="fx-dialog-eyebrow">{{ t("currencies.rates.section") }}</p>
+          <h2 id="fx-rate-dialog-title">
+            {{
+              dialogMode === "edit"
+                ? t("currencies.dialog.editTitle")
+                : t("currencies.dialog.addTitle")
+            }}
+          </h2>
         </header>
 
-        <div class="currency-dialog-fields">
-          <label>
-            <span>{{ t("currencies.dialog.quoteCurrency") }}</span>
-            <input
-              v-model="formQuoteCurrency"
-              class="currency-code-input"
-              maxlength="3"
-              minlength="3"
-              pattern="[A-Za-z]{3}"
-              required
-            />
-          </label>
-          <label>
-            <span>{{ t("currencies.dialog.baseCurrency") }}</span>
-            <input
-              v-model="formBaseCurrency"
-              class="currency-code-input"
-              maxlength="3"
-              minlength="3"
-              pattern="[A-Za-z]{3}"
-              required
-            />
-          </label>
-          <label>
-            <span>{{ t("currencies.dialog.rate") }}</span>
-            <input
-              v-model.number="formRate"
-              type="number"
-              step="any"
-              min="0.000000000001"
-              required
-            />
-          </label>
-          <label>
-            <span>{{ t("currencies.dialog.date") }}</span>
-            <input v-model="formRateDate" type="date" required />
-          </label>
+        <div class="fx-dialog-body">
+          <div class="fx-dialog-row-2">
+            <label class="fx-field">
+              <span>{{ t("currencies.dialog.quoteCurrency") }}</span>
+              <input
+                v-model="formQuoteCurrency"
+                maxlength="3"
+                minlength="3"
+                pattern="[A-Za-z]{3}"
+                required
+              />
+            </label>
+            <label class="fx-field">
+              <span>{{ t("currencies.dialog.baseCurrency") }}</span>
+              <input
+                v-model="formBaseCurrency"
+                maxlength="3"
+                minlength="3"
+                pattern="[A-Za-z]{3}"
+                required
+              />
+            </label>
+          </div>
+
+          <div class="fx-dialog-row-2">
+            <label class="fx-field">
+              <span>{{ t("currencies.dialog.rate") }}</span>
+              <input
+                v-model.number="formRate"
+                type="number"
+                step="any"
+                min="0.000001"
+                required
+              />
+            </label>
+            <label class="fx-field">
+              <span>{{ t("currencies.dialog.date") }}</span>
+              <input v-model="formRateDate" type="date" required />
+            </label>
+          </div>
+
+          <p v-if="dialogError" class="fx-dialog-error" role="alert">
+            {{ dialogError }}
+          </p>
         </div>
 
-        <p v-if="dialogError" class="dialog-error">{{ dialogError }}</p>
-
-        <footer class="currency-dialog-actions">
-          <button type="button" @click="closeRateDialog">
+        <footer class="fx-dialog-foot">
+          <button
+            type="button"
+            class="fx-btn-secondary"
+            :disabled="dialogBusy"
+            @click="closeRateDialog"
+          >
             {{ t("currencies.dialog.cancel") }}
           </button>
-          <button class="primary" type="submit" :disabled="dialogBusy">
+          <button type="submit" class="fx-btn-primary" :disabled="dialogBusy">
             {{
               dialogBusy
                 ? t("currencies.dialog.saving")
@@ -825,47 +1872,48 @@ onMounted(async () => {
       </form>
     </dialog>
 
-    <!-- Delete Confirm Dialog -->
-    <dialog ref="deleteDialog" class="currency-dialog currency-delete-dialog">
-      <form @submit.prevent="confirmDeleteRate">
-        <header class="currency-dialog-header">
-          <div>
-            <p class="section-label">{{ t("currencies.rates.section") }}</p>
-            <h2>{{ t("currencies.deleteDialog.title") }}</h2>
-          </div>
+    <!-- Delete Manual Rate Dialog -->
+    <dialog
+      ref="deleteDialog"
+      class="fx-dialog"
+      aria-labelledby="fx-delete-dialog-title"
+      @cancel.prevent="closeDeleteDialog"
+    >
+      <div class="fx-dialog-form">
+        <header class="fx-dialog-head">
+          <p class="fx-dialog-eyebrow">{{ t("currencies.rates.section") }}</p>
+          <h2 id="fx-delete-dialog-title">
+            {{ t("currencies.deleteDialog.title") }}
+          </h2>
         </header>
-
-        <div v-if="targetDeleteRate" class="delete-dialog-body">
-          <div class="delete-rate-card">
-            <i aria-hidden="true">⇄</i>
-            <div>
-              <strong
-                >{{ targetDeleteRate.quote_currency }} /
-                {{ targetDeleteRate.base_currency }}</strong
-              >
-              <small>{{ formatDate(targetDeleteRate.rate_date) }}</small>
-            </div>
-            <b>{{ formatRawNumber(targetDeleteRate.rate, 6) }}</b>
-          </div>
-          <p class="delete-hint">
+        <div class="fx-dialog-body">
+          <p v-if="targetDeleteRate" class="fx-dialog-copy">
             {{
               t("currencies.deleteDialog.confirmText", {
                 pair: `${targetDeleteRate.quote_currency}/${targetDeleteRate.base_currency}`,
-                date: formatDate(targetDeleteRate.rate_date),
+                date: formatNumericDate(targetDeleteRate.rate_date),
               })
             }}
           </p>
+          <p v-if="deleteError" class="fx-dialog-error" role="alert">
+            {{ deleteError }}
+          </p>
         </div>
-
-        <p v-if="deleteError" class="dialog-error" role="alert">
-          {{ deleteError }}
-        </p>
-
-        <footer class="currency-dialog-actions">
-          <button type="button" @click="closeDeleteDialog">
+        <footer class="fx-dialog-foot">
+          <button
+            type="button"
+            class="fx-btn-secondary"
+            :disabled="deleteBusy"
+            @click="closeDeleteDialog"
+          >
             {{ t("currencies.deleteDialog.cancel") }}
           </button>
-          <button class="danger" type="submit" :disabled="deleteBusy">
+          <button
+            type="button"
+            class="fx-btn-danger"
+            :disabled="deleteBusy"
+            @click="confirmDeleteRate"
+          >
             {{
               deleteBusy
                 ? t("currencies.deleteDialog.deleting")
@@ -873,1021 +1921,7 @@ onMounted(async () => {
             }}
           </button>
         </footer>
-      </form>
+      </div>
     </dialog>
   </section>
 </template>
-
-<style scoped>
-.crypto-page {
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
-}
-.currencies-page {
-  --fz-accent: var(--currency-accent);
-  --fz-accent-soft: color-mix(
-    in srgb,
-    var(--currency-accent) 12%,
-    var(--fz-surface)
-  );
-}
-
-.crypto-top-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.72fr);
-  gap: 20px;
-}
-.crypto-panel {
-  min-width: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 22px;
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.converter-panel,
-.assets-panel {
-  padding: 24px;
-}
-.converter-panel {
-  display: flex;
-  flex-direction: column;
-}
-.currency-list-panel {
-  min-height: 330px;
-}
-@media (min-width: 1181px) {
-  .currency-list-panel {
-    min-height: 430px;
-  }
-}
-.fx-chart-panel {
-  margin-top: 20px;
-  padding: 24px;
-}
-.fx-chart-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 20px;
-}
-.fx-chart-header h2 {
-  margin: 0;
-  color: var(--fz-ink);
-  font-size: 20px;
-  font-weight: 730;
-  letter-spacing: -0.03em;
-}
-.fx-chart-subtitle {
-  margin: 5px 0 0;
-  color: var(--fz-muted);
-  font-size: 11px;
-  line-height: 1.45;
-}
-.fx-chart-controls {
-  display: flex;
-  align-items: flex-end;
-  gap: 14px;
-}
-.fx-chart-latest {
-  display: grid;
-  gap: 2px;
-  min-width: max-content;
-  text-align: right;
-}
-.fx-chart-latest span,
-.fx-chart-latest small {
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 650;
-}
-.fx-chart-latest strong {
-  color: var(--fz-ink);
-  font-size: 15px;
-  font-weight: 760;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
-}
-.fx-range-control {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface-soft);
-}
-.fx-range-control button {
-  min-width: 33px;
-  padding: 6px 7px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 760;
-  cursor: pointer;
-}
-.fx-range-control button:hover {
-  color: var(--fz-ink);
-}
-.fx-range-control button.active {
-  background: var(--fz-surface);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--fz-ink) 13%, transparent);
-  color: var(--fz-accent);
-}
-.fx-range-control button:focus-visible,
-.fx-chart-state button:focus-visible {
-  outline: 2px solid var(--fz-accent);
-  outline-offset: 2px;
-}
-.fx-chart-state {
-  min-height: 320px;
-  display: grid;
-  place-content: center;
-  gap: 8px;
-  color: var(--fz-muted);
-  font-size: 12px;
-  text-align: center;
-}
-.fx-chart-state.error-state strong {
-  color: var(--fz-ink);
-}
-.fx-chart-state.error-state p {
-  max-width: 440px;
-  margin: 0;
-}
-.fx-chart-state button {
-  justify-self: center;
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-ink);
-  font: inherit;
-  font-weight: 700;
-  cursor: pointer;
-}
-.fx-chart-state button:hover {
-  border-color: var(--fz-accent);
-}
-.asset-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.asset-header-actions button {
-  min-height: 32px;
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 720;
-  cursor: pointer;
-}
-.asset-header-actions button:hover:not(:disabled) {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
-.asset-header-actions button.primary {
-  border-color: color-mix(in srgb, var(--fz-accent) 55%, var(--fz-line));
-  background: color-mix(in srgb, var(--fz-accent) 9%, transparent);
-  color: var(--fz-ink);
-}
-.asset-header-actions button.primary span {
-  margin-right: 3px;
-  color: var(--fz-accent);
-  font-size: 14px;
-}
-.asset-table {
-  margin-top: 19px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.asset-table-head,
-.asset-row {
-  min-width: 100%;
-  display: grid;
-  grid-template-columns: minmax(108px, 1.2fr) minmax(80px, 1fr) minmax(
-      80px,
-      1fr
-    );
-  gap: 8px;
-  align-items: center;
-}
-.asset-table-head {
-  padding: 0 8px 8px;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 710;
-}
-.asset-table-head span:not(:first-child) {
-  text-align: right;
-}
-.asset-row {
-  width: 100%;
-  padding: 11px 8px;
-  border: 0;
-  border-top: 1px solid var(--fz-line);
-  background: transparent;
-  color: var(--fz-ink);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    background 0.16s ease,
-    transform 0.16s ease;
-}
-.asset-row:hover {
-  background: var(--fz-surface-soft);
-}
-.asset-row.active {
-  background: color-mix(in srgb, var(--fz-accent) 8%, transparent);
-  box-shadow: inset 3px 0 var(--fz-accent);
-}
-.asset-identity {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.asset-identity > i {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--fz-accent) 14%, var(--fz-surface));
-  color: var(--fz-accent);
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 820;
-}
-.asset-identity strong,
-.asset-identity small,
-.asset-cell strong,
-.asset-cell small {
-  display: block;
-}
-.asset-identity strong {
-  font-size: 12px;
-  font-weight: 760;
-}
-.asset-identity small {
-  overflow: hidden;
-  margin-top: 2px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.asset-cell {
-  min-width: 0;
-  text-align: right;
-}
-.asset-cell small {
-  display: none;
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.asset-cell strong {
-  overflow: hidden;
-  font-size: 11px;
-  font-weight: 710;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.crypto-panel-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-.crypto-panel h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 730;
-  letter-spacing: -0.03em;
-}
-.section-label {
-  margin: 0 0 5px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  line-height: 1.4;
-  font-weight: 720;
-  letter-spacing: 0.035em;
-}
-.crypto-live {
-  padding: 6px 9px;
-  border-radius: 999px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 720;
-}
-.crypto-live i {
-  width: 6px;
-  height: 6px;
-  display: inline-block;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: var(--fz-accent);
-}
-
-.crypto-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 18px;
-  border-top: 1px solid var(--fz-line);
-  border-left: 1px solid var(--fz-line);
-}
-.crypto-kpi-grid > div {
-  min-width: 0;
-  padding: 14px;
-  display: grid;
-  gap: 4px;
-  border-right: 1px solid var(--fz-line);
-  border-bottom: 1px solid var(--fz-line);
-}
-.crypto-kpi-grid small,
-.crypto-kpi-grid span,
-.crypto-utility small,
-.crypto-utility span {
-  color: var(--fz-muted);
-  font-size: 11px;
-}
-.crypto-kpi-grid strong {
-  font-size: 16px;
-  font-weight: 740;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.025em;
-  color: var(--fz-ink);
-}
-.crypto-kpi-grid .primary-kpi {
-  grid-column: 1 / -1;
-  padding-block: 17px;
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--fz-accent) 9%, transparent),
-    transparent
-  );
-}
-.crypto-kpi-grid .primary-kpi strong {
-  font-size: 27px;
-  letter-spacing: -0.045em;
-}
-.crypto-utility {
-  position: relative;
-  margin-top: 17px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-}
-.crypto-actions {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.crypto-actions > button {
-  padding: 8px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 690;
-  cursor: pointer;
-}
-.crypto-actions > button:hover {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
-.crypto-actions > button:disabled {
-  opacity: 0.55;
-  cursor: wait;
-}
-
-.crypto-loading {
-  display: grid;
-  grid-template-columns: 1.35fr 0.72fr;
-  gap: 20px;
-}
-.crypto-loading div {
-  min-height: 330px;
-  border-radius: 22px;
-  background: linear-gradient(
-    90deg,
-    var(--fz-surface-soft),
-    var(--fz-surface),
-    var(--fz-surface-soft)
-  );
-  background-size: 220% 100%;
-  animation: skeleton 1.4s ease-in-out infinite;
-}
-.crypto-loading div:last-child {
-  min-height: 430px;
-  grid-column: 1 / -1;
-}
-
-.crypto-empty {
-  min-height: 190px;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  color: var(--fz-muted);
-  font-size: 11px;
-}
-.crypto-empty strong {
-  color: var(--fz-ink);
-  font-size: 13px;
-}
-.crypto-empty p {
-  margin: 5px 0 12px;
-}
-
-@keyframes skeleton {
-  0% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0 50%;
-  }
-}
-
-/* Converter: a compact transfer between two amounts, using the same
-   data-card language as the saved-rates panel. */
-.fx-converter {
-  min-height: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 19px;
-}
-
-.fx-converter-body {
-  min-height: 0;
-  flex: 1;
-  display: grid;
-  grid-template-rows: minmax(100px, 1fr) 34px minmax(100px, 1fr);
-  gap: 6px;
-}
-
-.fx-input-group {
-  min-width: 0;
-  padding: 16px 15px;
-  display: grid;
-  align-content: center;
-  border: 1px solid var(--fz-line);
-  border-radius: 12px;
-  background: var(--fz-surface-soft);
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease,
-    background 0.16s ease;
-}
-
-.fx-input-group:focus-within {
-  border-color: var(--fz-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fz-accent) 13%, transparent);
-  background: var(--fz-surface);
-}
-
-.fx-input-group.is-result {
-  background: linear-gradient(
-    135deg,
-    var(--fz-accent-wash),
-    color-mix(in srgb, var(--fz-accent) 5%, var(--fz-surface))
-  );
-  border-color: color-mix(in srgb, var(--fz-accent) 26%, var(--fz-line));
-}
-
-.fx-label {
-  display: block;
-  margin-bottom: 7px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 720;
-  letter-spacing: 0.035em;
-}
-
-.fx-input-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.fx-amount {
-  min-width: 0;
-  width: 100%;
-  padding: 0;
-  flex: 1;
-  border: none;
-  background: transparent;
-  color: var(--fz-ink);
-  font-size: 25px;
-  font-weight: 740;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.045em;
-  line-height: 1.15;
-  outline: none;
-}
-
-.fx-amount.result-amount {
-  color: var(--fz-ink);
-}
-
-.fx-amount.is-loading,
-.fx-amount.is-error {
-  color: var(--fz-muted);
-}
-
-.fx-currency {
-  width: 54px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--fz-ink);
-  font-size: 14px;
-  font-weight: 780;
-  letter-spacing: 0.025em;
-  outline: none;
-  text-transform: uppercase;
-  text-align: right;
-}
-
-.fx-currency:focus {
-  color: var(--fz-accent);
-}
-
-.fx-divider {
-  min-height: 34px;
-  display: grid;
-  grid-template-columns: 30px minmax(0, 1fr);
-  align-items: center;
-  gap: 9px;
-  padding: 0 5px;
-}
-
-.fx-swap {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface);
-  cursor: pointer;
-  color: var(--fz-muted);
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    transform 0.2s ease;
-}
-
-.fx-swap:hover {
-  color: var(--fz-accent);
-  border-color: var(--fz-accent);
-  transform: rotate(180deg);
-}
-
-.fx-rate-hint {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 690;
-  font-variant-numeric: tabular-nums;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fx-converter-footer {
-  flex: 0 0 auto;
-  min-height: 42px;
-  padding-top: 9px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  border-top: 1px solid var(--fz-line);
-}
-
-.fx-date-picker {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding: 0;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 680;
-}
-
-.fx-date-picker input {
-  min-width: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--fz-ink);
-  outline: none;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 720;
-  cursor: pointer;
-}
-
-.fx-source-info {
-  display: flex;
-  align-items: center;
-}
-
-.source-tag {
-  display: inline-block;
-  padding: 4px 7px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 760;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.source-tag.manual {
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-}
-.source-tag.yahoo {
-  background: color-mix(in srgb, var(--fz-accent) 15%, transparent);
-  color: var(--fz-accent);
-}
-.positive {
-  color: var(--fz-accent);
-}
-.action-msg {
-  display: block;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fz-accent);
-  margin-top: 0.2rem;
-}
-.currency-dialog {
-  width: min(540px, calc(100vw - 32px));
-  margin: auto;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 28px 80px rgba(15, 31, 22, 0.22);
-}
-.currency-dialog::backdrop {
-  background: rgba(6, 11, 8, 0.68);
-  backdrop-filter: blur(5px);
-}
-.currency-dialog form {
-  padding: 0;
-}
-.currency-dialog-header {
-  min-height: 88px;
-  padding: 22px 24px 18px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  border-bottom: 1px solid var(--fz-line);
-  background: linear-gradient(
-    110deg,
-    color-mix(in srgb, var(--fz-accent) 7%, transparent),
-    transparent 58%
-  );
-}
-.currency-dialog-header .section-label {
-  margin: 0 0 5px;
-  color: var(--fz-accent);
-  font-size: 10px;
-  font-weight: 760;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-.currency-dialog-header h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 740;
-  letter-spacing: -0.035em;
-}
-.currency-dialog-header button {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  padding: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-muted);
-  font-size: 19px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    background 0.16s ease;
-}
-.currency-dialog-header button:hover {
-  border-color: var(--fz-accent);
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-}
-.currency-dialog-fields {
-  margin: 20px 24px 0;
-  padding: 16px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  border: 1px solid var(--fz-line);
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.currency-dialog-fields label {
-  min-width: 0;
-  display: grid;
-  gap: 7px;
-}
-.currency-dialog-fields label > span {
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 680;
-}
-.currency-dialog-fields input {
-  width: 100%;
-  min-width: 0;
-  height: 42px;
-  padding: 0 11px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font-size: 12px;
-  font-weight: 690;
-  outline: none;
-  transition:
-    border-color 0.16s ease,
-    box-shadow 0.16s ease;
-}
-.currency-dialog-fields input:focus {
-  border-color: var(--fz-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fz-accent) 13%, transparent);
-}
-.currency-dialog-fields .currency-code-input {
-  font-size: 14px;
-  font-weight: 780;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.fx-calendar-fields {
-  margin: 20px 24px 0;
-  padding: 16px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 12px;
-  border: 1px solid var(--fz-line);
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.fx-calendar-fields label {
-  min-width: 0;
-  display: grid;
-  gap: 7px;
-}
-.fx-calendar-fields label span {
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 680;
-}
-.fx-calendar-fields > span {
-  padding-bottom: 12px;
-  color: var(--fz-muted);
-}
-.fx-calendar-fields input {
-  width: 100%;
-  min-width: 0;
-  height: 42px;
-  padding: 0 11px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 690;
-  outline: none;
-}
-.fx-calendar-fields input:focus {
-  border-color: var(--fz-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fz-accent) 13%, transparent);
-}
-.fx-calendar-dialog .currency-dialog-actions button:disabled {
-  cursor: not-allowed;
-}
-.currency-dialog-actions {
-  margin-top: 20px;
-  padding: 16px 24px 20px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-  border-top: 1px solid var(--fz-line);
-}
-.currency-dialog-actions button {
-  min-height: 38px;
-  padding: 8px 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 720;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    background 0.16s ease;
-}
-.currency-dialog-actions button:hover:not(:disabled) {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
-.currency-dialog-actions .primary {
-  border-color: var(--fz-accent);
-  background: var(--fz-accent);
-  color: #f4fff9;
-}
-.currency-dialog-actions .danger {
-  border-color: color-mix(in srgb, var(--fz-negative) 45%, var(--fz-line));
-  background: color-mix(in srgb, var(--fz-negative) 8%, transparent);
-  color: var(--fz-negative);
-}
-.currency-dialog-actions .danger:hover:not(:disabled) {
-  border-color: var(--fz-negative);
-  background: var(--fz-negative);
-  color: #fff;
-}
-.currency-dialog-actions button:disabled {
-  cursor: wait;
-  opacity: 0.58;
-}
-.dialog-error {
-  margin: 14px 24px 0;
-  padding: 10px 11px;
-  border: 1px solid color-mix(in srgb, var(--fz-negative) 24%, var(--fz-line));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--fz-negative) 7%, transparent);
-  color: var(--fz-negative);
-  font-size: 11px;
-  line-height: 1.4;
-}
-.currency-delete-dialog .currency-dialog-header {
-  background: linear-gradient(
-    110deg,
-    color-mix(in srgb, var(--fz-negative) 8%, transparent),
-    transparent 58%
-  );
-}
-.currency-delete-dialog .currency-dialog-header .section-label {
-  color: var(--fz-negative);
-}
-.delete-dialog-body {
-  padding: 22px 24px 0;
-}
-.delete-rate-card {
-  padding: 13px;
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 13px;
-  background: var(--fz-surface-soft);
-}
-.delete-rate-card > i {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--fz-negative) 11%, transparent);
-  color: var(--fz-negative);
-  font-size: 13px;
-  font-style: normal;
-  font-weight: 820;
-}
-.delete-rate-card > div {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.delete-rate-card strong {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 750;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.delete-rate-card small {
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 650;
-}
-.delete-rate-card b {
-  color: var(--fz-ink);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.delete-hint {
-  margin: 14px 0 0;
-  padding: 0;
-  color: var(--fz-muted);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-@media (max-width: 1180px) {
-  .crypto-top-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .kpi-panel {
-    order: -1;
-  }
-  .crypto-kpi-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .crypto-kpi-grid .primary-kpi {
-    grid-column: auto;
-  }
-  .crypto-kpi-grid .primary-kpi strong {
-    font-size: 18px;
-  }
-}
-
-@media (max-width: 768px) {
-  .crypto-page {
-    padding: 4px 18px 32px;
-  }
-  .converter-panel,
-  .kpi-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .fx-chart-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .fx-chart-header {
-    display: grid;
-    gap: 14px;
-  }
-  .fx-chart-controls {
-    align-items: center;
-    justify-content: space-between;
-  }
-  .fx-chart-state {
-    min-height: 260px;
-  }
-  .fx-divider {
-    margin: 1px 0;
-  }
-  .currency-dialog-header {
-    min-height: 80px;
-    padding: 19px 18px 16px;
-  }
-  .currency-dialog-fields {
-    margin: 16px 18px 0;
-    padding: 13px;
-    grid-template-columns: 1fr;
-  }
-  .fx-calendar-fields {
-    margin: 16px 18px 0;
-    padding: 13px;
-    grid-template-columns: 1fr;
-  }
-  .fx-calendar-fields > span {
-    display: none;
-  }
-  .currency-dialog-actions {
-    margin-top: 16px;
-    padding: 14px 18px 18px;
-  }
-  .delete-dialog-body {
-    padding: 18px 18px 0;
-  }
-  .dialog-error {
-    margin-inline: 18px;
-  }
-}
-</style>

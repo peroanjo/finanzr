@@ -433,17 +433,13 @@ describe("FundsView", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Todas las cuentas");
-    expect(wrapper.text()).toContain("Principales activos");
-    expect(wrapper.findAll(".fund-asset-row")).toHaveLength(5);
-    expect(wrapper.get(".fund-assets-panel").text()).not.toContain(
-      "Test fund 4",
-    );
+    expect(wrapper.findAll(".fund-position-row")).toHaveLength(6);
     expect(wrapper.text()).toContain("1200,00");
     expect(wrapper.text()).toContain("1000,00");
-    expect(wrapper.get(".fund-kpi-panel").text()).toContain("40,00");
+    expect(wrapper.get(".inv-metrics-rail").text()).toContain("40,00");
     expect(wrapper.text()).toContain("20 %");
     expect(wrapper.text()).toContain("01/01/2026 → 01/07/2026");
-    expect(wrapper.get(".fund-utility").text()).toContain("01 jul 2026");
+    expect(wrapper.get(".inv-refresh-btn").text()).toContain("01 jul 2026");
     expect(wrapper.get('[data-testid="fund-performance-chart"]').text()).toBe(
       "2-value",
     );
@@ -461,7 +457,7 @@ describe("FundsView", () => {
 
     const returnMode = wrapper
       .findAll(".fund-mode-control button")
-      .find((button) => button.text() === "Rendimiento %");
+      .find((button) => button.text() === "Rentabilidad %");
     await returnMode!.trigger("click");
     expect(wrapper.get('[data-testid="fund-performance-chart"]').text()).toBe(
       "2-return",
@@ -491,54 +487,31 @@ describe("FundsView", () => {
     const wrapper = mount(FundsView);
     await flushPromises();
 
-    expect(wrapper.get(".fund-live").text()).toContain("USD");
+    expect(wrapper.get(".inv-total").text()).toContain("US$");
 
     applyReportingCurrency("EUR");
     wrapper.unmount();
   });
 
-  it("characterizes the dashboard hierarchy from account scope through movements", async () => {
+  it("characterizes the dashboard hierarchy from account scope through tabbed workspace", async () => {
     const wrapper = mount(FundsView);
     await flushPromises();
 
-    const page = wrapper.get(".funds-page");
+    const page = wrapper.get(".inv-shell");
     const directChildren = Array.from(page.element.children)
       .map((element) => element.className)
       .filter(
         (className): className is string => typeof className === "string",
       );
     expect(
-      directChildren.slice(0, 5).map((className) => className.split(" ")[0]),
-    ).toEqual([
-      "fund-account-bar",
-      "fund-top-grid",
-      "fund-performance-panel",
-      "fund-performance-panel",
-      "fund-performance-panel",
-    ]);
+      directChildren.slice(0, 3).map((className) => className.split(" ")[0]),
+    ).toEqual(["fund-account-bar", "inv-hero", "inv-workspace"]);
 
-    expect(
-      wrapper.get(".fund-top-grid").find(".fund-assets-panel").exists(),
-    ).toBe(true);
-    expect(wrapper.get(".fund-top-grid").find(".fund-kpi-panel").exists()).toBe(
-      true,
-    );
-    expect(
-      wrapper
-        .get(
-          ".fund-performance-panel:not(.positions-panel):not(.movements-panel) h2",
-        )
-        .text(),
-    ).toBe("Evolución de la cartera");
-    expect(wrapper.get(".positions-panel h2").text()).toBe("Fondos en cartera");
-    expect(wrapper.get(".movements-panel h2").text()).toBe("Movimientos");
-    expect(
-      wrapper
-        .get(".positions-panel")
-        .element.compareDocumentPosition(
-          wrapper.get(".movements-panel").element,
-        ) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).not.toBe(0);
+    expect(wrapper.get(".inv-hero h2").text()).toBe("Valor de mercado");
+    const tabs = wrapper.findAll('.inv-tabs-list button[role="tab"]');
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0].text()).toContain("Posiciones");
+    expect(tabs[1].text()).toContain("Movimientos");
   });
 
   it("characterizes keyboard and ARIA contracts for account, charts, allocation, and tables", async () => {
@@ -558,16 +531,11 @@ describe("FundsView", () => {
       modeButtons
         .find((button) => button.attributes("aria-pressed") === "true")
         ?.text(),
-    ).toBe("Valor cartera");
+    ).toBe("Valor vs. aportado");
 
-    const positionsToggle = wrapper.get(
-      'button[aria-controls="fund-positions-content"]',
-    );
-    const movementsToggle = wrapper.get(
-      'button[aria-controls="fund-movements-content"]',
-    );
-    expect(positionsToggle.attributes("aria-expanded")).toBe("true");
-    expect(movementsToggle.attributes("aria-expanded")).toBe("true");
+    const tabs = wrapper.findAll('.inv-tabs-list button[role="tab"]');
+    expect(tabs[0].attributes("aria-selected")).toBe("true");
+    expect(tabs[1].attributes("aria-selected")).toBe("false");
 
     const allocation = wrapper.get('[data-testid="fund-position-allocation"]');
     expect(allocation.attributes("role")).toBe("group");
@@ -582,7 +550,7 @@ describe("FundsView", () => {
     expect(firstDisclosure.attributes("aria-controls")).toBe(
       `fund-price-detail-${chartInstrumentId}`,
     );
-    expect(wrapper.findAll(".fund-sort-button")).toHaveLength(9);
+    expect(wrapper.findAll(".fund-sort-button")).toHaveLength(7);
     expect(
       wrapper.findAll('select[aria-label="Filtrar por tipo"]'),
     ).toHaveLength(1);
@@ -591,7 +559,7 @@ describe("FundsView", () => {
   it("characterizes loading and dashboard error states before the main hierarchy mounts", async () => {
     apiMock.mockImplementation(() => new Promise(() => undefined));
     const loadingWrapper = mount(FundsView);
-    expect(loadingWrapper.get(".funds-loading").attributes("aria-label")).toBe(
+    expect(loadingWrapper.get(".inv-loading").attributes("aria-label")).toBe(
       "Cargando fondos",
     );
     expect(loadingWrapper.find(".fund-account-bar").exists()).toBe(false);
@@ -630,7 +598,7 @@ describe("FundsView", () => {
     await flushPromises();
 
     expect(
-      wrapper.get(".fund-assets-panel .fund-empty-compact").text(),
+      wrapper.get(".positions-panel .fund-empty-compact").text(),
     ).toContain("No hay posiciones abiertas");
     expect(wrapper.get(".fund-position-allocation").text()).toContain(
       "Aún no hay posiciones abiertas",
@@ -648,28 +616,20 @@ describe("FundsView", () => {
     const wrapper = mount(FundsView);
     await flushPromises();
 
-    expect(wrapper.get(".funds-page").classes()).toContain("funds-page");
-    expect(wrapper.get(".fund-top-grid").classes()).toContain("fund-top-grid");
-    expect(wrapper.get(".fund-asset-table").classes()).toContain(
-      "fund-asset-table",
-    );
+    expect(wrapper.get(".inv-shell").classes()).toContain("inv-shell");
+    expect(wrapper.get(".inv-hero").classes()).toContain("inv-hero");
     expect(wrapper.get(".position-table-scroll").classes()).toContain(
       "position-table-scroll",
     );
     expect(wrapper.get(".fund-table").classes()).toContain("fund-table");
-    expect(
-      wrapper.findAll('.fund-position-row td[data-label="Tipo"]'),
-    ).toHaveLength(6);
-    expect(
-      wrapper.findAll('.fund-position-row td[data-label="Valor"]'),
-    ).toHaveLength(6);
+    expect(wrapper.findAll(".fund-position-row")).toHaveLength(6);
     expect(wrapper.find(".fund-inline-detail-row").exists()).toBe(false);
     expect(
       wrapper.get(".fund-position-disclosure").attributes("aria-controls"),
     ).toBe(`fund-price-detail-${chartInstrumentId}`);
   });
 
-  it("opens one inline price detail from the full table and keeps the top list informational", async () => {
+  it("opens one inline price detail from the full positions table", async () => {
     const wrapper = mount(FundsView);
     await flushPromises();
 
@@ -680,9 +640,6 @@ describe("FundsView", () => {
     expect(chartCalls()).toHaveLength(0);
     expect(wrapper.find(".fund-price-panel").exists()).toBe(false);
     expect(wrapper.text()).not.toContain("Evolución histórica del precio");
-    expect(wrapper.findAll(".fund-asset-row")).toHaveLength(5);
-    await wrapper.get(".fund-asset-row").trigger("click");
-    expect(chartCalls()).toHaveLength(0);
     expect(wrapper.find(".fund-inline-price-panel").exists()).toBe(false);
 
     const firstRow = wrapper
@@ -704,7 +661,7 @@ describe("FundsView", () => {
     expect(wrapper.findAll(".fund-inline-detail-row")).toHaveLength(1);
     expect(
       wrapper.get(".fund-inline-detail-row td").attributes("colspan"),
-    ).toBe("10");
+    ).toBe("7");
     expect(wrapper.get('[data-testid="fund-price-chart"]').text()).toBe("2-2");
     expect(wrapper.get(".fund-inline-price-panel").text()).not.toContain(
       "Precio y operaciones",
@@ -712,9 +669,9 @@ describe("FundsView", () => {
     expect(wrapper.get(".fund-inline-price-panel").text()).not.toContain(
       "Evolución histórica del precio",
     );
-    const toolbar = wrapper.get(".fund-inline-chart-toolbar");
-    expect(toolbar.find(":scope > .fund-chart-legend").exists()).toBe(true);
-    expect(toolbar.find(":scope > .fund-inline-range").exists()).toBe(true);
+    const toolbar = wrapper.get(".inv-drawer-head");
+    expect(toolbar.find(".fund-chart-legend").exists()).toBe(true);
+    expect(toolbar.find(".fund-range-control").exists()).toBe(true);
 
     const secondRow = wrapper
       .findAll(".fund-position-row")
@@ -1045,8 +1002,8 @@ describe("FundsView", () => {
     expect(window.location.search).toBe(`?account=${accountTwoId}`);
     expect(distribution.text()).toContain("Cuenta dos actual");
     expect(distribution.text()).not.toContain("Cuenta uno antigua");
-    expect(wrapper.get(".fund-kpi-panel").text()).toContain("15,00");
-    expect(wrapper.get(".fund-kpi-panel").text()).not.toContain("40,00");
+    expect(wrapper.get(".inv-metrics-rail").text()).toContain("15,00");
+    expect(wrapper.get(".inv-metrics-rail").text()).not.toContain("40,00");
 
     resolveStalePositions([oldPosition]);
     await flushPromises();
@@ -1057,8 +1014,8 @@ describe("FundsView", () => {
     expect(
       wrapper.get('[data-testid="fund-position-allocation"]').text(),
     ).not.toContain("Cuenta uno antigua");
-    expect(wrapper.get(".fund-kpi-panel").text()).toContain("15,00");
-    expect(wrapper.get(".fund-kpi-panel").text()).not.toContain("40,00");
+    expect(wrapper.get(".inv-metrics-rail").text()).toContain("15,00");
+    expect(wrapper.get(".inv-metrics-rail").text()).not.toContain("40,00");
     expect(
       apiMock.mock.calls.filter(([path]) =>
         String(path).startsWith("/investment-performance/fund?"),
@@ -1165,7 +1122,7 @@ describe("FundsView", () => {
     });
 
     const performanceRanges = wrapper.findAll(
-      ".fund-performance-header .fund-range-control button",
+      ".inv-hero .fund-range-control button",
     );
     await performanceRanges
       .find((button) => button.text() === "6M")!
@@ -1218,10 +1175,7 @@ describe("FundsView", () => {
     await wrapper.vm.$nextTick();
 
     expect(wrapper.text()).toContain("All accounts");
-    expect(wrapper.text()).toContain("Portfolio performance");
-    expect(wrapper.text()).toContain("Top assets");
-    expect(wrapper.text()).toContain("Portfolio KPIs");
-    expect(wrapper.text()).toContain("Portfolio value");
+    expect(wrapper.text()).toContain("Market value");
     expect(wrapper.text()).toContain("Market value distribution");
     expect(wrapper.text()).toContain("€1,200.00");
     expect(wrapper.text()).toContain("01/01/2026 → 07/01/2026");
@@ -1233,8 +1187,7 @@ describe("FundsView", () => {
         .attributes("aria-label"),
     ).toBe("Filter by type");
     const editButton = wrapper.get('button[aria-label="Edit fund"]');
-    expect(editButton.text()).toBe("");
-    expect(editButton.get("svg").attributes("aria-hidden")).toBe("true");
+    expect(editButton.text()).toBe("Edit");
 
     const calendar = wrapper
       .findAll(".fund-range-control button")
@@ -1284,57 +1237,29 @@ describe("FundsView", () => {
     expect(wrapper.findAll(".movement-table tbody tr")).toHaveLength(1);
   });
 
-  it("collapses portfolio funds and movements and remembers both choices", async () => {
+  it("switches cleanly between positions and movements tabs", async () => {
     const wrapper = mount(FundsView);
     await flushPromises();
 
-    const positionsToggle = wrapper.get(
-      'button[aria-controls="fund-positions-content"]',
+    const tabs = wrapper.findAll('.inv-tabs-list button[role="tab"]');
+    expect(tabs[0].attributes("aria-selected")).toBe("true");
+    expect(tabs[1].attributes("aria-selected")).toBe("false");
+    const panels = () => wrapper.findAll('[role="tabpanel"]');
+    expect(panels()[0].attributes("style") ?? "").not.toContain(
+      "display: none",
     );
-    const movementsToggle = wrapper.get(
-      'button[aria-controls="fund-movements-content"]',
-    );
-    expect(positionsToggle.attributes("aria-expanded")).toBe("true");
-    expect(movementsToggle.attributes("aria-expanded")).toBe("true");
-    expect(positionsToggle.get("svg").attributes("data-direction")).toBe("up");
-    expect(movementsToggle.get("svg").attributes("data-direction")).toBe("up");
+    expect(panels()[1].attributes("style")).toContain("display: none");
 
-    await positionsToggle.trigger("click");
-    await movementsToggle.trigger("click");
-
-    expect(positionsToggle.attributes("aria-expanded")).toBe("false");
-    expect(movementsToggle.attributes("aria-expanded")).toBe("false");
-    expect(positionsToggle.get("svg").attributes("data-direction")).toBe(
-      "down",
+    await tabs[1].trigger("click");
+    expect(tabs[0].attributes("aria-selected")).toBe("false");
+    expect(tabs[1].attributes("aria-selected")).toBe("true");
+    expect(panels()[0].attributes("style")).toContain("display: none");
+    expect(panels()[1].attributes("style") ?? "").not.toContain(
+      "display: none",
     );
-    expect(movementsToggle.get("svg").attributes("data-direction")).toBe(
-      "down",
-    );
-    expect(wrapper.get("#fund-positions-content").isVisible()).toBe(false);
-    expect(wrapper.get("#fund-movements-content").isVisible()).toBe(false);
-    expect(localStorage.getItem("finanzr-funds-positions-collapsed")).toBe(
-      "true",
-    );
-    expect(localStorage.getItem("finanzr-funds-movements-collapsed")).toBe(
-      "true",
-    );
-
-    wrapper.unmount();
-    const restored = mount(FundsView);
-    await flushPromises();
-    expect(
-      restored
-        .get('button[aria-controls="fund-positions-content"]')
-        .attributes("aria-expanded"),
-    ).toBe("false");
-    expect(
-      restored
-        .get('button[aria-controls="fund-movements-content"]')
-        .attributes("aria-expanded"),
-    ).toBe("false");
   });
 
-  it("sorts portfolio funds in both directions and exposes all sortable columns", async () => {
+  it("sorts portfolio funds in both directions and exposes sortable columns", async () => {
     const wrapper = mount(FundsView);
     await flushPromises();
 
@@ -1371,7 +1296,7 @@ describe("FundsView", () => {
     expect(rows()[0].text()).toContain("Test fund 0");
     await returnSort.trigger("click");
     expect(rows()[0].text()).toContain("Fondo global");
-    expect(wrapper.findAll(".fund-sort-button")).toHaveLength(9);
+    expect(wrapper.findAll(".fund-sort-button")).toHaveLength(7);
   });
 
   it("updates prices and edits fund metadata and its manual price", async () => {

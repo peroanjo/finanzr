@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import CryptoCandlestickChart from "../CryptoCandlestickChart.vue";
 import InvestmentAllocationStrip, {
@@ -62,6 +62,7 @@ export interface CryptoPositionsPanelProps {
   ) => "none" | "ascending" | "descending";
   positionSortAria: (key: CryptoPositionSortKey, label: string) => string;
   detailId: (instrumentId: string) => string;
+  embedded?: boolean;
 }
 
 const props = defineProps<CryptoPositionsPanelProps>();
@@ -95,6 +96,49 @@ function writeStorageItem(key: string, value: string) {
 const collapsed = ref(
   readStorageItem("finanzr-crypto-positions-collapsed") === "true",
 );
+const hoveredAllocKey = ref<string | null>(null);
+
+const isCollapsed = computed(() => !props.embedded && collapsed.value);
+
+const colorByKey = computed(() => {
+  const map = new Map<string, string>();
+  for (const item of props.allocationItems) {
+    map.set(item.key, item.color);
+  }
+  return map;
+});
+
+function dotColor(position: CryptoPosition): string {
+  return colorByKey.value.get(position.instrument_id) ?? "#7a8c84";
+}
+
+function isRowHighlighted(position: CryptoPosition): boolean {
+  if (!hoveredAllocKey.value) return false;
+  if (hoveredAllocKey.value === "other") {
+    return !colorByKey.value.has(position.instrument_id);
+  }
+  return hoveredAllocKey.value === position.instrument_id;
+}
+
+function weightShare(position: CryptoPosition): number | null {
+  if (
+    position.current_value == null ||
+    !(props.allocationTotal > 0) ||
+    position.current_value <= 0
+  ) {
+    return null;
+  }
+  return position.current_value / props.allocationTotal;
+}
+
+function positionReturn(position: CryptoPosition): number {
+  return position.cost ? (position.unrealized_pnl ?? 0) / position.cost : 0;
+}
+
+function sortArrow(key: CryptoPositionSortKey) {
+  if (props.positionSortKey !== key) return "";
+  return props.positionSortDirection === "asc" ? "↑" : "↓";
+}
 
 function toggleCollapsed() {
   collapsed.value = !collapsed.value;
@@ -118,10 +162,10 @@ function selectCandleInterval(event: Event) {
 
 <template>
   <article
-    class="fund-performance-panel positions-panel crypto-positions-panel"
-    :class="{ collapsed }"
+    class="positions-panel crypto-positions-panel"
+    :class="{ 'is-embedded': props.embedded, collapsed: isCollapsed }"
   >
-    <header class="fund-secondary-header">
+    <header v-if="!props.embedded" class="fund-secondary-header">
       <div>
         <p class="section-label">{{ t("crypto.positions.section") }}</p>
         <h2>{{ t("crypto.positions.title") }}</h2>
@@ -161,8 +205,9 @@ function selectCandleInterval(event: Event) {
         />
       </div>
     </header>
+
     <div
-      v-show="!collapsed"
+      v-show="!isCollapsed"
       id="crypto-positions-content"
       class="fund-positions-content"
     >
@@ -176,35 +221,186 @@ function selectCandleInterval(event: Event) {
         :format-value="props.formatMoney"
         :format-share="props.formatPercentage"
         :segment-aria="props.marketValueSegmentAria"
+        :hovered-key="hoveredAllocKey"
+        @hover="hoveredAllocKey = $event"
       />
-      <div class="fund-table-scroll position-table-scroll">
-        <table class="fund-table position-table">
+
+      <div
+        v-if="props.sortedPositions.length"
+        class="inv-table-wrap position-table-scroll"
+      >
+        <table class="inv-table fund-table position-table">
+          <colgroup>
+            <col class="inv-col-asset" />
+            <col class="inv-col-position" />
+            <col class="inv-col-price" />
+            <col class="inv-col-cost" />
+            <col class="inv-col-value" />
+            <col class="inv-col-result" />
+            <col class="inv-col-actions" />
+          </colgroup>
           <thead>
             <tr>
-              <th
-                v-for="column in props.positionSortColumns"
-                :key="column.key"
-                :aria-sort="props.positionAriaSort(column.key)"
-              >
+              <th :aria-sort="props.positionAriaSort('asset')">
                 <button
                   type="button"
-                  class="fund-sort-button"
-                  :aria-label="props.positionSortAria(column.key, column.label)"
-                  @click="emit('sort', column.key)"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="asset"
+                  :aria-label="
+                    props.positionSortAria('asset', t('crypto.positions.asset'))
+                  "
+                  @click="emit('sort', 'asset')"
                 >
-                  {{ column.label }}
-                  <span>{{
-                    props.positionSortKey === column.key
-                      ? props.positionSortDirection === "asc"
-                        ? "↑"
-                        : "↓"
-                      : ""
-                  }}</span>
+                  <span>{{ t("crypto.positions.asset") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'asset' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("asset") }}</span
+                  >
                 </button>
               </th>
+
+              <th :aria-sort="props.positionAriaSort('quantity')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="quantity"
+                  :aria-label="
+                    props.positionSortAria(
+                      'quantity',
+                      t('crypto.positions.quantity'),
+                    )
+                  "
+                  @click="emit('sort', 'quantity')"
+                >
+                  <span>{{
+                    t("shared.investmentNext.positions.positionCol")
+                  }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'quantity' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("quantity") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('currentPrice')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="currentPrice"
+                  :aria-label="
+                    props.positionSortAria(
+                      'currentPrice',
+                      t('crypto.positions.currentPrice'),
+                    )
+                  "
+                  @click="emit('sort', 'currentPrice')"
+                >
+                  <span>{{ t("crypto.positions.currentPrice") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{
+                      active: props.positionSortKey === 'currentPrice',
+                    }"
+                    aria-hidden="true"
+                    >{{ sortArrow("currentPrice") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('cost')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="cost"
+                  :aria-label="
+                    props.positionSortAria(
+                      'cost',
+                      t('crypto.positions.contributed'),
+                    )
+                  "
+                  @click="emit('sort', 'cost')"
+                >
+                  <span>{{ t("crypto.positions.contributed") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'cost' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("cost") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('value')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="value"
+                  :aria-label="
+                    props.positionSortAria('value', t('crypto.positions.value'))
+                  "
+                  @click="emit('sort', 'value')"
+                >
+                  <span>{{ t("crypto.positions.value") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'value' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("value") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('return')">
+                <span class="inv-dual-sort">
+                  <button
+                    type="button"
+                    class="inv-sort-btn fund-sort-button"
+                    data-sort-key="pnl"
+                    :aria-label="
+                      props.positionSortAria('pnl', t('crypto.positions.pnl'))
+                    "
+                    @click="emit('sort', 'pnl')"
+                  >
+                    <span>P&amp;L</span>
+                    <span
+                      class="inv-sort-arrow"
+                      :class="{ active: props.positionSortKey === 'pnl' }"
+                      aria-hidden="true"
+                      >{{ sortArrow("pnl") }}</span
+                    >
+                  </button>
+                  <span aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    class="inv-sort-btn fund-sort-button"
+                    data-sort-key="return"
+                    :aria-label="
+                      props.positionSortAria(
+                        'return',
+                        t('crypto.positions.return'),
+                      )
+                    "
+                    @click="emit('sort', 'return')"
+                  >
+                    <span>%</span>
+                    <span
+                      class="inv-sort-arrow"
+                      :class="{ active: props.positionSortKey === 'return' }"
+                      aria-hidden="true"
+                      >{{ sortArrow("return") }}</span
+                    >
+                  </button>
+                </span>
+              </th>
+
               <th />
             </tr>
           </thead>
+
           <tbody>
             <template
               v-for="position in props.sortedPositions"
@@ -214,108 +410,161 @@ function selectCandleInterval(event: Event) {
                 class="fund-position-row"
                 :class="{
                   active: props.selectedInstrumentId === position.instrument_id,
+                  'is-highlighted': isRowHighlighted(position),
                 }"
                 @click="togglePosition(position.instrument_id)"
               >
                 <td>
+                  <div class="inv-asset-cell">
+                    <i
+                      class="inv-asset-dot"
+                      :style="{ background: dotColor(position) }"
+                      aria-hidden="true"
+                    />
+                    <div class="inv-asset-text">
+                      <button
+                        type="button"
+                        class="inv-asset-toggle fund-position-disclosure"
+                        :aria-expanded="
+                          props.selectedInstrumentId === position.instrument_id
+                        "
+                        :aria-controls="props.detailId(position.instrument_id)"
+                        :aria-label="
+                          t(
+                            props.selectedInstrumentId ===
+                              position.instrument_id
+                              ? 'crypto.positions.collapseChartAria'
+                              : 'crypto.positions.expandChartAria',
+                            { asset: position.name },
+                          )
+                        "
+                        @click.stop="togglePosition(position.instrument_id)"
+                        @keydown.enter.prevent.stop="
+                          togglePosition(position.instrument_id)
+                        "
+                        @keydown.space.prevent.stop="
+                          togglePosition(position.instrument_id)
+                        "
+                      >
+                        <span>{{ position.name }}</span>
+                        <svg
+                          class="inv-asset-chevron"
+                          viewBox="0 0 16 16"
+                          aria-hidden="true"
+                        >
+                          <path d="M4 6l4 4 4-4" />
+                        </svg>
+                      </button>
+                      <small class="inv-asset-sub">
+                        {{ props.positionIdentity(position) }}
+                        <template
+                          v-if="
+                            props.assetTicker(position) &&
+                            props.assetTicker(position) !==
+                              props.positionIdentity(position)
+                          "
+                        >
+                          · {{ props.assetTicker(position) }}
+                        </template>
+                      </small>
+                    </div>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      props.formatQuantity(position.quantity)
+                    }}</strong>
+                    <small>
+                      {{
+                        t("shared.investmentNext.positions.avgShort", {
+                          price: props.formatMoney(
+                            position.quantity
+                              ? position.cost / position.quantity
+                              : 0,
+                          ),
+                        })
+                      }}
+                    </small>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      position.current_price == null
+                        ? t("crypto.positions.pending")
+                        : props.formatMoney(position.current_price)
+                    }}</strong>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{ props.formatMoney(position.cost) }}</strong>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      position.current_value == null
+                        ? "—"
+                        : props.formatMoney(position.current_value)
+                    }}</strong>
+                    <small v-if="weightShare(position) != null">
+                      {{ props.formatPercentage(weightShare(position)!) }}
+                    </small>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong
+                      :class="{
+                        positive: (position.unrealized_pnl ?? 0) > 0,
+                        negative: (position.unrealized_pnl ?? 0) < 0,
+                      }"
+                    >
+                      {{
+                        position.unrealized_pnl == null
+                          ? "—"
+                          : props.formatSignedMoney(position.unrealized_pnl)
+                      }}
+                    </strong>
+                    <small
+                      :class="{
+                        positive: positionReturn(position) > 0,
+                        negative: positionReturn(position) < 0,
+                      }"
+                    >
+                      {{ props.formatPercentage(positionReturn(position)) }}
+                    </small>
+                  </div>
+                </td>
+
+                <td>
                   <button
                     type="button"
-                    class="fund-position-disclosure"
-                    :aria-expanded="
-                      props.selectedInstrumentId === position.instrument_id
-                    "
-                    :aria-controls="props.detailId(position.instrument_id)"
-                    :aria-label="
-                      t(
-                        props.selectedInstrumentId === position.instrument_id
-                          ? 'crypto.positions.collapseChartAria'
-                          : 'crypto.positions.expandChartAria',
-                        { asset: position.name },
-                      )
-                    "
-                    @click.stop="togglePosition(position.instrument_id)"
-                  >
-                    <span class="fund-position-disclosure-copy"
-                      ><strong>{{ position.name }}</strong
-                      ><small>{{
-                        props.positionIdentity(position)
-                      }}</small></span
-                    ><span aria-hidden="true">⌄</span>
-                  </button>
-                </td>
-                <td>{{ props.assetTicker(position) }}</td>
-                <td>{{ props.formatMoney(position.cost) }}</td>
-                <td>{{ props.formatQuantity(position.quantity) }}</td>
-                <td>
-                  {{
-                    props.formatMoney(
-                      position.quantity ? position.cost / position.quantity : 0,
-                    )
-                  }}
-                </td>
-                <td>
-                  {{
-                    position.current_price == null
-                      ? t("crypto.positions.pending")
-                      : props.formatMoney(position.current_price)
-                  }}
-                </td>
-                <td>
-                  {{
-                    position.current_value == null
-                      ? "—"
-                      : props.formatMoney(position.current_value)
-                  }}
-                </td>
-                <td
-                  :class="{
-                    positive: (position.unrealized_pnl ?? 0) >= 0,
-                    negative: (position.unrealized_pnl ?? 0) < 0,
-                  }"
-                >
-                  <strong>{{
-                    position.unrealized_pnl == null
-                      ? "—"
-                      : props.formatSignedMoney(position.unrealized_pnl)
-                  }}</strong>
-                </td>
-                <td
-                  :class="{
-                    positive:
-                      position.cost === 0 ||
-                      (position.unrealized_pnl ?? 0) / position.cost >= 0,
-                    negative:
-                      position.cost !== 0 &&
-                      (position.unrealized_pnl ?? 0) / position.cost < 0,
-                  }"
-                >
-                  <strong>{{
-                    props.formatPercentage(
-                      position.cost
-                        ? (position.unrealized_pnl ?? 0) / position.cost
-                        : 0,
-                    )
-                  }}</strong>
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    class="fund-edit-icon-button"
+                    class="inv-edit-btn fund-edit-icon-button"
                     :aria-label="t('crypto.positions.editAria')"
                     @click.stop="emit('edit-position', position)"
+                    @keydown.stop
                   >
-                    ✎
+                    {{ t("shared.investmentNext.positions.edit") }}
                   </button>
                 </td>
               </tr>
+
               <tr
                 v-if="props.selectedInstrumentId === position.instrument_id"
-                class="fund-inline-detail-row"
+                class="inv-detail-row fund-inline-detail-row"
               >
-                <td :colspan="props.positionSortColumns.length + 1">
+                <td colspan="7">
                   <div
                     :id="props.detailId(position.instrument_id)"
-                    class="fund-inline-price-panel"
+                    class="fund-inline-price-panel inv-drawer"
                     role="region"
                     :aria-label="
                       t('crypto.positions.priceDetailAria', {
@@ -323,80 +572,105 @@ function selectCandleInterval(event: Event) {
                       })
                     "
                   >
-                    <div class="fund-inline-chart-toolbar">
-                      <div class="fund-chart-legend">
-                        <span
-                          >▌ {{ t("crypto.chart.bullishCandle") }} /
-                          {{ t("crypto.chart.bearishCandle") }}</span
-                        ><span>╍ {{ t("crypto.chart.averagePrice") }}</span
-                        ><span>+ {{ t("crypto.movements.buy") }}</span
-                        ><span>− {{ t("crypto.movements.sell") }}</span>
-                      </div>
-                      <div class="fund-inline-range">
-                        <p class="fund-range-label">
-                          {{ props.chartRangeLabel }}
-                        </p>
-                        <div class="fund-chart-controls">
-                          <label class="candle-interval-control">
-                            <span>{{ t("crypto.chart.candleInterval") }}</span>
-                            <select
-                              :value="props.candleInterval"
-                              :aria-label="t('crypto.chart.candleIntervalAria')"
-                              @change="selectCandleInterval"
-                            >
-                              <option
-                                v-for="item in props.candleIntervals"
-                                :key="item.key"
-                                :value="item.key"
-                                :disabled="item.disabled"
-                              >
-                                {{ item.label }}
-                              </option>
-                            </select>
-                          </label>
-                          <div
-                            class="fund-range-control"
-                            :aria-label="t('crypto.chart.rangeAria')"
+                    <div class="inv-drawer-head">
+                      <div class="inv-drawer-meta">
+                        <span class="inv-drawer-range-tag">{{
+                          props.chartRangeLabel
+                        }}</span>
+                        <div class="inv-drawer-legend fund-chart-legend">
+                          <span
+                            ><i class="leg-candle" aria-hidden="true" />{{
+                              t("crypto.chart.bullishCandle")
+                            }}
+                            / {{ t("crypto.chart.bearishCandle") }}</span
                           >
-                            <button
-                              v-for="item in props.ranges"
+                          <span
+                            ><i class="leg-dash" aria-hidden="true" />{{
+                              t("crypto.chart.averagePrice")
+                            }}</span
+                          >
+                          <span
+                            ><i class="leg-dot buy" aria-hidden="true" />{{
+                              t("crypto.movements.buy")
+                            }}</span
+                          >
+                          <span
+                            ><i class="leg-dot sell" aria-hidden="true" />{{
+                              t("crypto.movements.sell")
+                            }}</span
+                          >
+                        </div>
+                      </div>
+                      <div class="inv-drawer-controls">
+                        <label class="candle-interval-control">
+                          <span class="sr-only">{{
+                            t("crypto.chart.candleInterval")
+                          }}</span>
+                          <select
+                            class="inv-interval-select"
+                            :value="props.candleInterval"
+                            :aria-label="t('crypto.chart.candleIntervalAria')"
+                            @change="selectCandleInterval"
+                          >
+                            <option
+                              v-for="item in props.candleIntervals"
                               :key="item.key"
-                              type="button"
-                              :class="{ active: props.chartRange === item.key }"
-                              :aria-pressed="props.chartRange === item.key"
-                              @click="emit('select-chart-range', item.key)"
+                              :value="item.key"
+                              :disabled="item.disabled"
                             >
                               {{ item.label }}
-                            </button>
-                          </div>
+                            </option>
+                          </select>
+                        </label>
+                        <div
+                          class="inv-segmented fund-range-control"
+                          role="group"
+                          :aria-label="t('crypto.chart.rangeAria')"
+                        >
+                          <button
+                            v-for="item in props.ranges"
+                            :key="item.key"
+                            type="button"
+                            :class="{ active: props.chartRange === item.key }"
+                            :aria-pressed="props.chartRange === item.key"
+                            @click="emit('select-chart-range', item.key)"
+                          >
+                            {{ item.label }}
+                          </button>
                         </div>
                       </div>
                     </div>
-                    <div v-if="props.chartLoading" class="fund-chart-state">
-                      {{ t("crypto.chart.loading") }}
-                    </div>
-                    <div
-                      v-else-if="props.chartError"
-                      class="fund-chart-state error-state"
-                    >
-                      <strong>{{ t("crypto.chart.unavailable") }}</strong>
-                      <p>{{ props.chartError }}</p>
-                      <button type="button" @click="emit('retry-chart')">
-                        {{ t("crypto.actions.retry") }}
-                      </button>
-                    </div>
-                    <CryptoCandlestickChart
-                      v-else-if="props.chartPoints.length"
-                      :points="props.chartPoints"
-                      :operations="props.selectedChartOrders"
-                      :average-price="props.averagePrice"
-                      :density-mode="
-                        props.candleInterval === 'auto' ? 'auto' : 'manual'
-                      "
-                      operation-marker-shape="pin"
-                    />
-                    <div v-else class="fund-chart-state">
-                      {{ t("crypto.chart.noData") }}
+
+                    <div class="inv-drawer-body">
+                      <div
+                        v-if="props.chartLoading"
+                        class="inv-chart-state fund-chart-state"
+                      >
+                        {{ t("crypto.chart.loading") }}
+                      </div>
+                      <div
+                        v-else-if="props.chartError"
+                        class="inv-chart-state fund-chart-state error-state"
+                      >
+                        <strong>{{ t("crypto.chart.unavailable") }}</strong>
+                        <p>{{ props.chartError }}</p>
+                        <button type="button" @click="emit('retry-chart')">
+                          {{ t("crypto.actions.retry") }}
+                        </button>
+                      </div>
+                      <CryptoCandlestickChart
+                        v-else-if="props.chartPoints.length"
+                        :points="props.chartPoints"
+                        :operations="props.selectedChartOrders"
+                        :average-price="props.averagePrice"
+                        :density-mode="
+                          props.candleInterval === 'auto' ? 'auto' : 'manual'
+                        "
+                        operation-marker-shape="pin"
+                      />
+                      <div v-else class="inv-chart-state fund-chart-state">
+                        {{ t("crypto.chart.noData") }}
+                      </div>
                     </div>
                   </div>
                 </td>
@@ -405,326 +679,65 @@ function selectCandleInterval(event: Event) {
           </tbody>
         </table>
       </div>
-      <div v-if="!props.sortedPositions.length" class="fund-empty-compact">
-        {{ t("crypto.assets.noOpenPositionsHint") }}
+
+      <div v-else class="inv-empty-box fund-empty-compact">
+        <strong>{{ t("crypto.assets.noOpenPositions") }}</strong>
+        <p>{{ t("crypto.assets.noOpenPositionsHint") }}</p>
       </div>
     </div>
   </article>
 </template>
 
 <style scoped>
-.fund-performance-panel {
-  margin-top: 20px;
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.positions-panel:not(.is-embedded) {
+  margin-top: 18px;
   padding: 24px;
-  overflow: hidden;
   border: 1px solid var(--fz-line);
-  border-radius: 22px;
+  border-radius: 16px;
   background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
 }
-.positions-panel {
-  overflow: hidden;
-}
+
 .fund-secondary-header {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
+
 .fund-secondary-header h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
+  font-size: 16px;
+  font-weight: 650;
 }
+
 .fund-range-label {
-  margin: 7px 0 0;
+  margin: 4px 0 0;
+  font-size: 11.5px;
   color: var(--fz-muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
 }
+
 .fund-collapsible-actions {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
   gap: 8px;
 }
-.fund-positions-content {
-  margin-top: 17px;
-}
-.fund-table-scroll {
-  overflow-x: auto;
-}
-.fund-table {
-  width: 100%;
-  min-width: 980px;
-  margin-top: 18px;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-.position-table-scroll .fund-table {
-  margin-top: 0;
-}
-.fund-table th {
-  padding: 0 10px 9px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-  text-align: right;
-  border-bottom: 1px solid var(--fz-line);
-}
-.fund-table th:first-child,
-.fund-table td:first-child,
-.fund-table th:nth-child(2),
-.fund-table td:nth-child(2) {
-  text-align: left;
-}
-.fund-table td {
-  padding: 11px 10px;
-  border-bottom: 1px solid var(--fz-line);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.fund-sort-button {
-  width: 100%;
-  padding: 3px 0;
-  display: flex;
+
+.inv-dual-sort {
+  display: inline-flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 3px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.fund-table th:first-child .fund-sort-button,
-.fund-table th:nth-child(2) .fund-sort-button {
-  justify-content: flex-start;
-}
-.fund-sort-button:focus-visible {
-  outline: 2px solid var(--fz-accent);
-  outline-offset: 2px;
-}
-.fund-position-row {
-  cursor: pointer;
-  transition: background 0.14s ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .fund-position-row {
-    transition: none;
-  }
-}
-.fund-position-row:hover,
-.fund-position-row.active {
-  background: color-mix(in srgb, var(--fz-accent) 7%, transparent);
-}
-.fund-position-row.active {
-  box-shadow: inset 3px 0 var(--fz-accent);
-}
-.fund-position-disclosure {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--fz-ink);
-  text-align: left;
-  cursor: pointer;
-}
-.fund-position-disclosure-copy {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-.fund-position-disclosure-copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fund-position-disclosure-copy small,
-.fund-table td small {
-  display: block;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.fund-edit-icon-button {
-  border: 0;
-  background: transparent;
-  color: var(--fz-muted);
-  cursor: pointer;
-}
-.fund-edit-icon-button:hover {
-  color: var(--fz-accent);
-}
-.fund-inline-detail-row td {
-  padding: 12px 10px 16px;
-  text-align: left;
-  white-space: normal;
-  border-bottom: 0;
-}
-.fund-inline-price-panel {
-  padding: 17px 19px 19px;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 17px;
-  background: var(--fz-surface);
-}
-.fund-inline-chart-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.fund-inline-range {
-  display: grid;
-  justify-items: end;
-  gap: 7px;
-}
-.fund-inline-range .fund-range-label {
-  margin: 0;
-}
-.fund-chart-controls {
-  display: flex;
-  align-items: stretch;
-  justify-content: flex-end;
-  gap: 7px;
-}
-.candle-interval-control {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 4px 4px 9px;
-  border-radius: 12px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-}
-.candle-interval-control select {
-  min-width: 84px;
-  padding: 7px 25px 7px 9px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font: inherit;
-  cursor: pointer;
-}
-.fund-range-control {
-  display: flex;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 12px;
-  background: var(--fz-surface-soft);
-}
-.fund-range-control button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.fund-range-control button.active {
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
-}
-.fund-chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.fund-chart-state,
-.fund-empty-compact {
-  min-height: 180px;
-  display: grid;
-  place-content: center;
   gap: 5px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  text-align: center;
-}
-.fund-chart-state strong {
-  color: var(--fz-ink);
-  font-size: 12px;
-}
-.fund-chart-state p {
-  margin: 0;
-}
-.fund-chart-state button {
-  width: fit-content;
-  margin: 4px auto 0;
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.positive {
-  color: var(--fz-positive);
-}
-.negative {
-  color: var(--fz-negative);
-}
-@media (max-width: 1280px) {
-  .fund-inline-chart-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .fund-inline-range {
-    justify-items: start;
-  }
-  .fund-chart-controls {
-    justify-content: flex-start;
-  }
-}
-@media (max-width: 1050px) {
-  .fund-secondary-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .fund-inline-chart-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .fund-inline-range {
-    justify-items: start;
-  }
-  .fund-chart-controls {
-    justify-content: flex-start;
-  }
-}
-@media (max-width: 720px) {
-  .fund-performance-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .fund-inline-range {
-    justify-items: start;
-  }
-  .fund-collapsible-actions {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-  .fund-inline-range .fund-range-control {
-    width: 100%;
-  }
-  .fund-chart-controls {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-  .fund-inline-range .fund-range-control button {
-    flex: 1;
-  }
 }
 </style>

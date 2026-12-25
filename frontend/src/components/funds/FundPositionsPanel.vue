@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import FundPriceChart from "../../components/FundPriceChart.vue";
 import type { NormalizedLineChartPoint } from "../../domain/investments/normalized";
@@ -44,6 +44,8 @@ export interface FundPositionsPanelProps {
   positionAriaSort: (key: FundPositionSortKey) => FundPositionAriaSort;
   positionSortAria: (key: FundPositionSortKey, label: string) => string;
   fundDetailId: (instrumentId: string) => string;
+  embedded?: boolean;
+  allocationMode?: "asset" | "category";
 }
 
 const props = defineProps<FundPositionsPanelProps>();
@@ -58,6 +60,57 @@ const { t } = useI18n();
 const collapsed = ref(
   localStorage.getItem("finanzr-funds-positions-collapsed") === "true",
 );
+const hoveredAllocKey = ref<string | null>(null);
+
+const isCollapsed = computed(() => !props.embedded && collapsed.value);
+
+const colorByKey = computed(() => {
+  const map = new Map<string, string>();
+  for (const item of props.allocationItems) {
+    map.set(item.key, item.color);
+  }
+  return map;
+});
+
+function dotColor(position: FundPosition): string {
+  if (props.allocationMode === "category") {
+    const key =
+      position.asset_class ||
+      t("shared.investmentNext.allocation.uncategorized");
+    return colorByKey.value.get(key) ?? "var(--fz-line)";
+  }
+  return colorByKey.value.get(position.instrument_id) ?? "#7a8c84";
+}
+
+function isRowHighlighted(position: FundPosition): boolean {
+  if (!hoveredAllocKey.value) return false;
+  if (props.allocationMode === "category") {
+    const key =
+      position.asset_class ||
+      t("shared.investmentNext.allocation.uncategorized");
+    return hoveredAllocKey.value === key;
+  }
+  if (hoveredAllocKey.value === "other") {
+    return !colorByKey.value.has(position.instrument_id);
+  }
+  return hoveredAllocKey.value === position.instrument_id;
+}
+
+function weightShare(position: FundPosition): number | null {
+  if (
+    position.current_value == null ||
+    !(props.allocationTotal > 0) ||
+    position.current_value <= 0
+  ) {
+    return null;
+  }
+  return position.current_value / props.allocationTotal;
+}
+
+function sortArrow(key: FundPositionSortKey) {
+  if (props.positionSortKey !== key) return "";
+  return props.positionSortDirection === "asc" ? "↑" : "↓";
+}
 
 function toggleCollapsed() {
   collapsed.value = !collapsed.value;
@@ -74,10 +127,10 @@ function toggleFund(instrumentId: string) {
 
 <template>
   <article
-    class="fund-performance-panel positions-panel"
-    :class="{ collapsed }"
+    class="positions-panel"
+    :class="{ 'is-embedded': props.embedded, collapsed: isCollapsed }"
   >
-    <header class="fund-secondary-header">
+    <header v-if="!props.embedded" class="fund-secondary-header">
       <div>
         <p class="section-label">{{ t("funds.positions.section") }}</p>
         <h2>{{ t("funds.positions.title") }}</h2>
@@ -107,8 +160,9 @@ function toggleFund(instrumentId: string) {
         @toggle="toggleCollapsed"
       />
     </header>
+
     <div
-      v-show="!collapsed"
+      v-show="!isCollapsed"
       id="fund-positions-content"
       class="fund-positions-content"
     >
@@ -122,53 +176,188 @@ function toggleFund(instrumentId: string) {
         :format-value="props.formatMoney"
         :format-share="props.formatPercentage"
         :segment-aria="props.marketValueSegmentAria"
-      />
-      <div class="fund-table-scroll position-table-scroll">
-        <table class="fund-table">
+        :hovered-key="hoveredAllocKey"
+        @hover="hoveredAllocKey = $event"
+      >
+        <template #controls>
+          <slot name="allocation-controls" />
+        </template>
+      </InvestmentAllocationStrip>
+
+      <div
+        v-if="props.sortedPositions.length"
+        class="inv-table-wrap position-table-scroll"
+      >
+        <table class="inv-table fund-table">
           <colgroup>
-            <col class="fund-col-name" />
-            <col class="fund-col-type" />
-            <col class="fund-col-contributed" />
-            <col class="fund-col-shares" />
-            <col class="fund-col-average" />
-            <col class="fund-col-current" />
-            <col class="fund-col-value" />
-            <col class="fund-col-pnl" />
-            <col class="fund-col-return" />
-            <col class="fund-col-actions" />
+            <col class="inv-col-asset" />
+            <col class="inv-col-position" />
+            <col class="inv-col-price" />
+            <col class="inv-col-cost" />
+            <col class="inv-col-value" />
+            <col class="inv-col-result" />
+            <col class="inv-col-actions" />
           </colgroup>
           <thead>
             <tr>
-              <th
-                v-for="column in props.positionSortColumns"
-                :key="column.key"
-                :aria-sort="props.positionAriaSort(column.key)"
-              >
+              <th :aria-sort="props.positionAriaSort('fund')">
                 <button
                   type="button"
-                  class="fund-sort-button"
-                  :data-sort-key="column.key"
-                  :aria-label="props.positionSortAria(column.key, column.label)"
-                  @click="emit('sort', column.key)"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="fund"
+                  :aria-label="
+                    props.positionSortAria('fund', t('funds.positions.fund'))
+                  "
+                  @click="emit('sort', 'fund')"
                 >
-                  <span>{{ column.label }}</span>
+                  <span>{{ t("funds.positions.fund") }}</span>
                   <span
-                    class="fund-sort-indicator"
-                    :class="{ active: props.positionSortKey === column.key }"
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'fund' }"
                     aria-hidden="true"
-                    >{{
-                      props.positionSortKey === column.key
-                        ? props.positionSortDirection === "asc"
-                          ? "↑"
-                          : "↓"
-                        : ""
-                    }}</span
+                    >{{ sortArrow("fund") }}</span
                   >
                 </button>
               </th>
+
+              <th :aria-sort="props.positionAriaSort('shares')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="shares"
+                  :aria-label="
+                    props.positionSortAria(
+                      'shares',
+                      t('funds.positions.shares'),
+                    )
+                  "
+                  @click="emit('sort', 'shares')"
+                >
+                  <span>{{
+                    t("shared.investmentNext.positions.positionCol")
+                  }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'shares' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("shares") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('currentPrice')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="currentPrice"
+                  :aria-label="
+                    props.positionSortAria(
+                      'currentPrice',
+                      t('funds.positions.currentPrice'),
+                    )
+                  "
+                  @click="emit('sort', 'currentPrice')"
+                >
+                  <span>{{ t("funds.positions.currentPrice") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{
+                      active: props.positionSortKey === 'currentPrice',
+                    }"
+                    aria-hidden="true"
+                    >{{ sortArrow("currentPrice") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('contributed')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="contributed"
+                  :aria-label="
+                    props.positionSortAria(
+                      'contributed',
+                      t('funds.positions.contributed'),
+                    )
+                  "
+                  @click="emit('sort', 'contributed')"
+                >
+                  <span>{{ t("funds.positions.contributed") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'contributed' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("contributed") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('value')">
+                <button
+                  type="button"
+                  class="inv-sort-btn fund-sort-button"
+                  data-sort-key="value"
+                  :aria-label="
+                    props.positionSortAria('value', t('funds.positions.value'))
+                  "
+                  @click="emit('sort', 'value')"
+                >
+                  <span>{{ t("funds.positions.value") }}</span>
+                  <span
+                    class="inv-sort-arrow"
+                    :class="{ active: props.positionSortKey === 'value' }"
+                    aria-hidden="true"
+                    >{{ sortArrow("value") }}</span
+                  >
+                </button>
+              </th>
+
+              <th :aria-sort="props.positionAriaSort('return')">
+                <span class="inv-dual-sort">
+                  <button
+                    type="button"
+                    class="inv-sort-btn fund-sort-button"
+                    data-sort-key="pnl"
+                    :aria-label="props.positionSortAria('pnl', 'P&L')"
+                    @click="emit('sort', 'pnl')"
+                  >
+                    <span>P&amp;L</span>
+                    <span
+                      class="inv-sort-arrow"
+                      :class="{ active: props.positionSortKey === 'pnl' }"
+                      aria-hidden="true"
+                      >{{ sortArrow("pnl") }}</span
+                    >
+                  </button>
+                  <span aria-hidden="true">/</span>
+                  <button
+                    type="button"
+                    class="inv-sort-btn fund-sort-button"
+                    data-sort-key="return"
+                    :aria-label="
+                      props.positionSortAria(
+                        'return',
+                        t('funds.positions.return'),
+                      )
+                    "
+                    @click="emit('sort', 'return')"
+                  >
+                    <span>%</span>
+                    <span
+                      class="inv-sort-arrow"
+                      :class="{ active: props.positionSortKey === 'return' }"
+                      aria-hidden="true"
+                      >{{ sortArrow("return") }}</span
+                    >
+                  </button>
+                </span>
+              </th>
+
               <th />
             </tr>
           </thead>
+
           <tbody>
             <template
               v-for="position in props.sortedPositions"
@@ -178,127 +367,159 @@ function toggleFund(instrumentId: string) {
                 class="fund-position-row"
                 :class="{
                   active: props.selectedFund === position.instrument_id,
+                  'is-highlighted': isRowHighlighted(position),
                 }"
                 @click="toggleFund(position.instrument_id)"
               >
                 <td>
-                  <button
-                    type="button"
-                    class="fund-position-disclosure"
-                    :aria-expanded="
-                      props.selectedFund === position.instrument_id
-                    "
-                    :aria-controls="props.fundDetailId(position.instrument_id)"
-                    :aria-label="
-                      t(
-                        props.selectedFund === position.instrument_id
-                          ? 'funds.positions.collapseChartAria'
-                          : 'funds.positions.expandChartAria',
-                        { asset: position.name },
-                      )
-                    "
-                    @click.stop="toggleFund(position.instrument_id)"
-                    @keydown.enter.prevent.stop="
-                      toggleFund(position.instrument_id)
-                    "
-                    @keydown.space.prevent.stop="
-                      toggleFund(position.instrument_id)
-                    "
-                  >
-                    <span class="fund-position-disclosure-copy">
-                      <strong>{{ position.name }}</strong>
-                      <small>{{ props.positionIdentity(position) }}</small>
-                    </span>
-                    <span
-                      class="fund-position-disclosure-icon"
-                      :class="{
-                        active: props.selectedFund === position.instrument_id,
-                      }"
+                  <div class="inv-asset-cell">
+                    <i
+                      class="inv-asset-dot"
+                      :style="{ background: dotColor(position) }"
                       aria-hidden="true"
-                      >⌄</span
+                    />
+                    <div class="inv-asset-text">
+                      <button
+                        type="button"
+                        class="inv-asset-toggle fund-position-disclosure"
+                        :aria-expanded="
+                          props.selectedFund === position.instrument_id
+                        "
+                        :aria-controls="
+                          props.fundDetailId(position.instrument_id)
+                        "
+                        :aria-label="
+                          t(
+                            props.selectedFund === position.instrument_id
+                              ? 'funds.positions.collapseChartAria'
+                              : 'funds.positions.expandChartAria',
+                            { asset: position.name },
+                          )
+                        "
+                        @click.stop="toggleFund(position.instrument_id)"
+                        @keydown.enter.prevent.stop="
+                          toggleFund(position.instrument_id)
+                        "
+                        @keydown.space.prevent.stop="
+                          toggleFund(position.instrument_id)
+                        "
+                      >
+                        <span>{{ position.name }}</span>
+                        <svg
+                          class="inv-asset-chevron"
+                          viewBox="0 0 16 16"
+                          aria-hidden="true"
+                        >
+                          <path d="M4 6l4 4 4-4" />
+                        </svg>
+                      </button>
+                      <small class="inv-asset-sub">
+                        {{ props.positionIdentity(position) }}
+                        <template v-if="position.asset_class">
+                          · {{ position.asset_class }}
+                        </template>
+                        <template v-if="position.subtype">
+                          · {{ position.subtype }}
+                        </template>
+                      </small>
+                    </div>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      props.formatQuantity(position.quantity, 4)
+                    }}</strong>
+                    <small>
+                      {{
+                        t("shared.investmentNext.positions.avgShort", {
+                          price: props.formatMoney(position.average_price),
+                        })
+                      }}
+                    </small>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      position.current_price == null
+                        ? t("funds.positions.pending")
+                        : props.formatMoney(position.current_price)
+                    }}</strong>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{ props.formatMoney(position.cost) }}</strong>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      position.current_value == null
+                        ? "—"
+                        : props.formatMoney(position.current_value)
+                    }}</strong>
+                    <small v-if="weightShare(position) != null">
+                      {{ props.formatPercentage(weightShare(position)!) }}
+                    </small>
+                  </div>
+                </td>
+
+                <td>
+                  <div class="inv-cell-stack">
+                    <strong
+                      :class="{
+                        positive: (position.unrealized_pnl ?? 0) > 0,
+                        negative: (position.unrealized_pnl ?? 0) < 0,
+                      }"
                     >
-                  </button>
+                      {{
+                        position.unrealized_pnl == null
+                          ? "—"
+                          : props.formatSignedMoney(position.unrealized_pnl)
+                      }}
+                    </strong>
+                    <small
+                      :class="{
+                        positive: (position.return_percent ?? 0) > 0,
+                        negative: (position.return_percent ?? 0) < 0,
+                      }"
+                    >
+                      {{
+                        position.return_percent == null
+                          ? "—"
+                          : props.formatPercentage(position.return_percent)
+                      }}
+                    </small>
+                  </div>
                 </td>
-                <td :data-label="t('funds.positions.type')">
-                  {{ position.asset_class
-                  }}<small>{{ position.subtype }}</small>
-                </td>
-                <td :data-label="t('funds.positions.contributed')">
-                  {{ props.formatMoney(position.cost) }}
-                </td>
-                <td :data-label="t('funds.positions.shares')">
-                  {{ props.formatQuantity(position.quantity, 5) }}
-                </td>
-                <td :data-label="t('funds.positions.averagePrice')">
-                  {{ props.formatMoney(position.average_price) }}
-                </td>
-                <td :data-label="t('funds.positions.currentPrice')">
-                  {{
-                    position.current_price == null
-                      ? t("funds.positions.pending")
-                      : props.formatMoney(position.current_price)
-                  }}
-                </td>
-                <td :data-label="t('funds.positions.value')">
-                  {{
-                    position.current_value == null
-                      ? "—"
-                      : props.formatMoney(position.current_value)
-                  }}
-                </td>
-                <td
-                  :data-label="'P&L'"
-                  :class="{
-                    positive: (position.unrealized_pnl ?? 0) >= 0,
-                    negative: (position.unrealized_pnl ?? 0) < 0,
-                  }"
-                >
-                  <strong>
-                    {{
-                      position.unrealized_pnl == null
-                        ? "—"
-                        : props.formatSignedMoney(position.unrealized_pnl)
-                    }}
-                  </strong>
-                </td>
-                <td
-                  :data-label="t('funds.positions.return')"
-                  :class="{
-                    positive: (position.return_percent ?? 0) >= 0,
-                    negative: (position.return_percent ?? 0) < 0,
-                  }"
-                >
-                  <strong>
-                    {{
-                      position.return_percent == null
-                        ? "—"
-                        : props.formatPercentage(position.return_percent)
-                    }}
-                  </strong>
-                </td>
+
                 <td>
                   <button
                     type="button"
-                    class="fund-edit-icon-button"
+                    class="inv-edit-btn fund-edit-icon-button"
                     :aria-label="t('funds.positions.editAria')"
                     @click.stop="emit('edit-fund', position)"
                     @keydown.stop
                   >
-                    <svg viewBox="0 0 20 20" aria-hidden="true">
-                      <path d="M4 16l3.3-.7L16 6.6 13.4 4 4.7 12.7 4 16Z" />
-                      <path d="m11.9 5.5 2.6 2.6" />
-                    </svg>
+                    {{ t("shared.investmentNext.positions.edit") }}
                   </button>
                 </td>
               </tr>
+
               <tr
                 v-if="props.selectedFund === position.instrument_id"
-                class="fund-inline-detail-row"
+                class="inv-detail-row fund-inline-detail-row"
               >
-                <td :colspan="props.positionSortColumns.length + 1">
+                <td colspan="7">
                   <div
                     :id="props.fundDetailId(position.instrument_id)"
-                    class="fund-inline-price-panel"
+                    class="fund-inline-price-panel inv-drawer"
                     role="region"
                     :aria-label="
                       t('funds.positions.priceDetailAria', {
@@ -306,35 +527,38 @@ function toggleFund(instrumentId: string) {
                       })
                     "
                   >
-                    <div class="fund-inline-chart-toolbar">
-                      <div class="fund-chart-legend">
-                        <span
-                          ><i class="line price" />{{
-                            t("funds.priceChart.price")
-                          }}</span
-                        >
-                        <span
-                          ><i class="line average" />{{
-                            t("funds.priceChart.averagePrice")
-                          }}</span
-                        >
-                        <span
-                          ><i class="marker buy" />{{
-                            t("funds.priceChart.contributionEntry")
-                          }}</span
-                        >
-                        <span
-                          ><i class="marker sell" />{{
-                            t("funds.priceChart.redemptionExit")
-                          }}</span
-                        >
+                    <div class="inv-drawer-head">
+                      <div class="inv-drawer-meta">
+                        <span class="inv-drawer-range-tag">{{
+                          props.fundChartRangeLabel
+                        }}</span>
+                        <div class="inv-drawer-legend fund-chart-legend">
+                          <span
+                            ><i class="leg-line" aria-hidden="true" />{{
+                              t("funds.priceChart.price")
+                            }}</span
+                          >
+                          <span
+                            ><i class="leg-dash" aria-hidden="true" />{{
+                              t("funds.priceChart.averagePrice")
+                            }}</span
+                          >
+                          <span
+                            ><i class="leg-dot buy" aria-hidden="true" />{{
+                              t("funds.priceChart.contributionEntry")
+                            }}</span
+                          >
+                          <span
+                            ><i class="leg-dot sell" aria-hidden="true" />{{
+                              t("funds.priceChart.redemptionExit")
+                            }}</span
+                          >
+                        </div>
                       </div>
-                      <div class="fund-inline-range">
-                        <p class="fund-range-label">
-                          {{ props.fundChartRangeLabel }}
-                        </p>
+                      <div class="inv-drawer-controls">
                         <div
-                          class="fund-range-control"
+                          class="inv-segmented fund-range-control"
+                          role="group"
                           :aria-label="t('funds.priceChart.rangeAria')"
                         >
                           <button
@@ -350,29 +574,35 @@ function toggleFund(instrumentId: string) {
                         </div>
                       </div>
                     </div>
-                    <div v-if="props.fundChartLoading" class="fund-chart-state">
-                      {{ t("funds.priceChart.loading") }}
-                    </div>
-                    <div
-                      v-else-if="props.fundChartError"
-                      class="fund-chart-state error-state"
-                    >
-                      <strong>{{ t("funds.priceChart.unavailable") }}</strong>
-                      <p>{{ props.fundChartError }}</p>
-                      <button type="button" @click="emit('retry-chart')">
-                        {{ t("funds.actions.retry") }}
-                      </button>
-                    </div>
-                    <FundPriceChart
-                      v-else-if="props.fundChartPoints.length"
-                      :points="props.fundChartPoints"
-                      :orders="props.selectedFundOrders"
-                      :average-price="
-                        props.selectedFundPosition?.average_price ?? null
-                      "
-                    />
-                    <div v-else class="fund-chart-state">
-                      {{ t("funds.priceChart.noHistory") }}
+
+                    <div class="inv-drawer-body">
+                      <div
+                        v-if="props.fundChartLoading"
+                        class="inv-chart-state fund-chart-state"
+                      >
+                        {{ t("funds.priceChart.loading") }}
+                      </div>
+                      <div
+                        v-else-if="props.fundChartError"
+                        class="inv-chart-state fund-chart-state error-state"
+                      >
+                        <strong>{{ t("funds.priceChart.unavailable") }}</strong>
+                        <p>{{ props.fundChartError }}</p>
+                        <button type="button" @click="emit('retry-chart')">
+                          {{ t("funds.actions.retry") }}
+                        </button>
+                      </div>
+                      <FundPriceChart
+                        v-else-if="props.fundChartPoints.length"
+                        :points="props.fundChartPoints"
+                        :orders="props.selectedFundOrders"
+                        :average-price="
+                          props.selectedFundPosition?.average_price ?? null
+                        "
+                      />
+                      <div v-else class="inv-chart-state">
+                        {{ t("funds.priceChart.noHistory") }}
+                      </div>
                     </div>
                   </div>
                 </td>
@@ -381,533 +611,93 @@ function toggleFund(instrumentId: string) {
           </tbody>
         </table>
       </div>
+
+      <div v-else class="inv-empty-box fund-empty-compact">
+        <strong>{{ t("funds.assets.emptyTitle") }}</strong>
+        <p>{{ t("funds.assets.emptyDescription") }}</p>
+      </div>
     </div>
   </article>
 </template>
 
 <style scoped>
-.fund-performance-panel {
+.positions-panel:not(.is-embedded) {
   margin-top: 18px;
   padding: 24px;
-  overflow: hidden;
   border: 1px solid var(--fz-line);
-  border-radius: 22px;
+  border-radius: 16px;
   background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
 }
-.positions-panel {
-  padding-bottom: 18px;
-}
-.positions-panel.collapsed {
-  padding-bottom: 24px;
-}
+
 .fund-secondary-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
+  margin-bottom: 16px;
 }
+
 .fund-secondary-header h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
-}
-.section-label {
-  font-size: 10px;
-}
-.fund-range-label {
-  margin: 7px 0 0;
-  color: var(--fz-muted);
-  font-size: 11px;
+  font-size: 16px;
   font-weight: 650;
-  font-variant-numeric: tabular-nums;
 }
-.fund-positions-content {
-  margin-top: 17px;
-}
-.fund-table-scroll {
-  margin-top: 17px;
-  overflow-x: auto;
-}
-.position-table-scroll {
-  --fund-inline-width: 100%;
-  margin-top: 0;
-  overflow-x: visible;
-}
-.fund-table {
-  width: 100%;
-  min-width: 0;
-  table-layout: fixed;
-  border-collapse: collapse;
-  font-size: 10px;
-}
-.fund-col-name {
-  width: 21%;
-}
-.fund-col-type {
-  width: 11%;
-}
-.fund-col-contributed {
-  width: 10%;
-}
-.fund-col-shares {
-  width: 9%;
-}
-.fund-col-average,
-.fund-col-current,
-.fund-col-value {
-  width: 10%;
-}
-.fund-col-pnl {
-  width: 8%;
-}
-.fund-col-return {
-  width: 6%;
-}
-.fund-col-actions {
-  width: 5%;
-}
-.fund-table th {
-  padding: 8px 5px;
+
+.fund-range-label {
+  margin: 4px 0 0;
+  font-size: 11.5px;
   color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-  text-align: right;
-  line-height: 1.2;
-  white-space: normal;
-  border-bottom: 1px solid var(--fz-line);
 }
-.fund-table th:first-child,
-.fund-table th:nth-child(2),
-.fund-table td:first-child,
-.fund-table td:nth-child(2) {
-  text-align: left;
-}
-.position-table-scroll .fund-table th:first-child,
-.position-table-scroll .fund-table .fund-position-row > td:first-child {
-  padding-left: 12px;
-}
-.fund-sort-button {
-  width: 100%;
-  padding: 3px 0;
-  display: flex;
+
+.inv-dual-sort {
+  display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-weight: inherit;
-  line-height: inherit;
-  white-space: normal;
-  cursor: pointer;
+  gap: 5px;
 }
-.fund-table th:first-child .fund-sort-button,
-.fund-table th:nth-child(2) .fund-sort-button {
-  justify-content: flex-start;
-}
-.fund-sort-button:hover {
-  color: var(--fz-ink);
-}
-.fund-sort-button:focus-visible {
-  outline: 2px solid var(--fz-accent);
-  outline-offset: 3px;
-  border-radius: 3px;
-}
-.fund-sort-indicator {
-  width: 7px;
-  flex: 0 0 7px;
-  color: transparent;
-  font-size: 11px;
-  line-height: 1;
-  text-align: center;
-}
-.fund-sort-indicator.active {
-  color: var(--fz-accent);
-}
-.fund-table td {
-  min-width: 0;
-  padding: 10px 5px;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  border-bottom: 1px solid var(--fz-line);
-  white-space: nowrap;
-}
-.fund-position-row {
-  cursor: pointer;
-  outline: none;
-  transition:
-    background-color 0.14s ease,
-    box-shadow 0.14s ease;
-}
-.fund-position-row:hover,
-.fund-position-row.active {
-  background: color-mix(in srgb, var(--fz-accent) 7%, transparent);
-}
-.fund-position-row.active {
-  box-shadow: inset 3px 0 var(--fz-accent);
-}
-.fund-inline-detail-row td {
-  position: static;
-  width: var(--fund-inline-width, 100%);
-  max-width: var(--fund-inline-width, 100%);
-  padding: 12px 10px 16px;
-  text-align: left;
-  white-space: normal;
-  border-bottom: 0;
-  background: transparent;
-}
-.fund-inline-price-panel {
-  position: relative;
-  width: 100%;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: 18px 20px 20px;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 18px;
-  background: var(--fz-surface);
-}
-.fund-inline-chart-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 18px;
-  flex-wrap: wrap;
-}
+
 .fund-chart-legend {
-  width: fit-content;
-  max-width: 100%;
-  margin: 0;
-  padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
-  border: 0;
-  background: transparent;
+  gap: 8px 14px;
+  font-size: 11px;
   color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 650;
 }
+
 .fund-chart-legend span {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
-.fund-chart-legend i {
-  display: inline-block;
-}
+
 .fund-chart-legend .line {
-  width: 18px;
+  width: 12px;
   height: 2px;
+  display: inline-block;
   border-radius: 2px;
+}
+
+.fund-chart-legend .line.price {
   background: var(--fz-accent);
 }
-.fund-chart-legend .average {
+
+.fund-chart-legend .line.average {
+  border-top: 1.5px dashed var(--fz-muted);
   background: transparent;
-  border-top: 2px dashed var(--fz-chart-average);
 }
+
 .fund-chart-legend .marker {
-  width: 18px;
-  height: 16px;
-  display: grid;
-  place-items: center;
-  border: 1.5px solid var(--fz-surface);
-  border-radius: 5px;
-  background: var(--fz-trade-buy);
-  color: #fff;
-  font-style: normal;
-  font-weight: 780;
-  line-height: 1;
-  box-shadow: 0 1px 3px var(--fz-chart-tooltip-shadow);
+  width: 7px;
+  height: 7px;
+  display: inline-block;
+  border-radius: 50%;
 }
-.fund-chart-legend .marker::before {
-  content: "+";
-}
+
 .fund-chart-legend .marker.buy {
-  border-color: var(--fz-trade-buy-outline);
+  background: var(--inv-positive, var(--fz-accent));
 }
-.fund-chart-legend .sell {
-  border-color: var(--fz-trade-sell-outline);
-  background: var(--fz-trade-sell);
-}
-.fund-chart-legend .sell::before {
-  content: "−";
-}
-.fund-inline-range {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-left: auto;
-}
-.fund-inline-range .fund-range-label {
-  margin: 0;
-  white-space: nowrap;
-}
-.fund-range-control {
-  display: flex;
-  padding: 4px;
-  border-radius: 12px;
-  background: var(--fz-surface-soft);
-}
-.fund-range-control button {
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 720;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.fund-range-control button.active {
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
-}
-.fund-inline-price-panel .fund-range-control {
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-.fund-inline-price-panel .fund-chart-state {
-  min-height: 250px;
-  margin-top: 14px;
-  border: 0;
-  background: transparent;
-}
-.fund-inline-price-panel :deep(.fund-price-chart) {
-  height: 325px;
-  margin-top: 14px;
-}
-.fund-chart-state {
-  min-height: 330px;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  color: var(--fz-muted);
-  font-size: 11px;
-}
-.fund-chart-state strong {
-  color: var(--fz-ink);
-  font-size: 13px;
-}
-.fund-chart-state p {
-  margin: 5px 0 12px;
-}
-.fund-chart-state button {
-  justify-self: center;
-  padding: 8px 11px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.fund-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-.fund-table td strong,
-.fund-table td small {
-  display: block;
-}
-.fund-table td small {
-  margin-top: 3px;
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.fund-table td button {
-  padding: 6px 8px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  cursor: pointer;
-}
-.fund-table td button:hover {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
-.fund-table td .fund-edit-icon-button {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  display: inline-grid;
-  place-items: center;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--fz-surface-soft) 72%, transparent);
-}
-.fund-edit-icon-button svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.fund-table td .fund-edit-icon-button:hover {
-  background: color-mix(in srgb, var(--fz-accent) 9%, var(--fz-surface));
-  color: var(--fz-accent);
-}
-.fund-edit-icon-button:focus-visible {
-  outline: 2px solid var(--fz-accent);
-  outline-offset: 2px;
-}
-.fund-table td .fund-position-disclosure {
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fz-ink);
-  font: inherit;
-  text-align: left;
-}
-.fund-position-disclosure:focus-visible {
-  outline: 2px solid var(--fz-accent);
-  outline-offset: 3px;
-}
-.fund-position-disclosure-copy {
-  min-width: 0;
-}
-.fund-position-disclosure-copy strong,
-.fund-position-disclosure-copy small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fund-position-disclosure-icon {
-  flex: 0 0 auto;
-  color: var(--fz-muted);
-  font-size: 15px;
-  line-height: 1;
-  transform: translateY(-2px);
-  transition:
-    color 0.14s ease,
-    transform 0.14s ease;
-}
-.fund-position-disclosure:hover .fund-position-disclosure-icon,
-.fund-position-disclosure-icon.active {
-  color: var(--fz-accent);
-}
-.fund-position-disclosure-icon.active {
-  transform: rotate(180deg) translateY(2px);
-}
-@media (max-width: 1050px) {
-  .fund-secondary-header {
-    align-items: stretch;
-  }
-}
-@media (max-width: 720px) {
-  .fund-performance-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .position-table-scroll {
-    --fund-inline-width: 100%;
-  }
-  .position-table-scroll .fund-table,
-  .position-table-scroll .fund-table tbody {
-    display: block;
-  }
-  .position-table-scroll .fund-table colgroup,
-  .position-table-scroll .fund-table thead {
-    display: none;
-  }
-  .position-table-scroll .fund-table tbody {
-    display: grid;
-    gap: 10px;
-  }
-  .position-table-scroll .fund-position-row {
-    position: relative;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 3px 12px;
-    padding: 11px 10px;
-    border: 1px solid var(--fz-line);
-    border-radius: 14px;
-    background: color-mix(in srgb, var(--fz-surface-soft) 42%, transparent);
-  }
-  .position-table-scroll .fund-position-row.active {
-    border-color: color-mix(in srgb, var(--fz-accent) 32%, var(--fz-line));
-    box-shadow: inset 3px 0 var(--fz-accent);
-  }
-  .position-table-scroll .fund-table .fund-position-row > td {
-    min-width: 0;
-    padding: 7px 6px;
-    display: grid;
-    gap: 3px;
-    border: 0;
-    text-align: left;
-    white-space: normal;
-  }
-  .position-table-scroll .fund-table .fund-position-row > td:first-child {
-    grid-column: 1 / -1;
-    padding-left: 12px;
-    padding-right: 40px;
-  }
-  .position-table-scroll
-    .fund-table
-    .fund-position-row
-    > td:not(:first-child):not(:last-child)::before {
-    content: attr(data-label);
-    color: var(--fz-muted);
-    font-size: 10px;
-    font-weight: 680;
-  }
-  .position-table-scroll .fund-table .fund-position-row > td:last-child {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    padding: 0;
-  }
-  .position-table-scroll .fund-inline-detail-row {
-    display: block;
-  }
-  .position-table-scroll .fund-table .fund-inline-detail-row td {
-    width: 100%;
-    display: block;
-    padding: 0;
-    overflow: visible;
-    border: 0;
-  }
-  .fund-inline-price-panel {
-    padding: 16px 14px 15px;
-    border-radius: 16px;
-  }
-  .fund-inline-chart-toolbar {
-    align-items: stretch;
-  }
-  .fund-inline-range {
-    width: 100%;
-    justify-content: space-between;
-    margin-left: 0;
-  }
-  .fund-inline-range .fund-range-control {
-    overflow: visible;
-    flex-wrap: wrap;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fund-position-row,
-  .fund-position-disclosure-icon {
-    transition: none;
-  }
+
+.fund-chart-legend .marker.sell {
+  background: var(--fz-negative);
 }
 </style>

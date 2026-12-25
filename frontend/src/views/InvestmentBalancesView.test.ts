@@ -14,19 +14,30 @@ vi.mock("../api/client", () => ({
     body: JSON.stringify(body),
   }),
 }));
-vi.mock("../components/LineChart.vue", () => ({
+
+vi.mock("../components/accounts/AccountTrajectoryChart.vue", () => ({
   default: {
-    props: ["labels", "series", "values"],
-    template: '<div data-testid="account-balance">{{ values.join(",") }}</div>',
+    name: "AccountTrajectoryChart",
+    props: ["labels", "series", "values", "breakdown", "mode", "compact"],
+    emits: ["hover"],
+    template:
+      '<div data-testid="account-balance" :data-mode="mode" :data-capital="breakdown?.capitalValues?.join(\',\') ?? \'\'" :data-gains="breakdown?.gainValues?.join(\',\') ?? \'\'">{{ values.join(",") }}</div>',
   },
 }));
-vi.mock("../components/MonthlyVariationChart.vue", () => ({
+
+vi.mock("../components/accounts/AccountMonthlyBars.vue", () => ({
   default: {
-    props: ["series", "values"],
+    name: "AccountMonthlyBars",
+    props: ["series", "values", "labels", "selectedIndex"],
+    emits: ["select", "preview"],
     template:
       '<div data-testid="account-pnl">{{ series.length }} · {{ values.join(",") }}</div>',
   },
 }));
+
+function normalizeSpace(value: string) {
+  return value.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
+}
 
 function mountInvestmentBalances() {
   return mount(InvestmentBalancesView, {
@@ -143,18 +154,52 @@ describe("InvestmentBalancesView", () => {
     });
   });
 
-  it("summarizes balances, contributions, and returns by platform", async () => {
+  it("summarizes balances, contributions, period P&L, and chart modes by platform", async () => {
     const wrapper = mountInvestmentBalances();
     await flushPromises();
 
     expect(wrapper.text()).toContain("Valor consolidado");
-    expect(wrapper.get(".cash-total").text()).toContain("5700,00");
-    expect(wrapper.get(".savings-kpis").text()).toContain("+700,00");
-    expect(wrapper.findAll(".cash-account")).toHaveLength(2);
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5700,00 €",
+    );
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+700,00");
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+20,00");
+    expect(wrapper.findAll(".ba-account-group")).toHaveLength(2);
     expect(wrapper.get('[data-testid="account-balance"]').text()).toBe(
       "5000,5700",
     );
     expect(wrapper.get('[data-testid="account-pnl"]').text()).toBe("2 · 20,0");
+
+    const modeButtons = wrapper.findAll(".ba-mode-toggle button");
+    expect(modeButtons).toHaveLength(3);
+    await modeButtons[2].trigger("click");
+    const balanceChart = wrapper.get('[data-testid="account-balance"]');
+    // Cumulative P&L: May=+20, June=+20 -> contributed capital: 4980, 5680
+    expect(balanceChart.attributes("data-capital")).toBe("4980,5680");
+    expect(balanceChart.attributes("data-gains")).toBe("20,20");
+    expect(wrapper.get(".ba-chart-legend").text()).toContain(
+      "Capital aportado",
+    );
+    expect(wrapper.get(".ba-chart-legend").text()).toContain("P&L acumulado");
+  });
+
+  it("scrubs the hero value when hovering the trajectory chart", async () => {
+    const wrapper = mountInvestmentBalances();
+    await flushPromises();
+
+    const chart = wrapper.getComponent({ name: "AccountTrajectoryChart" });
+    chart.vm.$emit("hover", 0);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5000,00 €",
+    );
+    expect(wrapper.get(".ba-delta-badge").text()).toBe("Inicio del periodo");
+
+    chart.vm.$emit("hover", null);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5700,00 €",
+    );
   });
 
   it("saves the month-end close and lets Django calculate P&L", async () => {
@@ -162,16 +207,16 @@ describe("InvestmentBalancesView", () => {
     await flushPromises();
 
     const newClose = wrapper
-      .findAll(".savings-topbar-actions button")
+      .findAll(".ba-topbar-actions button")
       .find((button) => button.text().includes("Registrar cierre"));
     await newClose!.trigger("click");
     await wrapper
-      .get('.savings-dialog[open] input[type="month"]')
+      .get('.ba-dialog[open] input[type="month"]')
       .setValue("2028-02");
     await wrapper
-      .get('.savings-dialog[open] input[required][type="number"]')
+      .get('.ba-dialog[open] input[required][type="number"]')
       .setValue("2800");
-    await wrapper.get(".savings-dialog[open] form").trigger("submit");
+    await wrapper.get(".ba-dialog[open] form").trigger("submit");
     await flushPromises();
 
     const saveCall = apiMock.mock.calls.find(
@@ -192,22 +237,20 @@ describe("InvestmentBalancesView", () => {
     await flushPromises();
 
     const names = () =>
-      wrapper.findAll(".account-identity strong").map((item) => item.text());
-    const balanceHeader = wrapper.get(
-      ".account-columns .account-column-balance",
-    );
+      wrapper.findAll(".ba-account-copy strong").map((item) => item.text());
+    const balanceHeader = wrapper.get(".ba-table-head .ba-col-balance");
     await balanceHeader.get("button").trigger("click");
     expect(balanceHeader.attributes("aria-sort")).toBe("descending");
     expect(names()).toEqual(["Gestionada", "Indexados"]);
     await balanceHeader.get("button").trigger("click");
     expect(names()).toEqual(["Indexados", "Gestionada"]);
 
-    const firstRow = wrapper.get(".cash-account");
-    expect(firstRow.get(".account-owner").text()).toBe("Titular de prueba");
-    await firstRow.get(".account-identity").trigger("click");
-    expect(firstRow.findAll(".account-detail-history button")).toHaveLength(2);
+    const firstRow = wrapper.get(".ba-account-group");
+    expect(firstRow.get(".ba-tag-owner").text()).toBe("Titular de prueba");
+    await firstRow.get(".ba-account-trigger").trigger("click");
+    expect(firstRow.findAll(".ba-detail-history button")).toHaveLength(2);
 
-    const [indexados, gestionada] = wrapper.findAll(".interest-legend button");
+    const [indexados, gestionada] = wrapper.findAll(".ba-filter-chips button");
     await indexados.trigger("click");
     expect(indexados.attributes("aria-pressed")).toBe("false");
     expect(wrapper.get('[data-testid="account-pnl"]').text()).toBe(
@@ -225,8 +268,10 @@ describe("InvestmentBalancesView", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Consolidated value");
-    expect(wrapper.get(".cash-total").text()).toContain("€5,700.00");
-    expect(wrapper.get(".history-panel select").attributes("aria-label")).toBe(
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "€5,700.00",
+    );
+    expect(wrapper.get(".ba-history-select").attributes("aria-label")).toBe(
       "Filter closes by account",
     );
   });

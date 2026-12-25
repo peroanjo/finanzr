@@ -501,19 +501,21 @@ describe("CryptoView canonical migration", () => {
     });
   });
 
-  it("loads the canonical account bar, overview and aggregate performance for all accounts", async () => {
+  it("loads the canonical account bar, hero and aggregate performance for all accounts", async () => {
     const wrapper = mount(CryptoView);
     await flushPromises();
 
     expect(wrapper.find(".investment-account-bar").exists()).toBe(true);
-    expect(wrapper.find(".investment-overview").exists()).toBe(true);
-    expect(wrapper.text()).toContain("Rendimiento Crypto");
-    expect(wrapper.text()).toContain("Todas las posiciones Crypto");
+    expect(wrapper.find(".inv-hero").exists()).toBe(true);
+    expect(wrapper.get(".inv-hero h2").text()).toBe("Valor de cartera");
+    expect(wrapper.text()).toContain("Posiciones");
     expect(apiMock).toHaveBeenCalledWith(
       "/investment-performance/crypto?account_id=all&range=1y",
     );
     expect(wrapper.text()).toContain("0,01234567");
-    expect(wrapper.findAll(".fund-asset-row")).toHaveLength(5);
+    expect(wrapper.findAll(".fund-position-row")).toHaveLength(
+      positions.length,
+    );
   });
 
   it("requests performance for the selected account and supports custom performance ranges", async () => {
@@ -546,7 +548,7 @@ describe("CryptoView canonical migration", () => {
     await flushPromises();
     await first
       .findAll(".fund-mode-control button")
-      .find((button) => button.text() === "Rendimiento")!
+      .find((button) => button.text() === "Rentabilidad %")!
       .trigger("click");
     await first
       .findAll(".fund-range-control button")
@@ -571,7 +573,7 @@ describe("CryptoView canonical migration", () => {
     expect(
       second
         .findAll(".fund-mode-control button")
-        .find((button) => button.text() === "Rendimiento")!
+        .find((button) => button.text() === "Rentabilidad %")!
         .attributes("aria-pressed"),
     ).toBe("true");
     second.unmount();
@@ -674,10 +676,10 @@ describe("CryptoView canonical migration", () => {
     });
     const wrapper = mount(CryptoView);
     await flushPromises();
-    expect(wrapper.text()).toContain("Rendimiento Crypto");
+    expect(wrapper.get(".inv-hero h2").text()).toBe("Valor de cartera");
     await wrapper
       .findAll(".fund-mode-control button")
-      .find((button) => button.text() === "Rendimiento")!
+      .find((button) => button.text() === "Rentabilidad %")!
       .trigger("click");
     await wrapper
       .findAll(".fund-range-control button")
@@ -686,7 +688,7 @@ describe("CryptoView canonical migration", () => {
     await flushPromises();
     expect(getItem).toHaveBeenCalled();
     expect(setItem).toHaveBeenCalled();
-    expect(wrapper.text()).toContain("Rendimiento Crypto");
+    expect(wrapper.get(".inv-hero h2").text()).toBe("Valor de cartera");
     wrapper.unmount();
   });
 
@@ -748,53 +750,33 @@ describe("CryptoView canonical migration", () => {
     ).toBe("manual");
   });
 
-  it("sorts positions, collapses sections and preserves exact crypto quantities", async () => {
+  it("sorts positions, switches tabs and preserves exact crypto quantities", async () => {
     const wrapper = mount(CryptoView);
     await flushPromises();
     const addAssetButton = wrapper.get('button[aria-label="Añadir activo"]');
-    expect(addAssetButton.text()).toBe("Añadir activo");
-    expect(addAssetButton.attributes("title")).toBe("Añadir activo");
-    expect(addAssetButton.get("svg path").attributes("d")).toBe(
-      "M10 4v12M4 10h12",
-    );
+    expect(addAssetButton.text()).toContain("Añadir activo");
     expect(wrapper.text()).not.toContain("Editar activo");
     expect(
       wrapper.findAll('button[aria-label="Editar activo Crypto"]'),
     ).toHaveLength(positions.length);
     expect(wrapper.find(".position-table-scroll").exists()).toBe(true);
 
-    const quantitySort = wrapper
-      .findAll(".fund-sort-button")
-      .find((button) => button.text().includes("Cantidad"));
-    await quantitySort!.trigger("click");
+    const quantitySort = wrapper.get(
+      '.fund-sort-button[data-sort-key="quantity"]',
+    );
+    await quantitySort.trigger("click");
     expect(wrapper.get(".fund-sort-button").attributes("aria-label")).toContain(
       "ascendente",
     );
     expect(wrapper.findAll(".movement-table tbody tr")).toHaveLength(2);
     expect(wrapper.text()).toContain("0,01234567");
 
-    const positionsButton = wrapper.get(
-      '[aria-controls="crypto-positions-content"]',
-    );
-    const movementsButton = wrapper.get(
-      '[aria-controls="crypto-movements-content"]',
-    );
-    expect(positionsButton.get("svg").attributes("data-direction")).toBe("up");
-    expect(movementsButton.get("svg").attributes("data-direction")).toBe("up");
-
-    await positionsButton.trigger("click");
-    expect(wrapper.get("#crypto-positions-content").isVisible()).toBe(false);
-    expect(positionsButton.classes()).toContain("collapsed");
-    expect(positionsButton.get("svg").attributes("data-direction")).toBe(
-      "down",
-    );
-
-    await movementsButton.trigger("click");
-    expect(wrapper.get("#crypto-movements-content").isVisible()).toBe(false);
-    expect(movementsButton.classes()).toContain("collapsed");
-    expect(movementsButton.get("svg").attributes("data-direction")).toBe(
-      "down",
-    );
+    const tabs = wrapper.findAll('.inv-tabs-list button[role="tab"]');
+    expect(tabs[0].attributes("aria-selected")).toBe("true");
+    expect(tabs[1].attributes("aria-selected")).toBe("false");
+    await tabs[1].trigger("click");
+    expect(tabs[0].attributes("aria-selected")).toBe("false");
+    expect(tabs[1].attributes("aria-selected")).toBe("true");
   });
 
   it("preserves movement filters and pagination through a same-account dashboard refresh", async () => {
@@ -968,9 +950,7 @@ describe("CryptoView canonical migration", () => {
       expect.objectContaining({ method: "POST" }),
     );
 
-    const refresh = wrapper
-      .findAll(".investment-overview .fund-action-button")
-      .find((button) => button.text().includes("Actualizar"))!;
+    const refresh = wrapper.get(".inv-hero .fund-action-button");
     await refresh.trigger("click");
     await flushPromises();
     expect(apiMock).toHaveBeenCalledWith(

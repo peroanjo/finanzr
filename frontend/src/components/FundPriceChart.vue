@@ -851,33 +851,33 @@ onBeforeUnmount(() => {
 }
 .operation-tooltip {
   position: absolute;
-  z-index: 4;
+  z-index: 6;
   display: grid;
   grid-template-columns: 1fr;
   gap: 4px;
   min-width: 0;
   min-height: 0;
-  padding: 13px 15px 12px 17px;
+  padding: 11px 14px 11px 16px;
   overflow: hidden;
-  color: var(--fz-chart-tooltip-text);
-  background: var(--fz-chart-operation-tooltip, var(--fz-chart-tooltip));
-  border: 1px solid var(--fz-chart-tooltip-border);
+  color: var(--fz-tip-ink);
+  background: var(--fz-tip-bg);
+  border: 1px solid var(--fz-tip-border);
   border-radius: 11px;
-  box-shadow: 0 8px 18px var(--fz-chart-tooltip-shadow);
-  backdrop-filter: blur(10px) saturate(120%);
+  box-shadow: var(--fz-tip-shadow);
+  backdrop-filter: blur(12px) saturate(130%);
   pointer-events: auto;
 }
 .price-tooltip {
-  background: var(--fz-chart-tooltip);
+  background: var(--fz-tip-bg);
   pointer-events: none;
 }
 .operation-tooltip-accent {
   position: absolute;
-  top: 11px;
-  bottom: 11px;
+  top: 9px;
+  bottom: 9px;
   left: 0;
   width: 3px;
-  border-radius: 0 2px 2px 0;
+  border-radius: 0 3px 3px 0;
 }
 .operation-tooltip-accent.buy {
   background: var(--fz-trade-buy-outline, #3b6ff5);
@@ -889,23 +889,24 @@ onBeforeUnmount(() => {
   background: var(--fz-accent);
 }
 .operation-tooltip-title {
-  color: var(--fz-chart-tooltip-text);
-  font-size: 11px;
-  font-weight: 780;
+  color: var(--fz-tip-ink);
+  font-size: 11.5px;
+  font-weight: 680;
   line-height: 1.25;
 }
 .operation-tooltip-date {
-  color: var(--fz-chart-tooltip-muted);
-  font-size: 10px;
-  font-weight: 620;
+  color: var(--fz-tip-muted);
+  font-size: 10.5px;
+  font-weight: 600;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
 }
 .operation-tooltip-value,
 .operation-tooltip-total {
-  color: var(--fz-chart-tooltip-text);
-  font-size: 11px;
-  font-weight: 720;
+  color: var(--fz-tip-ink);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 640;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
@@ -927,35 +928,36 @@ onBeforeUnmount(() => {
   gap: 2px 8px;
   min-width: 0;
   padding: 7px 0 4px;
-  border-top: 1px solid
-    color-mix(in srgb, var(--fz-chart-tooltip-border) 72%, transparent);
+  border-top: 1px solid var(--fz-tip-divider);
 }
 .operation-tooltip-row-type {
   grid-column: 1 / -1;
-  color: var(--fz-chart-tooltip-muted);
+  color: var(--fz-tip-muted);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 650;
 }
 .operation-tooltip-row-account,
 .operation-tooltip-row-total {
   min-width: 0;
   overflow: hidden;
-  color: var(--fz-chart-tooltip-text);
-  font-size: 10px;
-  font-weight: 760;
+  color: var(--fz-tip-ink);
+  font-size: 10.5px;
+  font-weight: 650;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .operation-tooltip-row-total {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .operation-tooltip-row-detail {
   grid-column: 1 / -1;
-  color: var(--fz-chart-tooltip-muted);
+  color: var(--fz-tip-muted);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 500;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }

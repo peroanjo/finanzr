@@ -34,6 +34,14 @@ export const balanceChartMessages = defineMessageCatalog(
       lineChart: {
         aria: "Values over time",
       },
+      balanceChartMode: {
+        aria: "Chart view mode",
+        byAccount: "By account",
+        capitalVsGains: "Capital & gains",
+        contributedCapital: "Contributed capital",
+        accumulatedInterest: "Accumulated interest",
+        accumulatedPnl: "Accumulated P&L",
+      },
       dataTable: {
         empty: "There is no data yet.",
       },
@@ -71,6 +79,14 @@ export const balanceChartMessages = defineMessageCatalog(
       },
       lineChart: {
         aria: "Evolución de los valores en el tiempo",
+      },
+      balanceChartMode: {
+        aria: "Modo de visualización del gráfico",
+        byAccount: "Por cuenta",
+        capitalVsGains: "Capital y ganancias",
+        contributedCapital: "Capital aportado",
+        accumulatedInterest: "Intereses acumulados",
+        accumulatedPnl: "P&L acumulado",
       },
       dataTable: {
         empty: "Todavía no hay datos.",

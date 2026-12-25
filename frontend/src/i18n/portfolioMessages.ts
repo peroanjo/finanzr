@@ -10,6 +10,10 @@ export const portfolioMessages = defineMessageCatalog(
         positions: "Positions",
         weightScope: "Weights within the current selection",
         platformsDetail: "platforms represented",
+        custody: "Custody",
+        custodyAccounts: "No accounts | {count} account | {count} accounts",
+        custodyPlatforms: "No platforms | {count} platform | {count} platforms",
+        accountPlatform: "Account / platform",
         emptyTitle: "No valued positions yet",
         emptyHint:
           "Add investments in their section or create a manual position.",
@@ -131,6 +135,11 @@ export const portfolioMessages = defineMessageCatalog(
         positions: "Posiciones",
         weightScope: "Pesos sobre la selección actual",
         platformsDetail: "plataformas representadas",
+        custody: "Custodia",
+        custodyAccounts: "Sin cuentas | {count} cuenta | {count} cuentas",
+        custodyPlatforms:
+          "Sin plataformas | {count} plataforma | {count} plataformas",
+        accountPlatform: "Cuenta / plataforma",
         emptyTitle: "Todavía no hay posiciones valoradas",
         emptyHint:
           "Añade inversiones desde su sección o crea una posición manual.",
