@@ -191,15 +191,19 @@ function formattedDelta(value: number) {
 
     <slot name="before-chart" />
 
-    <div class="inv-chart-stage">
+    <div
+      class="inv-chart-stage"
+      :class="{ 'is-refreshing': performanceLoading && hasHistory }"
+      :aria-busy="performanceLoading ? 'true' : undefined"
+    >
       <div
-        v-if="performanceLoading"
+        v-if="performanceLoading && !hasHistory"
         class="inv-chart-skeleton fund-chart-state"
       >
         {{ t(`${variant}.performance.calculating`) }}
       </div>
       <div
-        v-else-if="performanceError"
+        v-else-if="performanceError && !hasHistory"
         class="inv-chart-state fund-chart-state error-state"
         role="alert"
       >
@@ -209,7 +213,17 @@ function formattedDelta(value: number) {
           {{ t(retryKey) }}
         </button>
       </div>
-      <slot v-else-if="hasHistory" name="chart" />
+      <div v-else-if="hasHistory" class="inv-chart-live">
+        <slot name="chart" />
+        <span
+          v-if="performanceLoading"
+          class="inv-chart-refresh-pill"
+          role="status"
+          aria-live="polite"
+        >
+          {{ t(`${variant}.performance.calculating`) }}
+        </span>
+      </div>
       <div v-else class="inv-chart-state fund-chart-state">
         <strong>{{ t(`${variant}.performance.insufficientHistory`) }}</strong>
         <p>{{ t(`${variant}.performance.insufficientHistoryHint`) }}</p>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import CryptoCandlestickChart from "../CryptoCandlestickChart.vue";
 import InvestmentAllocationStrip, {
@@ -68,6 +68,7 @@ export interface CryptoPositionsPanelProps {
 const props = defineProps<CryptoPositionsPanelProps>();
 const emit = defineEmits<{
   "toggle-position": [instrumentId: string];
+  "prefetch-position": [instrumentId: string];
   "select-chart-range": [range: CryptoPerformanceRange];
   "select-candle-interval": [interval: CandleIntervalSelection];
   "retry-chart": [];
@@ -76,6 +77,25 @@ const emit = defineEmits<{
   sort: [key: CryptoPositionSortKey];
 }>();
 const { t } = useI18n();
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelPrefetch() {
+  if (prefetchTimer !== null) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+}
+
+function schedulePrefetch(instrumentId: string) {
+  cancelPrefetch();
+  if (props.selectedInstrumentId === instrumentId) return;
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null;
+    emit("prefetch-position", instrumentId);
+  }, 180);
+}
+
+onBeforeUnmount(cancelPrefetch);
 
 function readStorageItem(key: string) {
   try {
@@ -149,6 +169,7 @@ function toggleCollapsed() {
 }
 
 function togglePosition(instrumentId: string) {
+  cancelPrefetch();
   emit("toggle-position", instrumentId);
 }
 
@@ -413,6 +434,8 @@ function selectCandleInterval(event: Event) {
                   'is-highlighted': isRowHighlighted(position),
                 }"
                 @click="togglePosition(position.instrument_id)"
+                @pointerenter="schedulePrefetch(position.instrument_id)"
+                @pointerleave="cancelPrefetch"
               >
                 <td>
                   <div class="inv-asset-cell">
@@ -641,16 +664,26 @@ function selectCandleInterval(event: Event) {
                       </div>
                     </div>
 
-                    <div class="inv-drawer-body">
+                    <div
+                      class="inv-drawer-body"
+                      :class="{
+                        'is-refreshing':
+                          props.chartLoading && props.chartPoints.length > 0,
+                      }"
+                      :aria-busy="props.chartLoading ? 'true' : undefined"
+                    >
                       <div
-                        v-if="props.chartLoading"
+                        v-if="props.chartLoading && !props.chartPoints.length"
                         class="inv-chart-state fund-chart-state"
                       >
                         {{ t("crypto.chart.loading") }}
                       </div>
                       <div
-                        v-else-if="props.chartError"
+                        v-else-if="
+                          props.chartError && !props.chartPoints.length
+                        "
                         class="inv-chart-state fund-chart-state error-state"
+                        role="alert"
                       >
                         <strong>{{ t("crypto.chart.unavailable") }}</strong>
                         <p>{{ props.chartError }}</p>
@@ -658,16 +691,28 @@ function selectCandleInterval(event: Event) {
                           {{ t("crypto.actions.retry") }}
                         </button>
                       </div>
-                      <CryptoCandlestickChart
+                      <div
                         v-else-if="props.chartPoints.length"
-                        :points="props.chartPoints"
-                        :operations="props.selectedChartOrders"
-                        :average-price="props.averagePrice"
-                        :density-mode="
-                          props.candleInterval === 'auto' ? 'auto' : 'manual'
-                        "
-                        operation-marker-shape="pin"
-                      />
+                        class="inv-chart-live"
+                      >
+                        <CryptoCandlestickChart
+                          :points="props.chartPoints"
+                          :operations="props.selectedChartOrders"
+                          :average-price="props.averagePrice"
+                          :density-mode="
+                            props.candleInterval === 'auto' ? 'auto' : 'manual'
+                          "
+                          operation-marker-shape="pin"
+                        />
+                        <span
+                          v-if="props.chartLoading"
+                          class="inv-chart-refresh-pill"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          {{ t("crypto.chart.loading") }}
+                        </span>
+                      </div>
                       <div v-else class="inv-chart-state fund-chart-state">
                         {{ t("crypto.chart.noData") }}
                       </div>

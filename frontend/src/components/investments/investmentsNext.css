@@ -381,6 +381,33 @@
   padding: 4px 28px 18px;
 }
 
+.inv-chart-live {
+  position: relative;
+  transition: opacity 0.14s ease;
+}
+
+.inv-chart-stage.is-refreshing .inv-chart-live > :not(.inv-chart-refresh-pill),
+.inv-drawer-body.is-refreshing .inv-chart-live > :not(.inv-chart-refresh-pill) {
+  opacity: 0.52;
+  transition: opacity 0.14s ease;
+}
+
+.inv-chart-refresh-pill {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 2;
+  padding: 3px 10px;
+  border: 1px solid var(--fz-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fz-surface) 92%, transparent);
+  color: var(--fz-muted);
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(15, 23, 18, 0.06);
+}
+
 .inv-chart-state {
   min-height: 245px;
   display: flex;

@@ -3,6 +3,7 @@ import { getActivePinia } from "pinia";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
+import { clearChartCache } from "../api/chartCache";
 import CurrencyRateChart from "../components/CurrencyRateChart.vue";
 import { registerMessages, reportingCurrency } from "../i18n";
 import { currenciesMessages } from "../i18n/currenciesMessages";
@@ -705,6 +706,7 @@ async function fetchFromYahoo() {
     const result = await api<FetchFxRatesResult>("/fx-rates/fetch", {
       method: "POST",
     });
+    clearChartCache();
     actionMessage.value = t("currencies.notifications.updatedYahoo", {
       count: result.updated_count,
     });
@@ -773,6 +775,7 @@ async function saveRate() {
     } else {
       await api("/fx-rates", json("POST", payloadData));
     }
+    clearChartCache();
     rateDialog.value?.close();
     actionMessage.value = t("currencies.notifications.saveSuccess");
     await loadRates(false);
@@ -807,6 +810,7 @@ async function confirmDeleteRate() {
     await api(`/fx-rates/${targetDeleteRate.value.id}`, {
       method: "DELETE",
     });
+    clearChartCache();
     deleteDialog.value?.close();
     targetDeleteRate.value = null;
     actionMessage.value = t("currencies.notifications.deleteSuccess");

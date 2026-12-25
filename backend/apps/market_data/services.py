@@ -6,9 +6,18 @@ from django.db import transaction
 from django.utils.translation import gettext as _
 
 from apps.market_data.fx import normalize_currency
+from apps.market_data.history import (
+    PERSISTENT_INTERVAL_GRANULARITY,
+    invalidate_instrument_chart_freshness,
+)
 from apps.market_data.identifier_validation import validate_instrument_identifiers
 from apps.market_data.locking import instrument_identifier_lock_keys, lock_logical_keys
-from apps.market_data.models import Instrument, InstrumentIdentifier, WorkspaceInstrument
+from apps.market_data.models import (
+    Instrument,
+    InstrumentIdentifier,
+    MarketPrice,
+    WorkspaceInstrument,
+)
 from apps.workspaces.models import Workspace
 
 
@@ -251,6 +260,15 @@ def update_instrument(
     existing_by_slot = {(row.scheme, row.venue): row for row in locked_identifiers}
     desired_by_slot = {(row["scheme"], row["venue"]): row for row in effective_identifiers}
     cleared_slots = {(row["scheme"], row["venue"]) for row in identifiers if not row["value"]}
+    yahoo_changed = {
+        (row.venue, row.value, row.is_primary)
+        for row in locked_identifiers
+        if row.scheme == InstrumentIdentifier.Scheme.YAHOO
+    } != {
+        (row["venue"], row["value"], row["is_primary"])
+        for row in effective_identifiers
+        if row["scheme"] == InstrumentIdentifier.Scheme.YAHOO
+    }
     for slot, existing in existing_by_slot.items():
         desired = desired_by_slot.get(slot)
         if slot in cleared_slots:
@@ -266,6 +284,14 @@ def update_instrument(
             existing_row.value = row["value"]
             existing_row.is_primary = row["is_primary"]
             existing_row.save(update_fields=("value", "is_primary"))
+    if yahoo_changed:
+        MarketPrice.objects.filter(
+            instrument=item,
+            source="yahoo",
+            granularity__in=tuple(PERSISTENT_INTERVAL_GRANULARITY.values()),
+        ).delete()
+        instrument_pk = item.pk
+        transaction.on_commit(lambda: invalidate_instrument_chart_freshness((instrument_pk,)))
     if "name" in data:
         item.name = str(data["name"]).strip()
     if quote_currency is not None:

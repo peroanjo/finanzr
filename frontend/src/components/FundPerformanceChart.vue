@@ -71,9 +71,13 @@ function colorWithAlpha(hexOrRgb: string, alpha: number): string {
   return trimmed;
 }
 
-function render() {
-  chart?.destroy();
-  if (!canvas.value || props.points.length < 2) return;
+function render(animate = true) {
+  if (!canvas.value || props.points.length < 2) {
+    clearExternalTooltip(canvas.value);
+    chart?.destroy();
+    chart = null;
+    return;
+  }
   const ctx = canvas.value.getContext("2d");
   if (!ctx) return;
 
@@ -171,85 +175,60 @@ function render() {
         },
       ];
 
-  chart = new Chart(canvas.value, {
-    type: "line",
-    data: { labels, datasets },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { intersect: false, mode: "index" },
-      plugins: {
-        legend: {
-          display: !isReturn,
-          position: "bottom",
-          align: "start",
-          labels: {
-            color: muted,
-            boxWidth: 16,
-            boxHeight: 2,
-            padding: 14,
-            font: {
-              family: "Manrope, system-ui, sans-serif",
-              size: 11,
-              weight: 600,
-            },
+  const options: NonNullable<
+    ConstructorParameters<typeof Chart>[1]["options"]
+  > = {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: animate ? { duration: 180 } : false,
+    interaction: { intersect: false, mode: "index" },
+    plugins: {
+      legend: {
+        display: !isReturn,
+        position: "bottom",
+        align: "start",
+        labels: {
+          color: muted,
+          boxWidth: 16,
+          boxHeight: 2,
+          padding: 14,
+          font: {
+            family: "Manrope, system-ui, sans-serif",
+            size: 11,
+            weight: 600,
           },
         },
-        tooltip: {
-          enabled: false,
-          external: createExternalTooltipHandler(({ tooltip }) => {
-            const index = tooltip.dataPoints?.[0]?.dataIndex;
-            if (index == null) return null;
-            const point = props.points[index];
-            if (!point) return null;
+      },
+      tooltip: {
+        enabled: false,
+        external: createExternalTooltipHandler(({ tooltip }) => {
+          const index = tooltip.dataPoints?.[0]?.dataIndex;
+          if (index == null) return null;
+          const point = props.points[index];
+          if (!point) return null;
 
-            const dateText = dates.format(new Date(`${point.date}T00:00:00`));
-            const pnlTone =
-              point.pnl > 0
-                ? "positive"
-                : point.pnl < 0
-                  ? "negative"
-                  : "neutral";
-            const pnlSigned = `${point.pnl >= 0 ? "+" : "−"}${exactMoney.format(Math.abs(point.pnl))}`;
-            const rebased = returnValues[index] ?? 0;
-            const pctSigned = `${rebased >= 0 ? "+" : "−"}${percentages.format(Math.abs(rebased))} %`;
-            const retTone =
-              rebased > 0 ? "positive" : rebased < 0 ? "negative" : "neutral";
+          const dateText = dates.format(new Date(`${point.date}T00:00:00`));
+          const pnlTone =
+            point.pnl > 0 ? "positive" : point.pnl < 0 ? "negative" : "neutral";
+          const pnlSigned = `${point.pnl >= 0 ? "+" : "−"}${exactMoney.format(Math.abs(point.pnl))}`;
+          const rebased = returnValues[index] ?? 0;
+          const pctSigned = `${rebased >= 0 ? "+" : "−"}${percentages.format(Math.abs(rebased))} %`;
+          const retTone =
+            rebased > 0 ? "positive" : rebased < 0 ? "negative" : "neutral";
 
-            if (isReturn) {
-              return {
-                title: dateText,
-                headline: pctSigned,
-                headlineTone: retTone,
-                accentColor: rebased >= 0 ? positive : negative,
-                rows: [
-                  {
-                    key: "value",
-                    label: t("shared.fundPerformance.portfolioValue"),
-                    value: exactMoney.format(point.value),
-                    color: accent,
-                  },
-                  {
-                    key: "invested",
-                    label: t("shared.fundPerformance.contributedCapital"),
-                    value: exactMoney.format(point.invested),
-                    color: colorWithAlpha(muted, 0.78),
-                    dashed: true,
-                  },
-                ],
-                footer: {
-                  label: "P&L",
-                  value: pnlSigned,
-                  tone: pnlTone,
-                },
-              };
-            }
-
+          if (isReturn) {
             return {
               title: dateText,
-              headline: exactMoney.format(point.value),
-              accentColor: accent,
+              headline: pctSigned,
+              headlineTone: retTone,
+              accentColor: rebased >= 0 ? positive : negative,
               rows: [
+                {
+                  key: "value",
+                  label: t("shared.fundPerformance.portfolioValue"),
+                  value: exactMoney.format(point.value),
+                  color: accent,
+                },
                 {
                   key: "invested",
                   label: t("shared.fundPerformance.contributedCapital"),
@@ -260,69 +239,104 @@ function render() {
               ],
               footer: {
                 label: "P&L",
-                value: `${pnlSigned} (${pctSigned})`,
+                value: pnlSigned,
                 tone: pnlTone,
               },
             };
-          }),
-        },
+          }
+
+          return {
+            title: dateText,
+            headline: exactMoney.format(point.value),
+            accentColor: accent,
+            rows: [
+              {
+                key: "invested",
+                label: t("shared.fundPerformance.contributedCapital"),
+                value: exactMoney.format(point.invested),
+                color: colorWithAlpha(muted, 0.78),
+                dashed: true,
+              },
+            ],
+            footer: {
+              label: "P&L",
+              value: `${pnlSigned} (${pctSigned})`,
+              tone: pnlTone,
+            },
+          };
+        }),
       },
-      scales: {
-        x: {
-          border: { display: false },
-          grid: { display: false },
-          ticks: {
-            color: muted,
-            maxTicksLimit: 7,
-            maxRotation: 0,
-            padding: 6,
-            callback: (_value, index) => {
-              const [year, month] = labels[index]?.split("-") ?? [];
-              if (!year || !month) return "";
-              return (
-                new Intl.DateTimeFormat(locale.value, { month: "short" })
-                  .format(new Date(Number(year), Number(month) - 1, 1))
-                  .replace(".", "") + ` ${year.slice(2)}`
-              );
-            },
-            font: {
-              family: '"IBM Plex Mono", ui-monospace, monospace',
-              size: 10.5,
-              weight: 500,
-            },
+    },
+    scales: {
+      x: {
+        border: { display: false },
+        grid: { display: false },
+        ticks: {
+          color: muted,
+          maxTicksLimit: 7,
+          maxRotation: 0,
+          padding: 6,
+          callback: (_value, index) => {
+            const [year, month] = labels[index]?.split("-") ?? [];
+            if (!year || !month) return "";
+            return (
+              new Intl.DateTimeFormat(locale.value, { month: "short" })
+                .format(new Date(Number(year), Number(month) - 1, 1))
+                .replace(".", "") + ` ${year.slice(2)}`
+            );
+          },
+          font: {
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            size: 10.5,
+            weight: 500,
           },
         },
-        y: {
-          position: "right",
-          border: { display: false },
-          grid: { color: grid },
-          ticks: {
-            color: muted,
-            maxTicksLimit: 5,
-            padding: 8,
-            callback: (value) =>
-              isReturn
-                ? `${Number(value) >= 0 ? "+" : ""}${Number(value).toFixed(1)} %`
-                : Math.abs(Number(value)) >= 10000
-                  ? compactMoney.format(Number(value))
-                  : money.format(Number(value)),
-            font: {
-              family: '"IBM Plex Mono", ui-monospace, monospace',
-              size: 10.5,
-              weight: 500,
-            },
+      },
+      y: {
+        position: "right",
+        border: { display: false },
+        grid: { color: grid },
+        ticks: {
+          color: muted,
+          maxTicksLimit: 5,
+          padding: 8,
+          callback: (value) =>
+            isReturn
+              ? `${Number(value) >= 0 ? "+" : ""}${Number(value).toFixed(1)} %`
+              : Math.abs(Number(value)) >= 10000
+                ? compactMoney.format(Number(value))
+                : money.format(Number(value)),
+          font: {
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            size: 10.5,
+            weight: 500,
           },
         },
       },
     },
+  };
+
+  if (chart && chart.canvas === canvas.value) {
+    chart.data.labels = labels;
+    chart.data.datasets = datasets;
+    chart.options = options;
+    chart.update(animate ? undefined : "none");
+    return;
+  }
+
+  chart?.destroy();
+  chart = new Chart(canvas.value, {
+    type: "line",
+    data: { labels, datasets },
+    options,
   });
 }
 
 onMounted(() => {
-  render();
+  render(true);
   const shell = canvas.value?.closest(".app-shell");
   if (shell) {
-    themeObserver = new MutationObserver(render);
+    themeObserver = new MutationObserver(() => render(false));
     themeObserver.observe(shell, {
       attributes: true,
       attributeFilter: ["data-theme"],
@@ -331,13 +345,13 @@ onMounted(() => {
 });
 watch(
   () => [props.points, props.mode, locale.value, reportingCurrency.value],
-  render,
-  { deep: true },
+  () => render(true),
 );
 onBeforeUnmount(() => {
   themeObserver?.disconnect();
   clearExternalTooltip(canvas.value);
   chart?.destroy();
+  chart = null;
 });
 </script>
 

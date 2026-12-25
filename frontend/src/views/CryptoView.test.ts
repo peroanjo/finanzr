@@ -1,6 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
+import { clearChartCache } from "../api/chartCache";
 import { instrumentIdentity } from "../domain/instruments";
 import { applyLocale, registerMessages } from "../i18n";
 import { cryptoMessages } from "../i18n/cryptoMessages";
@@ -564,9 +565,12 @@ describe("CryptoView canonical migration", () => {
     apiMock.mockClear();
     const second = mount(CryptoView);
     await flushPromises();
-    expect(apiMock).toHaveBeenCalledWith(
-      "/investment-performance/crypto?account_id=all&start=2026-02-01&end=2026-06-30",
-    );
+    // Re-mounting within cache TTL serves the persisted custom range immediately from cache.
+    expect(
+      apiMock.mock.calls.filter(([path]) =>
+        String(path).startsWith("/investment-performance/crypto?"),
+      ),
+    ).toHaveLength(0);
     expect(second.get('[data-testid="performance-chart"]').text()).toContain(
       "return",
     );
@@ -577,6 +581,16 @@ describe("CryptoView canonical migration", () => {
         .attributes("aria-pressed"),
     ).toBe("true");
     second.unmount();
+
+    // A cold remount (after cache eviction) requests the persisted custom dates.
+    clearChartCache();
+    apiMock.mockClear();
+    const third = mount(CryptoView);
+    await flushPromises();
+    expect(apiMock).toHaveBeenCalledWith(
+      "/investment-performance/crypto?account_id=all&start=2026-02-01&end=2026-06-30",
+    );
+    third.unmount();
   });
 
   it("falls back safely when stored Crypto preferences are corrupt or use invalid enums", async () => {
@@ -588,6 +602,7 @@ describe("CryptoView canonical migration", () => {
     );
     corrupt.unmount();
 
+    clearChartCache();
     localStorageStub.clear();
     testStorage.set(
       "finanzr:crypto:preferences:v1",
