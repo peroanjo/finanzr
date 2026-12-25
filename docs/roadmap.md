@@ -1,9 +1,8 @@
 # Public roadmap
 
-Finanzr is beta software (pre-1.0). The Vue/Django/PostgreSQL application and
-its principal user-facing sections are implemented across light and dark modes;
-current work focuses on real-world beta validation, contract stability, and
-reproducible versioned releases ahead of `1.0.0`.
+Finanzr is beta software. The Vue/Django/PostgreSQL application and its
+principal sections are implemented; current work focuses on beta validation,
+contract stability, and reproducible versioned releases ahead of `1.0.0`.
 
 ## Current beta status (`0.2.0-beta.x`)
 
@@ -16,8 +15,8 @@ reproducible versioned releases ahead of `1.0.0`.
   redesigned light/dark UI with unified chart tooltips.
 - Shared workspaces support canonical account and asset sharing with `owner`,
   `editor`, and `viewer` permissions without duplicating imports.
-- Backend query/projection optimizations (phases 1–10) and backend/frontend
-  architecture boundary refactoring (phases A1–A8) are complete.
+- Backend query/projection optimizations and backend/frontend architecture
+  boundary refactoring are complete.
 - Reproducible dependency locks, digest-pinned base images, centralized version
   metadata and release checks are in place.
 - Each release candidate still requires the operational validation, independent
