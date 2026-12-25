@@ -1,33 +1,38 @@
 # Public roadmap
 
-Finanzr is alpha software. The Vue/Django/PostgreSQL application and its
-principal user-facing sections are implemented; current work focuses on
-maintainability, contract stability, and a reproducible versioned release.
+Finanzr is beta software (pre-1.0). The Vue/Django/PostgreSQL application and
+its principal user-facing sections are implemented across light and dark modes;
+current work focuses on real-world beta validation, contract stability, and
+reproducible versioned releases ahead of `1.0.0`.
 
-## First alpha release status
+## Current beta status (`0.2.0-beta.x`)
 
 - PostgreSQL backend, domain, frontend, OpenAPI, type, lint, security and image
   checks are implemented in CI and are required on `main`.
 - Public endpoints have explicit OpenAPI coverage. Frontend DTOs use the native
   UUID/English contract and are checked by TypeScript and contract tests.
-- The backend API monolith and the principal Funds, Stocks, Crypto and Settings
-  view responsibilities have been split. Remaining large views are maintenance
-  improvements, not known release blockers.
-- Compatibility HTTP routes and public legacy-shaped IDs targeted by the
-  pre-alpha cleanup are removed. Private projections remain intentionally at
-  the boundary of established calculation/import formats.
+- Overview, Savings, Investment balances, Portfolio, Crowdfunding, Funds,
+  Stocks/ETFs, Crypto, Currencies (FX exposure desk) and Settings share a
+  redesigned light/dark UI with unified chart tooltips.
+- Shared workspaces support canonical account and asset sharing with `owner`,
+  `editor`, and `viewer` permissions without duplicating imports.
+- Backend query/projection optimizations (phases 1–10) and backend/frontend
+  architecture boundary refactoring (phases A1–A8) are complete.
 - Reproducible dependency locks, digest-pinned base images, centralized version
   metadata and release checks are in place.
-- The exact release candidate still requires the operational validation,
-  independent review and green GitHub checks described in
+- Each release candidate still requires the operational validation, independent
+  review and green GitHub checks described in
   [`release-process.md`](release-process.md).
 
-## Later
+## Toward `1.0.0` and later
 
+- Complete beta operational feedback, upgrade/rollback rehearsals, and UX
+  refinements before cutting `1.0.0`.
 - Publish versioned container images if demand justifies an image registry.
+- Expand community importers and translations using
+  [`create-importer.md`](create-importer.md) and the i18n catalogs.
 - Maintain supported-version and vulnerability-reporting policies.
 - Maintain measured complexity, duplication, coverage, and bundle budgets.
-- Add well-scoped contributor issues for confirmed maintenance or product work.
 - Record material architecture decisions as ADRs.
 
 Functional priorities should be represented by public issues. Private portfolio

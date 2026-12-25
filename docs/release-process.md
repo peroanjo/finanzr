@@ -1,7 +1,8 @@
 # Release process
 
-This process prepares source-only alpha releases built with Docker Compose. All
-validation uses synthetic data and is tied to the exact candidate commit.
+This process prepares source-only pre-releases (currently beta) built with
+Docker Compose. All validation uses synthetic data and is tied to the exact
+candidate commit.
 
 ## 1. Prepare and review the candidate
 
@@ -51,9 +52,9 @@ After the reviewed pull request is merged, use the merge commit as the candidate
 ```bash
 git switch main
 git pull --ff-only
-python3 scripts/check_release.py --tag v0.1.0-alpha.1
-git tag -a v0.1.0-alpha.1 -m 'Finanzr v0.1.0-alpha.1'
-git push origin v0.1.0-alpha.1
+python3 scripts/check_release.py --tag v0.2.0-beta.1
+git tag -a v0.2.0-beta.1 -m 'Finanzr v0.2.0-beta.1'
+git push origin v0.2.0-beta.1
 ```
 
 The tag workflow repeats the metadata check and creates a draft GitHub
