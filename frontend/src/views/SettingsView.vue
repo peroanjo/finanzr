@@ -18,6 +18,7 @@ import { workspaceMessages } from "../i18n/workspaceMessages";
 import SettingsVersionPanel from "../components/settings/SettingsVersionPanel.vue";
 import SettingsAccountPanel from "../components/settings/SettingsAccountPanel.vue";
 import SettingsImporterDocument from "../components/settings/SettingsImporterDocument.vue";
+import SettingsImporterGuide from "../components/settings/SettingsImporterGuide.vue";
 import SettingsInstallationPreferencesPanel from "../components/settings/SettingsInstallationPreferencesPanel.vue";
 import SettingsLanguagePanel from "../components/settings/SettingsLanguagePanel.vue";
 import SettingsSummarySourcesPanel from "../components/settings/SettingsSummarySourcesPanel.vue";
@@ -84,16 +85,23 @@ const activeSection =
   ref<(typeof settingsAreas.value)[number]["key"]>("importers");
 const content = ref<HTMLElement>();
 const activeProductSection = ref<"summary" | "crowdfunding">("summary");
+const IMPORTER_GUIDE_SLUG = "__guide__";
 const importers = ref<ImporterCatalogItem[]>([]);
 const selectedSlug = ref("");
 const loading = ref(true);
 const error = ref("");
 const closeButton = ref<HTMLButtonElement>();
-const selectedImporter = computed(
+const showingImporterGuide = computed(
   () =>
-    importers.value.find((item) => item.slug === selectedSlug.value) ??
-    importers.value[0] ??
-    null,
+    selectedSlug.value === IMPORTER_GUIDE_SLUG ||
+    (!loading.value && importers.value.length === 0),
+);
+const selectedImporter = computed(() =>
+  showingImporterGuide.value
+    ? null
+    : (importers.value.find((item) => item.slug === selectedSlug.value) ??
+      importers.value[0] ??
+      null),
 );
 const importerGroups = computed(() => {
   const preferredOrder = ["fund_orders", "stock_orders", "crypto_orders"];
@@ -266,6 +274,7 @@ watch([activeSection, activeProductSection, selectedSlug], () => {
 });
 
 watch(importers, (items) => {
+  if (selectedSlug.value === IMPORTER_GUIDE_SLUG) return;
   if (!items.some((item) => item.slug === selectedSlug.value)) {
     selectedSlug.value = items[0]?.slug ?? "";
   }
@@ -515,7 +524,7 @@ onBeforeUnmount(() => {
 
         <nav
           v-if="activeSection === 'importers'"
-          class="settings-secondary"
+          class="settings-secondary importers-secondary"
           :aria-label="t('settings.configuredImportersAria')"
         >
           <select
@@ -534,6 +543,11 @@ onBeforeUnmount(() => {
                 :value="item.slug"
               >
                 {{ item.display_name }}
+              </option>
+            </optgroup>
+            <optgroup :label="t('settings.importerGuide.groupLabel')">
+              <option :value="IMPORTER_GUIDE_SLUG">
+                {{ t("settings.importerGuide.title") }}
               </option>
             </optgroup>
           </select>
@@ -569,7 +583,28 @@ onBeforeUnmount(() => {
               </button>
             </section>
           </div>
-          <footer class="importer-count">{{ activeImporterLabel }}</footer>
+          <footer class="importer-nav-footer">
+            <p class="importer-count">{{ activeImporterLabel }}</p>
+            <button
+              type="button"
+              class="importer-guide-trigger"
+              :class="{ active: showingImporterGuide }"
+              :aria-pressed="showingImporterGuide"
+              @click="selectedSlug = IMPORTER_GUIDE_SLUG"
+            >
+              {{ t("settings.importerGuide.title") }}
+              <svg
+                v-if="showingImporterGuide"
+                aria-hidden="true"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+              >
+                <path d="m2 8 4 4 8-8" />
+              </svg>
+            </button>
+          </footer>
         </nav>
         <nav
           v-else-if="activeSection === 'sections'"
@@ -624,28 +659,35 @@ onBeforeUnmount(() => {
           >
             <AdminUsersPanel />
           </div>
-          <div
-            v-else-if="!activeSettingsPanel && loading"
-            class="content-loading"
-            :aria-label="t('settings.loadingImportersAria')"
-          >
-            <i /><i /><i />
-          </div>
-          <article
-            v-else-if="!activeSettingsPanel && error"
-            class="settings-error"
-            role="alert"
-          >
-            <div>
-              <strong>{{ t("settings.catalogLoadError") }}</strong>
-              <p>{{ error }}</p>
+          <template v-else-if="activeSection === 'importers'">
+            <div
+              v-if="loading && !showingImporterGuide"
+              class="content-loading"
+              :aria-label="t('settings.loadingImportersAria')"
+            >
+              <i /><i /><i />
             </div>
-            <button type="button" @click="load">{{ t("common.retry") }}</button>
-          </article>
-          <SettingsImporterDocument
-            v-else-if="!activeSettingsPanel && selectedImporter"
-            :selected-importer="selectedImporter"
-          />
+            <template v-else>
+              <article
+                v-if="error && !selectedImporter"
+                class="settings-error"
+                role="alert"
+              >
+                <div>
+                  <strong>{{ t("settings.catalogLoadError") }}</strong>
+                  <p>{{ error }}</p>
+                </div>
+                <button type="button" @click="load">
+                  {{ t("common.retry") }}
+                </button>
+              </article>
+              <SettingsImporterGuide v-if="showingImporterGuide" />
+              <SettingsImporterDocument
+                v-else-if="selectedImporter"
+                :selected-importer="selectedImporter"
+              />
+            </template>
+          </template>
         </main>
       </div>
     </section>
@@ -746,6 +788,16 @@ nav select {
   border-right: 1px solid var(--fz-line);
   background: color-mix(in srgb, var(--fz-surface-soft) 42%, var(--fz-surface));
 }
+.importers-secondary {
+  padding: 0;
+  overflow: hidden;
+}
+.importer-groups,
+.importer-nav-loading {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 30px 22px 24px var(--gutter);
+}
 .importer-group + .importer-group {
   margin-top: 24px;
 }
@@ -793,11 +845,24 @@ nav select {
   color: var(--fz-muted);
   font-weight: 500;
 }
-.importer-count {
-  margin-top: auto;
-  padding-top: 26px;
+.importer-nav-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 18px 22px 20px var(--gutter);
+  border-top: 1px solid var(--fz-line);
+}
+.settings-secondary .importer-count {
+  margin: 0;
   color: var(--fz-muted);
   font-size: 12px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.settings-secondary .importer-guide-trigger {
+  min-height: 32px;
+  padding: 4px 0;
 }
 .settings-content {
   grid-column: 2;
@@ -811,7 +876,9 @@ nav select {
   justify-self: center;
 }
 .settings-error {
-  margin: var(--gutter);
+  margin: 28px var(--gutter) 0;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--fz-line);
   font-size: 14px;
 }
 .settings-error p {
@@ -873,9 +940,10 @@ nav select {
     padding: 8px var(--gutter);
     border: 0;
     background: transparent;
+    overflow: visible;
   }
   .settings-primary button,
-  .importer-count,
+  .importer-nav-footer,
   .importer-groups,
   .importer-nav-loading {
     display: none;
