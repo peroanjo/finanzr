@@ -584,10 +584,9 @@
 
 .ba-table-head {
   display: grid;
-  grid-template-columns: minmax(190px, 2.2fr) minmax(110px, 1.1fr) minmax(
-      120px,
-      1.1fr
-    ) minmax(140px, 1.3fr) 156px;
+  grid-template-columns:
+    minmax(190px, 2.2fr) minmax(110px, 1.1fr) minmax(120px, 1.1fr)
+    minmax(140px, 1.3fr) 156px;
   align-items: center;
   gap: 12px;
   padding: 0 10px 10px;
@@ -638,10 +637,9 @@
 
 .ba-account-row {
   display: grid;
-  grid-template-columns: minmax(190px, 2.2fr) minmax(110px, 1.1fr) minmax(
-      120px,
-      1.1fr
-    ) minmax(140px, 1.3fr) 156px;
+  grid-template-columns:
+    minmax(190px, 2.2fr) minmax(110px, 1.1fr) minmax(120px, 1.1fr)
+    minmax(140px, 1.3fr) 156px;
   align-items: center;
   gap: 12px;
   padding: 13px 10px;
@@ -1335,10 +1333,9 @@
   }
   .ba-table-head,
   .ba-account-row {
-    grid-template-columns: minmax(160px, 1.8fr) minmax(90px, 1fr) minmax(
-        110px,
-        1fr
-      ) minmax(120px, 1.2fr) 136px;
+    grid-template-columns:
+      minmax(160px, 1.8fr) minmax(90px, 1fr) minmax(110px, 1fr)
+      minmax(120px, 1.2fr) 136px;
   }
 }
 

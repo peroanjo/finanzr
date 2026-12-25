@@ -172,9 +172,7 @@ def fx_exposure_report(current_workspace: Workspace) -> dict[str, Any]:
         add_item(project.get("currency") or base_currency, "crowdfunding", val)
 
     total_value = sum(totals_by_currency.values())
-    foreign_value = sum(
-        val for code, val in totals_by_currency.items() if code != base_currency
-    )
+    foreign_value = sum(val for code, val in totals_by_currency.items() if code != base_currency)
     currencies = []
     for code, val in sorted(totals_by_currency.items(), key=lambda kv: (-kv[1], kv[0])):
         is_base = code == base_currency
