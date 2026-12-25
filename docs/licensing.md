@@ -44,9 +44,10 @@ installed wheels or sdist metadata during release preparation.
   no unprovenanced raster logo is distributed.
 - The files in `docs/assets/screenshots/` are application captures from an
   isolated Spanish-language workspace created with `seed_demo_data` on
-  2026-09-07. Every displayed identity, holding and value is synthetic. The
-  README presents the separate vector mark in `docs/assets/finanzr-header.svg`
-  as its header; no screenshot is used as a header image.
+  2026-12-25, combining light and dark modes across a diagonal split. Every
+  displayed identity, holding and value is synthetic. The README presents the
+  separate vector mark in `docs/assets/finanzr-header.svg` as its header; no
+  screenshot is used as a header image.
 - The current frontend bundles its npm dependencies and Manrope / IBM Plex Mono
   font files. It does not load JavaScript, CSS or fonts from public CDNs.
   The font copyright notices

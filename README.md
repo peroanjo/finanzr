@@ -5,7 +5,7 @@
 <p>A self-hosted dashboard for tracking savings, investments and net worth.</p>
 
 <p>
-  <a href="docs/roadmap.md"><img alt="Status: Alpha" src="https://img.shields.io/badge/status-alpha-e7ad61?style=flat-square"></a>
+  <a href="docs/roadmap.md"><img alt="Status: Beta" src="https://img.shields.io/badge/status-beta-3b82f6?style=flat-square"></a>
   <a href="https://github.com/peroanjo/finanzr/releases"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/peroanjo/finanzr?include_prereleases&sort=semver&style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-4bd2a0?style=flat-square"></a>
   <a href="frontend/package.json"><img alt="Vue" src="https://img.shields.io/badge/Vue-42b883?style=flat-square&logo=vuedotjs&logoColor=white"></a>
@@ -28,8 +28,8 @@
 </div>
 
 > [!NOTE]
-> Finanzr is alpha software under active development. Always verify financial,
-> tax and investment figures against the original statements.
+> Finanzr is beta software (pre-1.0) under active development. Always verify
+> financial, tax and investment figures against the original statements.
 
 ## Overview
 
@@ -41,46 +41,49 @@ be imported into fund, stock and crypto accounts.
 
 ## See it in action
 
-The five screens below were captured in Spanish, the product default, from a
+The five screens below show **light and dark modes side by side** across a
+diagonal split, captured in Spanish (the product default) from an isolated
 workspace created with `seed_demo_data`. All names, holdings and values are
 synthetic.
 
-<img src="docs/assets/screenshots/demo-overview.jpg" alt="Finanzr overview showing synthetic net worth, allocation and historical trajectory" width="100%">
+<img src="docs/assets/screenshots/demo-overview.jpg" alt="Finanzr overview split between light and dark modes, showing synthetic net worth, capital allocation and monthly pulse" width="100%">
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-portfolio.jpg" alt="Finanzr Portfolio with demo composition and exposures"><br>
-      <sub><strong>Portfolio</strong> · One consolidated view, grouped by asset class</sub>
+      <img src="docs/assets/screenshots/demo-portfolio.jpg" alt="Finanzr Portfolio split between light and dark modes with synthetic composition and exposures"><br>
+      <sub><strong>Portfolio</strong> · Consolidated view grouped by asset class, account or platform</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-funds.jpg" alt="Finanzr fund portfolio performance chart and positions"><br>
-      <sub><strong>Funds</strong> · Value, contributed capital and position-level returns</sub>
+      <img src="docs/assets/screenshots/demo-funds.jpg" alt="Finanzr fund portfolio split between light and dark modes with evolution chart and positions"><br>
+      <sub><strong>Funds</strong> · Market value, contributed capital and position-level returns</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-stocks.jpg" alt="Finanzr stock candlestick chart with average price, trades and portfolio movements"><br>
-      <sub><strong>Stocks & ETFs</strong> · Adaptive candles, trade markers and movements</sub>
+      <img src="docs/assets/screenshots/demo-stocks.jpg" alt="Finanzr stock candlestick chart split between light and dark modes with average price and trade markers"><br>
+      <sub><strong>Stocks & ETFs</strong> · Adaptive candles, average price line and trade markers</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-crypto.jpg" alt="Finanzr crypto candlestick chart with automatic interval selection and synthetic transactions"><br>
-      <sub><strong>Crypto</strong> · Automatic intervals, price history and transactions</sub>
+      <img src="docs/assets/screenshots/demo-crypto.jpg" alt="Finanzr crypto candlestick chart split between light and dark modes with automatic intervals and synthetic positions"><br>
+      <sub><strong>Crypto</strong> · Automatic intervals, price history and spot positions</sub>
     </td>
   </tr>
 </table>
 
 ## What you can track
 
-| Area        | Highlights                                                             |
-| ----------- | ---------------------------------------------------------------------- |
-| Savings     | Account balances, monthly history and consolidated totals              |
-| Investments | Monthly balances, contributions, value history and P&L                 |
-| Funds       | Positions, orders, prices, statement imports and performance charts    |
-| Stocks      | Positions, realized and unrealized P&L, price history and conversion   |
-| Crypto      | Accounts, trades, positions and supported KrakenPro imports            |
-| Real estate | Capital deployed, cash flows, repayments and withholding               |
-| Portfolio   | Holdings grouped by asset, class, account, platform or source           |
+| Area        | Highlights                                                                  |
+| ----------- | --------------------------------------------------------------------------- |
+| Savings     | Account balances, interest tracking, monthly history and ownership badges   |
+| Investments | Monthly balances, contributions, value history and P&L                      |
+| Funds       | Positions, orders, prices, statement imports and performance charts         |
+| Stocks      | Positions, realized and unrealized P&L, adaptive candles and FX conversion  |
+| Crypto      | Accounts, trades, positions and supported KrakenPro imports                 |
+| Real estate | Capital deployed, cash flows, repayments, withholding and maturity timeline |
+| Portfolio   | Holdings grouped by asset, class, subtype, account, platform or source      |
+| Currencies  | Historical FX rates, converter and portfolio currency exposure desk         |
+| Workspaces  | Personal and shared workspaces with canonical account/asset sharing         |
 
 Synthetic demo records are available through `seed_demo_data`. The example
 files in [`examples/imports/`](examples/imports/) are fictional contract
@@ -126,8 +129,8 @@ a Git checkout, fetch tags and check out the tag explicitly:
 
 ```bash
 git fetch --tags
-git checkout v0.1.0-alpha.1
-python3 scripts/check_release.py --tag v0.1.0-alpha.1
+git checkout v0.2.0-beta.1
+python3 scripts/check_release.py --tag v0.2.0-beta.1
 ```
 
 Do not deploy a moving branch when you intend to install or update to a release.
@@ -316,8 +319,8 @@ primary records.
 
 ## Project status
 
-Finanzr is alpha software under active development. Current work is tracked in
-[`docs/roadmap.md`](docs/roadmap.md).
+Finanzr is beta software (pre-1.0) under active development. Current work is
+tracked in [`docs/roadmap.md`](docs/roadmap.md).
 Architecture decisions live in [`docs/adr/`](docs/adr/).
 
 Contributions are welcome, including new importers and translations. Start with
