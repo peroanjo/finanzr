@@ -138,10 +138,12 @@ def build_status(revision: str | None, branch: str | None) -> dict[str, Any]:
         )
         result["release_status"] = "available"
     except (OSError, ValueError, KeyError, TypeError):
+        # Best-effort GitHub release check; keep default unavailable status.
         pass
     try:
         result["branch_comparison"] = compare(base, branch)
     except (OSError, ValueError, KeyError, TypeError):
+        # Best-effort branch comparison; omit comparison when GitHub is unreachable.
         pass
     if result["releases"]:
         latest = min(result["releases"], key=lambda row: row["distance_from_branch"])
@@ -155,6 +157,7 @@ def build_status(revision: str | None, branch: str | None) -> dict[str, Any]:
                 "diverged": "diverged",
             }.get(comparison["status"], "unknown")
         except (OSError, ValueError, KeyError, TypeError):
+            # Best-effort release comparison; leave release_update at its default.
             pass
     return result
 
