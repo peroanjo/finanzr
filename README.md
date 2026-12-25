@@ -28,8 +28,8 @@
 </div>
 
 > [!NOTE]
-> Finanzr is beta software (pre-1.0) under active development. Always verify
-> financial, tax and investment figures against the original statements.
+> Finanzr is beta software under active development. Always verify financial,
+> tax and investment figures against the original statements.
 
 ## Overview
 
@@ -41,31 +41,29 @@ be imported into fund, stock and crypto accounts.
 
 ## See it in action
 
-The five screens below show **light and dark modes side by side** across a
-diagonal split, captured in Spanish (the product default) from an isolated
-workspace created with `seed_demo_data`. All names, holdings and values are
-synthetic.
+Captured from a demo workspace created with `seed_demo_data`. All names,
+holdings and values are synthetic.
 
-<img src="docs/assets/screenshots/demo-overview.jpg" alt="Finanzr overview split between light and dark modes, showing synthetic net worth, capital allocation and monthly pulse" width="100%">
+<img src="docs/assets/screenshots/demo-overview.jpg" alt="Finanzr overview" width="100%">
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-portfolio.jpg" alt="Finanzr Portfolio split between light and dark modes with synthetic composition and exposures"><br>
-      <sub><strong>Portfolio</strong> · Consolidated view grouped by asset class, account or platform</sub>
+      <img src="docs/assets/screenshots/demo-portfolio.jpg" alt="Finanzr portfolio"><br>
+      <sub><strong>Portfolio</strong> · Consolidated view by asset class, account or platform</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-funds.jpg" alt="Finanzr fund portfolio split between light and dark modes with evolution chart and positions"><br>
-      <sub><strong>Funds</strong> · Market value, contributed capital and position-level returns</sub>
+      <img src="docs/assets/screenshots/demo-funds.jpg" alt="Finanzr funds"><br>
+      <sub><strong>Funds</strong> · Market value, contributed capital and position returns</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-stocks.jpg" alt="Finanzr stock candlestick chart split between light and dark modes with average price and trade markers"><br>
-      <sub><strong>Stocks & ETFs</strong> · Adaptive candles, average price line and trade markers</sub>
+      <img src="docs/assets/screenshots/demo-stocks.jpg" alt="Finanzr stocks and ETFs"><br>
+      <sub><strong>Stocks & ETFs</strong> · Adaptive candles, average price and trade markers</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/screenshots/demo-crypto.jpg" alt="Finanzr crypto candlestick chart split between light and dark modes with automatic intervals and synthetic positions"><br>
+      <img src="docs/assets/screenshots/demo-crypto.jpg" alt="Finanzr crypto"><br>
       <sub><strong>Crypto</strong> · Automatic intervals, price history and spot positions</sub>
     </td>
   </tr>
@@ -96,13 +94,10 @@ fixtures, not anonymized customer exports.
 | Spanish  | `es-ES` | Default interface language   |
 | English  | `en`    | Source language and fallback |
 
-Spanish and English are the languages currently supported across the web
-interface and backend messages. Contributions for additional languages are
-welcome. A new translation should cover both the Vue catalogs in
-[`frontend/src/i18n/`](frontend/src/i18n/) and the Django translations in
-[`backend/locale/`](backend/locale/). See the
-[language and i18n contribution guidelines](CONTRIBUTING.md#language-and-i18n)
-before starting a translation.
+Contributions for additional languages are welcome. New translations should
+cover both the Vue catalogs in [`frontend/src/i18n/`](frontend/src/i18n/) and
+the Django translations in [`backend/locale/`](backend/locale/). See the
+[i18n contribution guidelines](CONTRIBUTING.md#language-and-i18n).
 
 ## Supported importers
 
@@ -145,17 +140,15 @@ docker compose up --build -d
 docker compose exec backend python manage.py migrate
 ```
 
-This starts Finanzr without creating a user or loading financial data. Choose
-one of the account setup options below before signing in.
+Starts Finanzr without creating users or loading data. Create an administrator
+account or load the demo workspace before signing in.
 
 ### 2. Create an administrator account
 
-Use `bootstrap_owner` for a normal local installation. It creates an
-application administrator, an empty workspace and an `owner` membership in
-that workspace. It does not load demo data.
+`bootstrap_owner` creates an application administrator with an empty workspace
+and an `owner` membership (not a Django superuser).
 
-The following shell commands read the password without displaying it and pass
-it to Django through standard input:
+Prompt for the password and pass it through standard input:
 
 ```bash
 printf 'Owner password: '
@@ -175,15 +168,9 @@ printf '%s\n' "$FINANZR_LOCAL_OWNER_PASSWORD" | docker compose exec -T backend \
 unset FINANZR_LOCAL_OWNER_PASSWORD
 ```
 
-Replace the email and workspace name with your own values. This account has an
-`owner` membership with application-administration privileges; it is not a
-Django superuser. Open
-**<http://localhost:5173/app/>** and sign in with the owner email and password.
+Sign in at **<http://localhost:5173/app/>**.
 
 ### Optional: load the demo account
-
-To explore Finanzr with synthetic accounts, transactions and holdings, load the
-demo workspace after starting the application:
 
 ```bash
 docker compose exec backend python manage.py seed_demo_data
@@ -194,13 +181,10 @@ Sign in at **<http://localhost:5173/app/>** with:
 - Email: `demo@finanzr.local`
 - Password: `finanzr-demo-local`
 
-The demo account is read-only. Its default identifiers are the
-`demo@finanzr.local` email and the workspace slug `demo`. Each run resets that
-account to the demo role and password and rebuilds that workspace. Do not reuse
-an existing account email with the `--email` option or use `demo` as the slug of
-a normal workspace. With distinct identifiers, the demo and administrator
-workspaces can coexist. See [`docs/demo.md`](docs/demo.md) for the generated data
-and reset behavior.
+The demo account is read-only. Re-running `seed_demo_data` resets it and
+rebuilds the `demo` workspace; do not reuse an existing email with `--email` or
+use `demo` as a normal workspace slug. See [`docs/demo.md`](docs/demo.md) for
+details.
 
 | Service         | Local URL                           |
 | --------------- | ----------------------------------- |
@@ -263,9 +247,9 @@ sudo env FINANZR_PROJECT_DIR='/absolute/path/to/finanzr' \
   ./deploy/install.sh
 ```
 
-The installer requests the owner password without echoing it. For an unattended
-installation, use `FINANZR_OWNER_PASSWORD_FILE` with a mode-`600` file. Never
-put the password in a command line or shell history.
+The installer prompts for the owner password interactively. For unattended
+installations, pass a mode-`600` file via `FINANZR_OWNER_PASSWORD_FILE` instead
+of putting secrets in command lines or shell history.
 
 Without LAN mode, the web container does not publish a host port; connect it to
 a separately configured HTTPS ingress or tunnel. The repository includes an
@@ -319,9 +303,9 @@ primary records.
 
 ## Project status
 
-Finanzr is beta software (pre-1.0) under active development. Current work is
-tracked in [`docs/roadmap.md`](docs/roadmap.md).
-Architecture decisions live in [`docs/adr/`](docs/adr/).
+Finanzr is beta software under active development. Current work is tracked in
+[`docs/roadmap.md`](docs/roadmap.md). Architecture decisions live in
+[`docs/adr/`](docs/adr/).
 
 Contributions are welcome, including new importers and translations. Start with
 [`CONTRIBUTING.md`](CONTRIBUTING.md) and review the support boundaries in
@@ -332,10 +316,10 @@ Contributions are welcome, including new importers and translations. Start with
 Finanzr is licensed under the
 [GNU Affero General Public License v3.0](LICENSE).
 
-Finanzr records and visualizes information. It is not a financial adviser,
-broker, accountant, tax professional or source of investment recommendations.
-No price, return, allocation or tax output is guaranteed. You are responsible
-for validating your data and complying with applicable law.
+Finanzr is not a financial adviser, broker, accountant, tax professional or
+source of investment recommendations. No price, return, allocation or tax
+output is guaranteed. You are responsible for validating your data and
+complying with applicable law.
 
 The AGPL does not grant rights to the project name or visual identity.
 Screenshots and videos must use synthetic data. Asset and dependency provenance

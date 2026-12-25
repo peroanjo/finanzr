@@ -1,8 +1,8 @@
 # Changelog
 
 All notable changes to the public tree will be recorded here. The project is in
-beta (pre-1.0); entries describe user-visible behavior and release notes rather
-than private operational history.
+beta; entries describe user-visible behavior and release notes rather than
+private operational history.
 
 ## [Unreleased]
 
@@ -26,7 +26,7 @@ and frontend performance improvements.
   release/changelog status checks.
 - Added unified interactive chart tooltips and adaptive monthly/candlestick
   chart controls across investment views.
-- Added split light/dark synthetic demo screenshots in the README.
+- Updated README documentation and synthetic demo screenshots.
 
 ### Changed
 
@@ -34,9 +34,9 @@ and frontend performance improvements.
   Crowdfunding, Funds, Stocks/ETFs, Crypto, Currencies, and Settings views with
   consistent light and dark palettes, cohesive navigation, and responsive card
   layouts.
-- Refactored backend and frontend architecture boundaries (phases A1–A8) and
-  optimized overview queries, historical projections, investment chart caching,
-  and frontend startup bundles (phases 1–10).
+- Refactored backend and frontend architecture boundaries and optimized
+  overview queries, historical projections, investment chart caching, and
+  frontend startup bundles.
 - Updated Python runtime/dev lockfiles (Django 6.1.4, DRF 3.18.3, Gunicorn
   26.2.0, psycopg 3.3.11, cryptography 50.0.2, sqlparse 0.6.1), frontend
   packages (Vue 3.5.48, vue-i18n 11.6.0, Vite 8.4.6, ESLint 10.17.0,

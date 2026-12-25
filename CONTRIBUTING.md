@@ -1,8 +1,8 @@
 # Contributing to Finanzr
 
 Thank you for helping make Finanzr safer and more useful. The project is in
-beta (pre-1.0) and is built around Vue/Django. Small, reviewable changes are
-easier to validate than broad rewrites.
+beta and is built around Vue/Django. Small, reviewable changes are easier to
+validate than broad rewrites.
 
 ## Before you start
 
