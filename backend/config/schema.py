@@ -62,6 +62,7 @@ from apps.api.schemas.instruments import (
 )
 from apps.api.schemas.market import (
     FundChartResponseSerializer,
+    FxExposureResponseSerializer,
     FxRateRequestSerializer,
     FxRateResponseSerializer,
     FxRateUpdateRequestSerializer,
@@ -522,6 +523,8 @@ class PublicAutoSchema(AutoSchema):
             "/api/crypto-prices/fetch",
         }:
             response = PriceFetchResponseSerializer
+        elif path == "/api/fx-rates/exposure":
+            response = FxExposureResponseSerializer
         elif family_path == "/api/fx-rates":
             response = FxRateResponseSerializer(many=self.method == "GET")
         elif family_path == "/api/stock-splits":

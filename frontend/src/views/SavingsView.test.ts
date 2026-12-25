@@ -14,18 +14,24 @@ vi.mock("../api/client", () => ({
     body: JSON.stringify(body),
   }),
 }));
-vi.mock("../components/MonthlyVariationChart.vue", () => ({
+
+vi.mock("../components/accounts/AccountMonthlyBars.vue", () => ({
   default: {
+    name: "AccountMonthlyBars",
     props: ["labels", "series", "values", "selectedIndex"],
+    emits: ["select", "preview"],
     template:
       '<div data-testid="savings-interest">{{ labels.length }}-{{ series.length }} · {{ values.join(",") }} · {{ selectedIndex }}</div>',
   },
 }));
 
-vi.mock("../components/LineChart.vue", () => ({
+vi.mock("../components/accounts/AccountTrajectoryChart.vue", () => ({
   default: {
-    props: ["labels", "values", "series"],
-    template: '<div data-testid="savings-trend">{{ values.join(",") }}</div>',
+    name: "AccountTrajectoryChart",
+    props: ["labels", "values", "series", "breakdown", "mode", "compact"],
+    emits: ["hover"],
+    template:
+      '<div data-testid="savings-trend" :data-mode="mode" :data-capital="breakdown?.capitalValues?.join(\',\') ?? \'\'" :data-gains="breakdown?.gainValues?.join(\',\') ?? \'\'">{{ values.join(",") }}</div>',
   },
 }));
 
@@ -117,6 +123,10 @@ const history = [
   },
 ];
 
+function normalizeSpace(value: string) {
+  return value.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
+}
+
 function mountSavings() {
   return mount(SavingsView, { global: { stubs: { Teleport: true } } });
 }
@@ -134,6 +144,7 @@ describe("SavingsView", () => {
     ) {
       this.removeAttribute("open");
     });
+    apiMock.mockReset();
     apiMock.mockImplementation(async (path) => {
       if (path === "/savings/accounts") return accounts;
       if (path === "/savings/history") return history;
@@ -141,25 +152,29 @@ describe("SavingsView", () => {
     });
   });
 
-  it("summarizes liquidity, interest, and account evolution", async () => {
+  it("summarizes liquidity, net flow, interest, and account evolution", async () => {
     const wrapper = mountSavings();
     await flushPromises();
 
     expect(wrapper.text()).toContain("Saldo total registrado");
-    expect(wrapper.get(".cash-total").text()).toContain("5700,00");
-    expect(wrapper.get(".savings-kpis").text()).toContain("3200,00");
-    expect(wrapper.get(".savings-kpis").text()).toContain("+10,00");
-    const accountCards = wrapper.findAll(".cash-account");
-    expect(accountCards).toHaveLength(2);
-    expect(accountCards[0].get(".account-owner").text()).toBe("Titular A");
-    expect(accountCards[1].get(".account-owner").text()).toBe("Titular B");
-    expect(accountCards[0].get(".account-owner").attributes("style")).not.toBe(
-      accountCards[1].get(".account-owner").attributes("style"),
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5700,00 €",
     );
-    expect(accountCards[0].get(".account-column-interest").text()).toContain(
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("3200,00");
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+695,00");
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+10,00");
+
+    const accountGroups = wrapper.findAll(".ba-account-group");
+    expect(accountGroups).toHaveLength(2);
+    expect(accountGroups[0].get(".ba-tag-owner").text()).toBe("Titular A");
+    expect(accountGroups[1].get(".ba-tag-owner").text()).toBe("Titular B");
+    expect(accountGroups[0].get(".ba-tag-owner").attributes("style")).not.toBe(
+      accountGroups[1].get(".ba-tag-owner").attributes("style"),
+    );
+    expect(accountGroups[0].get(".ba-col-status").text()).toContain(
       "No remunerada",
     );
-    expect(accountCards[1].get(".account-interest-bearing").text()).toBe(
+    expect(accountGroups[1].get(".ba-col-status .is-positive").text()).toBe(
       "Remunerada",
     );
     expect(wrapper.get('[data-testid="savings-trend"]').text()).toBe(
@@ -167,6 +182,25 @@ describe("SavingsView", () => {
     );
     expect(wrapper.get('[data-testid="savings-interest"]').text()).toBe(
       "2-1 · 5,5 · 1",
+    );
+  });
+
+  it("scrubs the hero balance and date when hovering the trajectory chart", async () => {
+    const wrapper = mountSavings();
+    await flushPromises();
+
+    const chart = wrapper.getComponent({ name: "AccountTrajectoryChart" });
+    chart.vm.$emit("hover", 0);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5000,00 €",
+    );
+    expect(wrapper.get(".ba-delta-badge").text()).toBe("Inicio del periodo");
+
+    chart.vm.$emit("hover", null);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5700,00 €",
     );
   });
 
@@ -186,9 +220,9 @@ describe("SavingsView", () => {
     const wrapper = mountSavings();
     await flushPromises();
     const names = () =>
-      wrapper.findAll(".account-identity strong").map((name) => name.text());
+      wrapper.findAll(".ba-account-copy strong").map((name) => name.text());
     const sort = async (key: string, direction: string, expected: string[]) => {
-      const header = wrapper.get(`.account-columns .account-column-${key}`);
+      const header = wrapper.get(`.ba-table-head .ba-col-${key}`);
       await header.get("button").trigger("click");
       expect(header.attributes("aria-sort")).toBe(direction);
       expect(wrapper.findAll("[aria-sort]")).toHaveLength(1);
@@ -222,7 +256,7 @@ describe("SavingsView", () => {
     ]);
   });
 
-  it("toggles each interest series and keeps the legend available when all are hidden", async () => {
+  it("toggles each interest series and keeps filter chips available when all are hidden", async () => {
     apiMock.mockImplementation(async (path) => {
       if (path === "/savings/accounts") return accounts;
       if (path === "/savings/history") {
@@ -232,9 +266,9 @@ describe("SavingsView", () => {
     });
     const wrapper = mountSavings();
     await flushPromises();
-    const panel = wrapper.get(".interest-panel");
+    const panel = wrapper.get(".ba-bars-card");
     const chart = '[data-testid="savings-interest"]';
-    const [first, second] = panel.findAll(".interest-legend button");
+    const [first, second] = panel.findAll(".ba-filter-chips button");
 
     expect(panel.get(chart).text()).toBe("2-2 · 7,5 · 1");
     expect(first.attributes("aria-pressed")).toBe("true");
@@ -243,8 +277,8 @@ describe("SavingsView", () => {
     await first.trigger("click");
     expect(first.attributes("aria-pressed")).toBe("false");
     expect(panel.get(chart).text()).toBe("2-1 · 5,5 · 1");
-    expect(panel.get("header > span").text()).toContain("10,00");
-    expect(wrapper.get(".savings-kpis").text()).toContain("+12,00");
+    expect(panel.get(".ba-bars-total").text()).toContain("10,00");
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+12,00");
 
     await second.trigger("click");
     expect(second.attributes("aria-pressed")).toBe("false");
@@ -263,15 +297,15 @@ describe("SavingsView", () => {
     await wrapper
       .get('select[aria-label="Filtrar histórico por cuenta"]')
       .setValue(accounts[1].id);
-    expect(wrapper.findAll(".history-list > button")).toHaveLength(2);
-    expect(wrapper.get(".history-list").text()).toContain("Remunerada");
-    expect(wrapper.get(".history-list").text()).not.toContain("Principal");
+    expect(wrapper.findAll(".ba-history-row")).toHaveLength(2);
+    expect(wrapper.get(".ba-history-list").text()).toContain("Remunerada");
+    expect(wrapper.get(".ba-history-list").text()).not.toContain("Principal");
 
     const newClose = wrapper
-      .findAll(".savings-topbar-actions button")
+      .findAll(".ba-topbar-actions button")
       .find((button) => button.text().includes("Registrar saldo"));
     await newClose!.trigger("click");
-    expect(wrapper.get(".savings-dialog[open]").text()).toContain(
+    expect(wrapper.get(".ba-dialog[open]").text()).toContain(
       "Nuevo cierre mensual",
     );
   });
@@ -281,16 +315,16 @@ describe("SavingsView", () => {
     await flushPromises();
 
     const newClose = wrapper
-      .findAll(".savings-topbar-actions button")
+      .findAll(".ba-topbar-actions button")
       .find((button) => button.text().includes("Registrar saldo"));
     await newClose!.trigger("click");
     await wrapper
-      .get('.savings-dialog[open] input[type="month"]')
+      .get('.ba-dialog[open] input[type="month"]')
       .setValue("2026-06");
     await wrapper
-      .get('.savings-dialog[open] input[required][type="number"]')
+      .get('.ba-dialog[open] input[required][type="number"]')
       .setValue("2750");
-    await wrapper.get(".savings-dialog[open] form").trigger("submit");
+    await wrapper.get(".ba-dialog[open] form").trigger("submit");
     await flushPromises();
 
     const saveCall = apiMock.mock.calls.find(
@@ -307,19 +341,19 @@ describe("SavingsView", () => {
   it("expands account history and opens the correct balance form", async () => {
     const wrapper = mountSavings();
     await flushPromises();
-    const row = wrapper.findAll(".cash-account")[1];
-    await row.get(".account-identity").trigger("click");
-    expect(row.get(".account-identity").attributes("aria-expanded")).toBe(
+    const row = wrapper.findAll(".ba-account-group")[1];
+    await row.get(".ba-account-trigger").trigger("click");
+    expect(row.get(".ba-account-trigger").attributes("aria-expanded")).toBe(
       "true",
     );
-    expect(row.findAll(".account-detail-history button")).toHaveLength(2);
-    await row.get(".update-balance").trigger("click");
+    expect(row.findAll(".ba-detail-history button")).toHaveLength(2);
+    await row.get(".ba-row-action").trigger("click");
     expect(
-      (wrapper.get(".savings-dialog[open] select").element as HTMLSelectElement)
+      (wrapper.get(".ba-dialog[open] select").element as HTMLSelectElement)
         .value,
     ).toBe(accounts[1].id);
-    await row.get(".account-identity").trigger("click");
-    expect(row.find(".account-detail").exists()).toBe(false);
+    await row.get(".ba-account-trigger").trigger("click");
+    expect(row.find(".ba-detail-drawer").exists()).toBe(false);
   });
 
   it("updates period interest and comparison without changing current balances", async () => {
@@ -336,16 +370,18 @@ describe("SavingsView", () => {
     );
     const wrapper = mountSavings();
     await flushPromises();
-    await wrapper.findAll(".range-control button")[3].trigger("click");
-    expect(wrapper.get(".savings-kpis").text()).toContain("+110,00");
-    expect(wrapper.get(".savings-delta").text()).toContain("5500,00");
-    expect(wrapper.get(".savings-delta").text()).toContain("2750");
-    await wrapper.findAll(".range-control button")[0].trigger("click");
-    expect(wrapper.get(".cash-total").text()).toContain("5700,00");
-    expect(wrapper.get(".savings-kpis").text()).toContain("+10,00");
-    expect(wrapper.get(".savings-delta").text()).toContain("700,00");
+    await wrapper.findAll(".ba-period-group button")[3].trigger("click");
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+110,00");
+    expect(wrapper.get(".ba-delta-badge").text()).toContain("5500,00");
+    expect(wrapper.get(".ba-delta-badge").text()).toContain("2750");
+    await wrapper.findAll(".ba-period-group button")[0].trigger("click");
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "5700,00 €",
+    );
+    expect(wrapper.get(".ba-metrics-rail").text()).toContain("+10,00");
+    expect(wrapper.get(".ba-delta-badge").text()).toContain("700,00");
     expect(
-      wrapper.get(".range-control button").attributes("aria-pressed"),
+      wrapper.get(".ba-period-group button").attributes("aria-pressed"),
     ).toBe("true");
   });
 
@@ -359,29 +395,56 @@ describe("SavingsView", () => {
     );
     const wrapper = mountSavings();
     await flushPromises();
-    expect(wrapper.get(".savings-delta").text()).toContain("5700,00");
-    expect(wrapper.get(".savings-delta").text()).not.toContain("%");
+    expect(wrapper.get(".ba-delta-badge").text()).toContain("5700,00");
+    expect(wrapper.get(".ba-delta-badge").text()).not.toContain("%");
   });
 
   it("guides empty accounts and avoids a fabricated change with one month", async () => {
     apiMock.mockResolvedValue([]);
     const empty = mountSavings();
     await flushPromises();
-    expect(empty.get(".empty-accounts").text()).toContain(
+    expect(empty.get(".ba-empty-accounts").text()).toContain(
       "Crea tu primera cuenta",
     );
     expect(
-      empty.get(".savings-topbar-actions .primary").attributes("disabled"),
+      empty.get(".ba-topbar-actions .primary").attributes("disabled"),
     ).toBeDefined();
+
     apiMock.mockImplementation(async (path) =>
       path === "/savings/accounts" ? accounts : history.slice(0, 2),
     );
     const single = mountSavings();
     await flushPromises();
-    expect(single.get(".savings-delta").text()).toContain(
+    expect(single.get(".ba-delta-row").text()).toContain(
       "Registra al menos dos meses",
     );
-    expect(single.get(".savings-delta").text()).not.toContain("%");
+    expect(single.get(".ba-delta-row").text()).not.toContain("%");
+  });
+
+  it("switches the main chart between total, per-account, and capital vs interest", async () => {
+    const wrapper = mountSavings();
+    await flushPromises();
+
+    const modeButtons = wrapper.findAll(".ba-mode-toggle button");
+    expect(modeButtons).toHaveLength(3);
+    expect(modeButtons[0].attributes("aria-pressed")).toBe("true");
+
+    await modeButtons[1].trigger("click");
+    expect(modeButtons[1].attributes("aria-pressed")).toBe("true");
+    expect(wrapper.get(".ba-chart-legend").text()).toContain("Principal");
+
+    await modeButtons[2].trigger("click");
+    expect(modeButtons[2].attributes("aria-pressed")).toBe("true");
+    const trend = wrapper.get('[data-testid="savings-trend"]');
+    expect(trend.text()).toBe("5000,5700");
+    expect(trend.attributes("data-capital")).toBe("4995,5690");
+    expect(trend.attributes("data-gains")).toBe("5,10");
+    expect(wrapper.get(".ba-chart-legend").text()).toContain(
+      "Capital aportado",
+    );
+    expect(wrapper.get(".ba-chart-legend").text()).toContain(
+      "Intereses acumulados",
+    );
   });
 
   it("renders the view in English", async () => {
@@ -390,8 +453,10 @@ describe("SavingsView", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Total recorded balance");
-    expect(wrapper.get(".cash-total").text()).toContain("€5,700.00");
-    expect(wrapper.get(".history-panel select").attributes("aria-label")).toBe(
+    expect(normalizeSpace(wrapper.get(".ba-total").text())).toContain(
+      "€5,700.00",
+    );
+    expect(wrapper.get(".ba-history-select").attributes("aria-label")).toBe(
       "Filter history by account",
     );
   });

@@ -3,21 +3,16 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "../api/client";
 import AssetEditorDialog from "../components/AssetEditorDialog.vue";
-import type { AssetReturnMode } from "../components/AssetReturnToggle.vue";
 import FundPerformanceChart from "../components/FundPerformanceChart.vue";
 import InvestmentAccountDialog from "../components/investments/InvestmentAccountDialog.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
-import InvestmentPerformanceShell, {
-  type InvestmentPerformanceModel,
-} from "../components/investments/InvestmentPerformanceShell.vue";
+import InvestmentHeroCard from "../components/investments/InvestmentHeroCard.vue";
 import InvestmentPerformanceDateFields from "../components/investments/InvestmentPerformanceDateFields.vue";
-import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
 import type {
   InvestmentAccountBarLabels,
   InvestmentImportConfig,
 } from "../components/investments/InvestmentAccountBar.vue";
-import type { InvestmentOverviewLabels } from "../components/investments/InvestmentOverview.vue";
 import MovementDeleteDialog from "../components/MovementDeleteDialog.vue";
 import MovementEditorDialog from "../components/MovementEditorDialog.vue";
 import StockPositionsPanel, {
@@ -74,6 +69,7 @@ type Range = StockPerformanceRange;
 registerMessages(stocksMessages);
 registerMessages(investmentSharedMessages);
 const { t, n, d, locale } = useI18n();
+
 const accounts = ref<StockAccount[]>([]);
 const positions = ref<StockPosition[]>([]);
 const orders = ref<StockOrder[]>([]);
@@ -86,6 +82,8 @@ const selectedAccount = ref(
   new URLSearchParams(window.location.search).get("account") ?? "all",
 );
 const selectedInstrumentId = ref("");
+const activeTab = ref<"positions" | "movements">("positions");
+const hasTopbarTarget = ref(false);
 const range = ref<Range>("1y");
 const chartRange = ref<Range>("1y");
 const candleInterval = ref<CandleIntervalSelection>("auto");
@@ -98,7 +96,6 @@ const error = ref("");
 const performanceError = ref("");
 const chartError = ref("");
 const priceMessage = ref("");
-const assetReturnMode = ref<AssetReturnMode>("percent");
 const cashbackAsBenefit = ref(
   localStorage.getItem("finanzr_ignore_savebacks") !== "false",
 );
@@ -162,9 +159,9 @@ const resolvedCandleInterval = computed(() => {
 });
 const baseCurrency = computed(() => reportingCurrency.value);
 const stockBaseCurrency = computed(() => baseCurrency.value);
+
 const {
   openPositions,
-  normalizedTopPositions,
   totalValue,
   totalCost,
   unrealizedPnl,
@@ -187,6 +184,7 @@ const {
   selectedInstrumentId,
   locale,
 });
+
 const selectedAccountRow = computed(
   () =>
     accounts.value.find(
@@ -247,25 +245,6 @@ const displayedRange = computed(() =>
       : (ranges.value.find((item) => item.key === range.value)?.label ??
         t("stocks.ranges.period")),
 );
-const performancePanelModel = computed<InvestmentPerformanceModel<Range>>(
-  () => ({
-    accountLabel: selectedAccountLabel.value,
-    displayedRange: displayedRange.value,
-    range: range.value,
-    mode: mode.value,
-    ranges: ranges.value,
-    lastPerformance: lastPerformance.value,
-    totalValue: totalValue.value,
-    totalInvested: totalCost.value,
-    realizedPnl: realizedPnl.value,
-    periodLabel: periodLabel.value,
-    periodPnl: periodPnl.value,
-    periodPnlPercent: periodPnlPercent.value,
-    loading: performanceLoading.value,
-    error: performanceError.value,
-    formatters: { money, percentage, signedMoney },
-  }),
-);
 const chartRangeLabel = computed(() =>
   chart.value?.data.length
     ? `${displayDate(chart.value.data[0].date)} → ${displayDate(chart.value.data.at(-1)?.date ?? "")}`
@@ -300,11 +279,9 @@ const chartCustomRangeValid = computed(() =>
 );
 const positionSortColumns = computed(() => [
   { key: "asset" as SortKey, label: t("stocks.positions.asset") },
-  { key: "ticker" as SortKey, label: t("stocks.positions.ticker") },
-  { key: "cost" as SortKey, label: t("stocks.positions.contributed") },
   { key: "quantity" as SortKey, label: t("stocks.positions.shares") },
-  { key: "averagePrice" as SortKey, label: t("stocks.positions.averagePrice") },
   { key: "currentPrice" as SortKey, label: t("stocks.positions.currentPrice") },
+  { key: "cost" as SortKey, label: t("stocks.positions.contributed") },
   { key: "value" as SortKey, label: t("stocks.positions.value") },
   { key: "pnl" as SortKey, label: t("stocks.positions.pnl") },
   { key: "return" as SortKey, label: t("stocks.positions.return") },
@@ -317,7 +294,7 @@ const allocationItems = computed<InvestmentAllocationItem[]>(() => {
   );
   const total = valued.reduce((sum, item) => sum + item.value, 0);
   if (!(total > 0)) return [];
-  const colors = ["#3ddc97", "#5b8def", "#d69b3d", "#9b7be8", "#e67b78"];
+  const colors = ["#148a62", "#3b679e", "#c6822c", "#7a66b8", "#b96b54"];
   const items = valued.slice(0, 5).map(({ position, value }, index) => ({
     key: position.instrument_id,
     label: position.name,
@@ -334,7 +311,7 @@ const allocationItems = computed<InvestmentAllocationItem[]>(() => {
           label: t("stocks.positions.other"),
           value: other,
           share: other / total,
-          color: "#78909c",
+          color: "#7a8c84",
         },
       ]
     : items;
@@ -358,39 +335,6 @@ const accountBarLabels = computed<InvestmentAccountBarLabels>(() => ({
   importStatement: t("stocks.accounts.importStatement"),
   manage: t("stocks.accounts.manage"),
   add: t("stocks.accounts.add"),
-}));
-const overviewLabels = computed<InvestmentOverviewLabels>(() => ({
-  assets: {
-    section: t("stocks.assets.section"),
-    title: t("stocks.assets.title"),
-    asset: t("stocks.assets.asset"),
-    portfolioValue: t("stocks.assets.portfolioValue"),
-    contributed: t("stocks.assets.contributed"),
-    currentPrice: t("stocks.assets.currentPrice"),
-    averagePrice: t("stocks.assets.averagePrice"),
-    value: t("stocks.assets.value"),
-    return: t("stocks.assets.return"),
-    pnl: t("stocks.assets.pnl"),
-    pending: t("stocks.positions.pending"),
-    emptyTitle: t("stocks.assets.emptyTitle"),
-    emptyDescription: t("stocks.assets.emptyDescription"),
-  },
-  kpis: {
-    section: t("stocks.kpis.section"),
-    title: t("stocks.kpis.title"),
-    portfolioValue: t("stocks.kpis.portfolioValue"),
-    openAsset: t("stocks.assets.openAsset"),
-    openAssets: t("stocks.assets.openAssets"),
-    unrealizedPnl: t("stocks.kpis.unrealizedPnl"),
-    versusCost: t("stocks.kpis.versusCost"),
-    realizedPnl: t("stocks.kpis.realizedPnl"),
-    recordedSales: t("stocks.kpis.recordedSales"),
-    totalPnl: t("stocks.kpis.totalPnl"),
-    realizedAndOpen: t("stocks.kpis.realizedAndOpen"),
-    marketData: t("stocks.kpis.marketData"),
-    updating: t("stocks.kpis.updating"),
-    update: t("stocks.kpis.update"),
-  },
 }));
 const importConfig = computed<InvestmentImportConfig | null>(() =>
   selectedImporter.value
@@ -685,7 +629,7 @@ async function refreshPrices() {
     priceMessage.value = failed
       ? t("stocks.prices.failed", failed)
       : t("stocks.prices.refreshed");
-    await loadDashboard();
+    await loadDashboard(false);
   } catch (reason) {
     priceMessage.value =
       reason instanceof Error ? reason.message : t("stocks.errors.refresh");
@@ -718,6 +662,10 @@ async function handleAssetSaved(asset: EditableAsset) {
   await loadChart();
 }
 function loadView() {
+  hasTopbarTarget.value = Boolean(
+    typeof document !== "undefined" &&
+    document.getElementById("app-topbar-page-actions"),
+  );
   void loadImporterCatalog();
   void loadDashboard();
 }
@@ -725,18 +673,20 @@ onMounted(loadView);
 </script>
 
 <template>
-  <section class="stocks-page" aria-live="polite">
+  <section class="inv-shell" aria-live="polite">
     <div
       v-if="loading"
-      class="stocks-loading"
+      class="inv-loading"
       role="status"
       :aria-label="t('stocks.loadingAria')"
     >
-      <div />
-      <div />
+      <div class="inv-skeleton inv-skeleton-bar" />
+      <div class="inv-skeleton inv-skeleton-hero" />
+      <div class="inv-skeleton inv-skeleton-ledger" />
     </div>
-    <div v-else-if="error" class="overview-error" role="alert">
-      <span aria-hidden="true">!</span>
+
+    <div v-else-if="error" class="inv-error overview-error" role="alert">
+      <span class="inv-error-mark" aria-hidden="true">!</span>
       <div>
         <strong>{{ t("stocks.errors.title") }}</strong>
         <p>{{ error }}</p>
@@ -745,7 +695,18 @@ onMounted(loadView);
         {{ t("stocks.retry") }}
       </button>
     </div>
+
     <template v-else>
+      <Teleport v-if="hasTopbarTarget" to="#app-topbar-page-actions">
+        <button
+          class="inv-topbar-action"
+          type="button"
+          @click="openNewMovement"
+        >
+          + {{ t("stocks.movements.add") }}
+        </button>
+      </Teleport>
+
       <InvestmentAccountBar
         :accounts="accounts"
         :selected-account="selectedAccount"
@@ -762,94 +723,172 @@ onMounted(loadView);
         @imported="loadDashboard"
         @retry-importers="loadImporterCatalog"
       />
-      <InvestmentOverview
-        :top-positions="normalizedTopPositions"
+
+      <InvestmentHeroCard
+        variant="stocks"
+        :account-label="selectedAccountLabel"
         :open-positions-count="openPositions.length"
         :total-value="totalValue"
+        :total-invested="totalCost"
         :unrealized-pnl="unrealizedPnl"
         :open-return="openReturn"
         :realized-pnl="realizedPnl"
         :total-pnl="totalPnl"
+        :period-pnl="periodPnl"
+        :period-pnl-percent="periodPnlPercent"
+        :period-label="periodLabel"
+        :displayed-range="displayedRange"
         :latest-update="latestUpdate"
         :price-message="priceMessage"
         :refreshing-prices="refreshingPrices"
-        :currency-label="baseCurrency"
-        :asset-return-mode="assetReturnMode"
-        :labels="overviewLabels"
+        :mode="mode"
+        :range="range"
+        :ranges="ranges"
+        :has-history="performancePoints.length >= 2"
+        :performance-loading="performanceLoading"
+        :performance-error="performanceError"
         :format-money="money"
         :format-percentage="percentage"
         :format-signed-money="signedMoney"
-        @update:asset-return-mode="assetReturnMode = $event"
-        @refresh="refreshPrices"
-      />
-
-      <InvestmentPerformanceShell
-        variant="stocks"
-        :model="performancePanelModel"
-        :has-history="performancePoints.length >= 2"
         @update:mode="mode = $event"
         @select-range="selectRange"
         @retry="loadPerformance()"
+        @refresh="refreshPrices"
       >
         <template #before-chart>
-          <label v-if="isTradeRepublic" class="cashback-control"
-            ><span
-              ><strong>{{ t("stocks.cashback.title") }}</strong
-              ><small>{{ t("stocks.cashback.description") }}</small></span
-            ><input
+          <label
+            v-if="isTradeRepublic"
+            class="inv-cashback-strip cashback-control"
+          >
+            <span>
+              <strong>{{ t("stocks.cashback.title") }}</strong>
+              <small>{{ t("stocks.cashback.description") }}</small>
+            </span>
+            <input
               v-model="cashbackAsBenefit"
               type="checkbox"
               @change="toggleCashback"
-          /></label>
+            />
+          </label>
         </template>
-        <FundPerformanceChart :points="performancePoints" :mode="mode" />
-      </InvestmentPerformanceShell>
+        <template #chart>
+          <FundPerformanceChart :points="performancePoints" :mode="mode" />
+        </template>
+      </InvestmentHeroCard>
 
-      <StockPositionsPanel
-        :positions="positions"
-        :priced-positions="pricedPositions"
-        :selected-account-label="selectedAccountLabel"
-        :base-currency="stockBaseCurrency"
-        :allocation-items="allocationItems"
-        :allocation-total="allocationTotal"
-        :sorted-positions="sortedPositions"
-        :position-sort-columns="positionSortColumns"
-        :position-sort-key="positionSortKey"
-        :position-sort-direction="positionSortDirection"
-        :selected-instrument-id="selectedInstrumentId"
-        :selected-chart-orders="selectedChartOrders"
-        :average-price="averagePrice"
-        :chart-points="chartPoints"
-        :chart-loading="chartLoading"
-        :chart-error="chartError"
-        :chart-range-label="chartRangeLabel"
-        :ranges="ranges"
-        :chart-range="chartRange"
-        :candle-interval="candleInterval"
-        :candle-intervals="candleIntervals"
-        :format-money="money"
-        :format-percentage="percentage"
-        :format-quantity="quantity"
-        :format-signed-money="signedMoney"
-        :position-identity="positionIdentity"
-        :asset-ticker="assetTicker"
-        :market-value-segment-aria="segmentAria"
-        :position-aria-sort="ariaSort"
-        :position-sort-aria="sortAria"
-        :detail-id="detailId"
-        @toggle-position="togglePosition"
-        @select-chart-range="selectChartRange"
-        @select-candle-interval="selectCandleInterval"
-        @retry-chart="loadChart"
-        @edit-position="
-          (position) =>
-            assetEditor?.openEdit(
-              instrumentById(instruments, position.instrument_id),
-            )
-        "
-        @add-asset="assetEditor?.openCreate()"
-        @sort="sortPositions"
-      />
+      <!-- Zone 2: Unified Tabbed Workspace (Positions | Transactions) -->
+      <section class="inv-workspace">
+        <header class="inv-tabs-bar">
+          <div
+            class="inv-tabs-list"
+            role="tablist"
+            :aria-label="t('shared.investmentNext.tabs.aria')"
+          >
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              :class="{ active: activeTab === 'positions' }"
+              :aria-selected="activeTab === 'positions'"
+              @click="activeTab = 'positions'"
+            >
+              <span>{{ t("shared.investmentNext.tabs.positions") }}</span>
+              <span class="inv-tab-count">{{ openPositions.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              :class="{ active: activeTab === 'movements' }"
+              :aria-selected="activeTab === 'movements'"
+              @click="activeTab = 'movements'"
+            >
+              <span>{{ t("shared.investmentNext.tabs.movements") }}</span>
+              <span class="inv-tab-count">{{ orders.length }}</span>
+            </button>
+          </div>
+
+          <div class="inv-tabs-actions">
+            <button
+              type="button"
+              class="inv-secondary-btn stock-add-asset-button"
+              :aria-label="t('stocks.assets.add')"
+              @click="assetEditor?.openCreate()"
+            >
+              + {{ t("stocks.assets.add") }}
+            </button>
+          </div>
+        </header>
+
+        <div class="inv-tab-body">
+          <div v-show="activeTab === 'positions'" role="tabpanel">
+            <StockPositionsPanel
+              embedded
+              :positions="positions"
+              :priced-positions="pricedPositions"
+              :selected-account-label="selectedAccountLabel"
+              :base-currency="stockBaseCurrency"
+              :allocation-items="allocationItems"
+              :allocation-total="allocationTotal"
+              :sorted-positions="sortedPositions"
+              :position-sort-columns="positionSortColumns"
+              :position-sort-key="positionSortKey"
+              :position-sort-direction="positionSortDirection"
+              :selected-instrument-id="selectedInstrumentId"
+              :selected-chart-orders="selectedChartOrders"
+              :average-price="averagePrice"
+              :chart-points="chartPoints"
+              :chart-loading="chartLoading"
+              :chart-error="chartError"
+              :chart-range-label="chartRangeLabel"
+              :ranges="ranges"
+              :chart-range="chartRange"
+              :candle-interval="candleInterval"
+              :candle-intervals="candleIntervals"
+              :format-money="money"
+              :format-percentage="percentage"
+              :format-quantity="quantity"
+              :format-signed-money="signedMoney"
+              :position-identity="positionIdentity"
+              :asset-ticker="assetTicker"
+              :market-value-segment-aria="segmentAria"
+              :position-aria-sort="ariaSort"
+              :position-sort-aria="sortAria"
+              :detail-id="detailId"
+              @toggle-position="togglePosition"
+              @select-chart-range="selectChartRange"
+              @select-candle-interval="selectCandleInterval"
+              @retry-chart="loadChart"
+              @edit-position="
+                (position) =>
+                  assetEditor?.openEdit(
+                    instrumentById(instruments, position.instrument_id),
+                  )
+              "
+              @add-asset="assetEditor?.openCreate()"
+              @sort="sortPositions"
+            />
+          </div>
+
+          <div v-show="activeTab === 'movements'" role="tabpanel">
+            <StockMovementsPanel
+              embedded
+              :orders="orders"
+              :positions="positions"
+              :selected-account-label="selectedAccountLabel"
+              :account-key="selectedAccount"
+              :base-currency="stockBaseCurrency"
+              :format-money="money"
+              :format-quantity="quantity"
+              :display-date="displayDate"
+              :position-identity="positionIdentity"
+              @add="openNewMovement"
+              @edit="openEditMovement"
+              @delete="askDeleteOrder"
+            />
+          </div>
+        </div>
+      </section>
 
       <MovementEditorDialog
         ref="movementEditor"
@@ -870,14 +909,16 @@ onMounted(loadView);
         :assets="instruments"
         @saved="handleAssetSaved"
       />
+
       <dialog
         ref="calendarDialog"
-        class="stock-dialog"
+        class="inv-dialog stock-dialog"
         aria-labelledby="stocks-performance-calendar-title"
         @cancel.prevent="closeCalendar"
       >
         <form @submit.prevent="applyCustomRange">
           <header>
+            <p>{{ t("stocks.performance.section") }}</p>
             <h2 id="stocks-performance-calendar-title">
               {{ t("stocks.calendar.selectDates") }}
             </h2>
@@ -885,56 +926,59 @@ onMounted(loadView);
           <InvestmentPerformanceDateFields
             v-model:start="draftStart"
             v-model:end="draftEnd"
-            class="stock-calendar-fields"
+            class="inv-dialog-fields stock-calendar-fields"
             :from-label="t('stocks.calendar.from')"
             :to-label="t('stocks.calendar.to')"
           />
           <footer>
             <button type="button" @click="closeCalendar">
-              {{ t("stocks.calendar.cancel") }}</button
-            ><button
-              class="primary"
-              type="submit"
-              :disabled="!customRangeValid"
-            >
+              {{ t("stocks.calendar.cancel") }}
+            </button>
+            <button class="primary" type="submit" :disabled="!customRangeValid">
               {{ t("stocks.calendar.applyPeriod") }}
             </button>
           </footer>
         </form>
       </dialog>
+
       <dialog
         ref="chartCalendarDialog"
-        class="stock-dialog"
+        class="inv-dialog stock-dialog"
         aria-labelledby="stocks-candle-calendar-title"
         @cancel.prevent="closeChartCalendar"
       >
         <form @submit.prevent="applyChartCustomRange">
           <header>
+            <p>{{ t("stocks.positions.section") }}</p>
             <h2 id="stocks-candle-calendar-title">
               {{ t("stocks.calendar.selectDates") }}
             </h2>
           </header>
-          <div class="stock-calendar-fields">
-            <label
-              ><span>{{ t("stocks.calendar.from") }}</span
-              ><input
+          <div class="inv-dialog-fields stock-calendar-fields">
+            <label>
+              <span>{{ t("stocks.calendar.from") }}</span>
+              <input
                 v-model="chartDraftStart"
                 type="date"
                 :max="chartDraftEnd"
-                required /></label
-            ><label
-              ><span>{{ t("stocks.calendar.to") }}</span
-              ><input
+                required
+              />
+            </label>
+            <label>
+              <span>{{ t("stocks.calendar.to") }}</span>
+              <input
                 v-model="chartDraftEnd"
                 type="date"
                 :min="chartDraftStart"
                 required
-            /></label>
+              />
+            </label>
           </div>
           <footer>
             <button type="button" @click="closeChartCalendar">
-              {{ t("stocks.calendar.cancel") }}</button
-            ><button
+              {{ t("stocks.calendar.cancel") }}
+            </button>
+            <button
               class="primary"
               type="submit"
               :disabled="!chartCustomRangeValid"
@@ -945,6 +989,7 @@ onMounted(loadView);
         </form>
       </dialog>
     </template>
+
     <InvestmentAccountDialog
       ref="accountDialog"
       kind="stocks"
@@ -955,146 +1000,7 @@ onMounted(loadView);
       @account-changed="applyAccountMutation"
       @retry-importers="loadImporterCatalog"
     />
-    <StockMovementsPanel
-      v-show="!loading && !error"
-      :orders="orders"
-      :positions="positions"
-      :selected-account-label="selectedAccountLabel"
-      :account-key="selectedAccount"
-      :base-currency="stockBaseCurrency"
-      :format-money="money"
-      :format-quantity="quantity"
-      :display-date="displayDate"
-      :position-identity="positionIdentity"
-      @add="openNewMovement"
-      @edit="openEditMovement"
-      @delete="askDeleteOrder"
-    />
   </section>
 </template>
 
-<style scoped>
-.stocks-page {
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
-}
-.stocks-loading {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
-}
-.stocks-loading div {
-  min-height: 320px;
-  border-radius: 22px;
-  background: var(--fz-surface-soft);
-}
-.cashback-control {
-  margin-bottom: 15px;
-  padding: 11px;
-  display: flex;
-  justify-content: space-between;
-  border: 1px solid color-mix(in srgb, var(--fz-accent) 25%, var(--fz-line));
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--fz-accent) 6%, transparent);
-}
-.cashback-control span {
-  display: grid;
-  gap: 3px;
-}
-.cashback-control strong {
-  font-size: 11px;
-}
-.cashback-control small {
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.cashback-control input {
-  accent-color: var(--fz-accent);
-}
-.stock-dialog {
-  width: min(540px, calc(100vw - 32px));
-  padding: 0;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-}
-.stock-dialog form {
-  padding: 23px;
-}
-.stock-dialog header {
-  display: flex;
-  justify-content: space-between;
-}
-.stock-dialog h2 {
-  margin: 0;
-}
-.stock-calendar-fields {
-  margin-top: 20px;
-  padding: 18px;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-  background: var(--fz-surface-soft);
-  border-radius: 14px;
-}
-.stock-calendar-fields :deep(label) {
-  display: grid;
-  gap: 7px;
-}
-.stock-calendar-fields :deep(span) {
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.stock-calendar-fields :deep(input) {
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-}
-.stock-dialog footer {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-}
-.stock-dialog footer button {
-  padding: 9px 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-}
-.stock-dialog footer .primary {
-  background: var(--fz-accent);
-  color: #fff;
-}
-.positive {
-  color: var(--fz-positive);
-}
-.negative {
-  color: var(--fz-negative);
-}
-@media (max-width: 1050px) {
-  .stocks-page {
-    padding-inline: 28px;
-  }
-}
-@media (max-width: 720px) {
-  .stocks-page {
-    padding: 4px 18px 32px;
-  }
-  .stock-calendar-fields {
-    grid-template-columns: 1fr;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  * {
-    scroll-behavior: auto !important;
-    transition: none !important;
-  }
-}
-</style>
+<style src="../components/investments/investmentsNext.css"></style>

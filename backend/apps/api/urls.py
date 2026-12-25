@@ -34,7 +34,14 @@ from .auth import (
     update_preferences,
 )
 from .budget_views import budget
-from .fx_views import fetch_fx_rates, fx_convert, fx_rate_chart, fx_rate_detail, fx_rates
+from .fx_views import (
+    fetch_fx_rates,
+    fx_convert,
+    fx_exposure,
+    fx_rate_chart,
+    fx_rate_detail,
+    fx_rates,
+)
 from .instrument_views import crypto_detail, cryptos, fund_detail, funds, stock_detail, stocks
 from .market_views import (
     crypto_chart,
@@ -175,4 +182,5 @@ urlpatterns = [
     path("fx-rates/fetch", fetch_fx_rates),
     path("fx-rates/chart", fx_rate_chart),
     path("fx-rates/convert", fx_convert),
+    path("fx-rates/exposure", fx_exposure),
 ]

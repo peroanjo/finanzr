@@ -418,22 +418,16 @@ describe("StocksView", () => {
     const wrapper = mount(StocksView);
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Principales activos");
     expect(wrapper.text()).not.toContain("Editar activo");
     expect(
       wrapper.findAll('button[aria-label="Editar activo"]').length,
     ).toBeGreaterThan(0);
     const addAssetButton = wrapper.get('button[aria-label="Añadir activo"]');
     expect(addAssetButton.text()).toContain("Añadir activo");
-    expect(addAssetButton.attributes("title")).toBe("Añadir activo");
-    expect(addAssetButton.get("svg path").attributes("d")).toBe(
-      "M10 4v12M4 10h12",
-    );
-    expect(wrapper.text()).toContain("KPIs de cartera");
-    expect(wrapper.text()).toContain("Evolución de inversiones");
+    expect(wrapper.get(".inv-hero h2").text()).toBe("Valor de cartera");
     expect(wrapper.text()).toContain("Movimientos");
     expect(wrapper.find(".position-table-scroll").exists()).toBe(true);
-    expect(wrapper.findAll(".fund-asset-row")).toHaveLength(5);
+    expect(wrapper.findAll(".fund-position-row")).toHaveLength(6);
     expect(wrapper.find('[data-testid="stock-chart"]').exists()).toBe(false);
     const firstRow = wrapper.get('[aria-label="Mostrar histórico de NVIDIA"]');
     await firstRow.trigger("click");
@@ -451,12 +445,8 @@ describe("StocksView", () => {
         .get('[data-testid="stock-chart"]')
         .attributes("data-marker-shape"),
     ).toBe("pin");
-    expect(wrapper.get(".asset-return-value").text()).toContain("85");
-    await wrapper
-      .get('[aria-label="Mostrar pérdidas y ganancias"]')
-      .trigger("click");
-    expect(wrapper.get(".asset-return-value").text()).toContain("P&L");
-    expect(wrapper.get(".asset-return-value").text()).toContain("85,00");
+    expect(wrapper.findAll(".fund-position-row")[0].text()).toContain("85,00");
+    expect(wrapper.findAll(".fund-position-row")[0].text()).toContain("85");
     expect(wrapper.find(".cashback-control").exists()).toBe(false);
     expect(wrapper.findComponent(ImportStatementDialog).exists()).toBe(false);
     expect(
@@ -465,7 +455,7 @@ describe("StocksView", () => {
     expect(
       wrapper.get('button[aria-label="Eliminar movimiento de NVIDIA"]'),
     ).toBeDefined();
-    expect(wrapper.get(".operation-pill small").text()).toBe("Cashback");
+    expect(wrapper.get(".operation-pill").text()).toContain("Cashback");
 
     await wrapper
       .get('select[aria-label="Cuenta de acciones"]')
@@ -520,7 +510,9 @@ describe("StocksView", () => {
     const row = wrapper
       .get('[aria-label="Mostrar histórico de NVIDIA"]')
       .element.closest("tr");
-    expect(row?.querySelectorAll("td")[1]?.textContent).toBe(primaryIsin);
+    expect(row?.querySelector(".inv-asset-sub")?.textContent?.trim()).toBe(
+      primaryIsin,
+    );
     expect(wrapper.text()).not.toContain(position.instrument_id);
   });
 
@@ -558,33 +550,18 @@ describe("StocksView", () => {
     ).toHaveLength(1);
   });
 
-  it("matches the fund expand and collapse indicators", async () => {
+  it("switches cleanly between positions and movements tabs", async () => {
     const wrapper = mount(StocksView);
     await flushPromises();
 
-    const positionsButton = wrapper.get(
-      '[aria-controls="stock-positions-content"]',
-    );
-    const movementsButton = wrapper.get(
-      '[aria-controls="stock-movements-content"]',
-    );
+    const tabs = wrapper.findAll('.inv-tabs-list button[role="tab"]');
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0].attributes("aria-selected")).toBe("true");
+    expect(tabs[1].attributes("aria-selected")).toBe("false");
 
-    expect(positionsButton.get("svg").attributes("data-direction")).toBe("up");
-    expect(movementsButton.get("svg").attributes("data-direction")).toBe("up");
-
-    await positionsButton.trigger("click");
-    await movementsButton.trigger("click");
-
-    expect(positionsButton.classes()).toContain("collapsed");
-    expect(positionsButton.attributes("aria-expanded")).toBe("false");
-    expect(positionsButton.get("svg").attributes("data-direction")).toBe(
-      "down",
-    );
-    expect(movementsButton.classes()).toContain("collapsed");
-    expect(movementsButton.attributes("aria-expanded")).toBe("false");
-    expect(movementsButton.get("svg").attributes("data-direction")).toBe(
-      "down",
-    );
+    await tabs[1].trigger("click");
+    expect(tabs[0].attributes("aria-selected")).toBe("false");
+    expect(tabs[1].attributes("aria-selected")).toBe("true");
   });
 
   it("loads one chart when editing an open position", async () => {
@@ -671,7 +648,9 @@ describe("StocksView", () => {
       .findAll("button")
       .find((button) => button.text() === "Calendario")!;
     await customPerformance.trigger("click");
-    const performanceDialog = wrapper.findAll("dialog.stock-dialog")[0];
+    const performanceDialog = wrapper.get(
+      'dialog[aria-labelledby="stocks-performance-calendar-title"]',
+    );
     await performanceDialog
       .findAll('input[type="date"]')[0]
       .setValue("2026-01-01");
@@ -720,9 +699,8 @@ describe("StocksView", () => {
     applyLocale("en");
     await wrapper.vm.$nextTick();
 
-    expect(wrapper.text()).toContain("Top assets");
-    expect(wrapper.text()).toContain("Portfolio KPIs");
-    expect(wrapper.text()).toContain("Investment journey");
+    expect(wrapper.text()).toContain("Market value");
+    expect(wrapper.text()).toContain("Positions");
     expect(wrapper.text()).toContain("Transactions");
     expect(wrapper.text()).toContain("Buy");
     expect(wrapper.text()).toContain("€185.00");
@@ -758,7 +736,7 @@ describe("StocksView", () => {
     const wrapper = mount(StocksView);
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Prices in USD");
+    expect(wrapper.get(".inv-total").text()).toContain("$");
     const movementTable = wrapper.get(".movement-table");
     expect(movementTable.text()).toContain("Original: £100.00");
     expect(movementTable.text()).toContain("Original fee: £1.00");

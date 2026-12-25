@@ -14,6 +14,7 @@ export interface FundMovementsPanelProps {
   formatQuantity: (value: number, maximumFractionDigits: number) => string;
   displayDate: (value: string) => string;
   positionIdentity: (position: FundPosition) => string;
+  embedded?: boolean;
 }
 
 const props = defineProps<FundMovementsPanelProps>();
@@ -36,6 +37,8 @@ const collapsed = ref(
 );
 const movementCalendarDialog = ref<HTMLDialogElement>();
 const movementPageSize = 15;
+
+const isCollapsed = computed(() => !props.embedded && collapsed.value);
 
 const movementRangeValid = computed(() =>
   Boolean(
@@ -166,16 +169,17 @@ function closeMovementCalendar() {
 </script>
 
 <template>
-  <div class="fund-performance-panel movement-panel-host">
+  <div class="movement-panel-host">
     <article
-      class="fund-performance-panel movements-panel"
-      :class="{ collapsed }"
+      class="movements-panel"
+      :class="{ 'is-embedded': props.embedded, collapsed: isCollapsed }"
     >
-      <header class="fund-secondary-header">
-        <div>
-          <p class="section-label">{{ t("funds.movements.section") }}</p>
-          <h2>{{ t("funds.movements.title") }}</h2>
-          <p class="fund-range-label">
+      <header class="inv-mov-toolbar">
+        <div class="inv-mov-head-copy">
+          <h2 v-if="!props.embedded" class="inv-mov-title">
+            {{ t("funds.movements.title") }}
+          </h2>
+          <span class="inv-mov-meta">
             {{
               t(
                 filteredOrders.length === 1
@@ -185,12 +189,13 @@ function closeMovementCalendar() {
               )
             }}
             · {{ movementRangeLabel }}
-          </p>
+          </span>
         </div>
-        <div class="fund-collapsible-actions">
-          <div v-show="!collapsed" class="movement-filters">
+
+        <div class="inv-mov-actions-wrap">
+          <div v-show="!isCollapsed" class="inv-mov-filters movement-filters">
             <button type="button" class="add-movement" @click="emit('add')">
-              <span aria-hidden="true">+</span> {{ t("funds.movements.add") }}
+              + {{ t("funds.movements.add") }}
             </button>
             <select
               v-model="movementFund"
@@ -220,6 +225,7 @@ function closeMovementCalendar() {
             </button>
           </div>
           <InvestmentCollapseButton
+            v-if="!props.embedded"
             :collapsed="collapsed"
             controls="fund-movements-content"
             :label="
@@ -233,51 +239,83 @@ function closeMovementCalendar() {
           />
         </div>
       </header>
-      <div v-show="!collapsed" id="fund-movements-content">
-        <div class="fund-table-scroll">
-          <table class="fund-table movement-table">
+
+      <div v-show="!isCollapsed" id="fund-movements-content">
+        <div v-if="filteredOrders.length" class="inv-table-wrap">
+          <table class="inv-mov-table movement-table">
+            <colgroup>
+              <col class="inv-mov-col-date" />
+              <col class="inv-mov-col-asset" />
+              <col class="inv-mov-col-exec" />
+              <col class="inv-mov-col-amount" />
+              <col class="inv-mov-col-actions" />
+            </colgroup>
             <thead>
               <tr>
                 <th>{{ t("funds.movements.date") }}</th>
-                <th>{{ t("funds.movements.movement") }}</th>
-                <th>{{ t("funds.movements.fund") }}</th>
-                <th>{{ t("funds.movements.account") }}</th>
-                <th>{{ t("funds.movements.shares") }}</th>
-                <th>{{ t("funds.movements.price") }}</th>
-                <th>{{ t("funds.movements.amount") }}</th>
+                <th>
+                  {{ t("shared.investmentNext.movements.assetAccountCol") }}
+                </th>
+                <th class="is-right">
+                  {{ t("shared.investmentNext.movements.executionCol") }}
+                </th>
+                <th class="is-right">{{ t("funds.movements.amount") }}</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               <tr v-for="order in displayedOrders" :key="order.id">
-                <td>{{ props.displayDate(order.trade_date) }}</td>
                 <td>
-                  <span class="operation-pill" :class="operationGroup(order)">
-                    {{ operationLabel(order) }}
-                  </span>
+                  <div class="inv-mov-date-stack">
+                    <strong>{{ props.displayDate(order.trade_date) }}</strong>
+                    <span
+                      class="inv-op-pill operation-pill"
+                      :class="operationGroup(order)"
+                    >
+                      {{ operationLabel(order) }}
+                    </span>
+                  </div>
                 </td>
                 <td>
-                  <strong>{{ order.asset_name }}</strong>
-                  <small>{{ order.isin }}</small>
+                  <div class="inv-mov-asset-stack">
+                    <strong>{{ order.asset_name }}</strong>
+                    <small>
+                      {{ order.account_name ?? props.selectedAccountLabel }}
+                      <template v-if="order.isin"> · {{ order.isin }}</template>
+                    </small>
+                  </div>
                 </td>
-                <td>
-                  {{ order.account_name ?? props.selectedAccountLabel }}
-                  <small>{{ order.platform }}</small>
+                <td class="is-right">
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      props.formatQuantity(order.quantity, 5)
+                    }}</strong>
+                    <small>
+                      × {{ props.formatMoney(baseUnitPrice(order)) }}
+                      <template
+                        v-if="order.currency && order.currency !== 'EUR'"
+                      >
+                        ({{ originalMoney(order.unit_price, order.currency) }})
+                      </template>
+                    </small>
+                  </div>
                 </td>
-                <td>{{ props.formatQuantity(order.quantity, 6) }}</td>
-                <td>
-                  {{ props.formatMoney(baseUnitPrice(order)) }}
-                  <small v-if="order.currency && order.currency !== 'EUR'">
-                    {{ originalMoney(order.unit_price, order.currency) }}
-                  </small>
+                <td class="is-right">
+                  <div class="inv-cell-stack">
+                    <strong>{{ props.formatMoney(baseAmount(order)) }}</strong>
+                    <small v-if="order.currency && order.currency !== 'EUR'">
+                      {{
+                        t("shared.investmentNext.movements.originalShort", {
+                          amount: originalMoney(
+                            order.net_amount,
+                            order.currency,
+                          ),
+                        })
+                      }}
+                    </small>
+                  </div>
                 </td>
-                <td>
-                  <strong>{{ props.formatMoney(baseAmount(order)) }}</strong>
-                  <small v-if="order.currency && order.currency !== 'EUR'">
-                    {{ originalMoney(order.net_amount, order.currency) }}
-                  </small>
-                </td>
-                <td>
+                <td class="is-right">
                   <InvestmentMovementActions
                     :edit-label="t('funds.movements.edit')"
                     :delete-label="t('funds.movements.delete')"
@@ -289,12 +327,14 @@ function closeMovementCalendar() {
             </tbody>
           </table>
         </div>
-        <div v-if="!filteredOrders.length" class="fund-empty-compact">
-          {{ t("funds.movements.noResults") }}
+
+        <div v-else class="inv-empty-box fund-empty-compact">
+          <strong>{{ t("funds.movements.noResults") }}</strong>
         </div>
+
         <nav
-          v-else-if="movementPages > 1"
-          class="movement-pagination"
+          v-if="filteredOrders.length && movementPages > 1"
+          class="inv-mov-pagination movement-pagination"
           :aria-label="t('funds.movements.paginationAria')"
         >
           <span>{{
@@ -303,7 +343,7 @@ function closeMovementCalendar() {
               pages: movementPages,
             })
           }}</span>
-          <div>
+          <div class="inv-mov-pagination-controls">
             <button
               type="button"
               :disabled="movementPage === 1"
@@ -325,39 +365,37 @@ function closeMovementCalendar() {
 
     <dialog
       ref="movementCalendarDialog"
-      class="fund-dialog"
+      class="inv-dialog fund-dialog"
       aria-labelledby="movement-calendar-title"
       @cancel.prevent="closeMovementCalendar"
     >
       <form @submit.prevent="applyMovementRange">
         <header>
-          <div>
-            <p class="section-label">
-              {{ t("funds.movements.filterSection") }}
-            </p>
-            <h2 id="movement-calendar-title">
-              {{ t("funds.calendar.selectDates") }}
-            </h2>
-          </div>
+          <p>{{ t("funds.movements.filterSection") }}</p>
+          <h2 id="movement-calendar-title">
+            {{ t("funds.calendar.selectDates") }}
+          </h2>
         </header>
-        <div class="movement-calendar-fields">
-          <label
-            ><span>{{ t("funds.calendar.from") }}</span
-            ><input
+        <div class="inv-dialog-fields inv-dialog-fields--dates">
+          <label>
+            <span>{{ t("funds.calendar.from") }}</span>
+            <input
               v-model="movementDraftStart"
               type="date"
               :max="movementDraftEnd"
               required
-          /></label>
+            />
+          </label>
           <span aria-hidden="true">→</span>
-          <label
-            ><span>{{ t("funds.calendar.to") }}</span
-            ><input
+          <label>
+            <span>{{ t("funds.calendar.to") }}</span>
+            <input
               v-model="movementDraftEnd"
               type="date"
               :min="movementDraftStart"
               required
-          /></label>
+            />
+          </label>
         </div>
         <footer>
           <button type="button" @click="closeMovementCalendar">
@@ -376,320 +414,31 @@ function closeMovementCalendar() {
 .movement-panel-host {
   display: contents;
 }
-.fund-performance-panel {
+
+.movements-panel:not(.is-embedded) {
   margin-top: 18px;
   padding: 24px;
-  overflow: hidden;
   border: 1px solid var(--fz-line);
-  border-radius: 22px;
+  border-radius: 16px;
   background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
 }
-.movements-panel {
-  padding-bottom: 18px;
-}
-.movements-panel.collapsed {
-  padding-bottom: 24px;
-}
-.fund-secondary-header {
+
+.inv-mov-head-copy {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
+  flex-direction: column;
+  gap: 2px;
 }
-.fund-secondary-header h2 {
+
+.inv-mov-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
-}
-.section-label {
-  font-size: 10px;
-}
-.fund-range-label {
-  margin: 7px 0 0;
-  color: var(--fz-muted);
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 650;
-  font-variant-numeric: tabular-nums;
 }
-.fund-collapsible-actions {
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: 10px;
-}
-.movement-filters {
+
+.inv-mov-actions-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.movement-filters select,
-.movement-filters button {
-  min-height: 36px;
-  padding: 8px 28px 8px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 11px;
-  font-weight: 680;
-}
-.movement-filters button {
-  padding-right: 10px;
-  cursor: pointer;
-}
-.movement-filters .add-movement {
-  border-color: var(--fz-accent);
-  background: var(--fz-accent);
-  color: #f4fff9;
-}
-.movement-filters .add-movement span {
-  margin-right: 3px;
-  font-size: 12px;
-}
-.fund-table-scroll {
-  margin-top: 17px;
-  overflow-x: auto;
-}
-.fund-table {
-  width: 100%;
-  min-width: 0;
-  table-layout: fixed;
-  border-collapse: collapse;
-  font-size: 10px;
-}
-.fund-table th {
-  padding: 8px 5px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-  text-align: right;
-  line-height: 1.2;
-  white-space: normal;
-  border-bottom: 1px solid var(--fz-line);
-}
-.fund-table th:first-child,
-.fund-table th:nth-child(2),
-.fund-table td:first-child,
-.fund-table td:nth-child(2),
-.movement-table th:nth-child(3),
-.movement-table th:nth-child(4),
-.movement-table td:nth-child(3),
-.movement-table td:nth-child(4) {
-  text-align: left;
-}
-.fund-table td {
-  min-width: 0;
-  padding: 14px 5px;
-  overflow: hidden;
-  text-align: right;
-  text-overflow: ellipsis;
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  border-bottom: 1px solid var(--fz-line);
-  white-space: nowrap;
-}
-.fund-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-.fund-table td strong,
-.fund-table td small {
-  display: block;
-}
-.fund-table td small {
-  margin-top: 3px;
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.fund-table td button {
-  padding: 6px 8px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  cursor: pointer;
-}
-.fund-table td button:hover {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
-.operation-pill {
-  display: inline-flex;
-  padding: 5px 7px;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 730;
-}
-.operation-pill.in {
-  background: color-mix(in srgb, var(--fz-accent) 13%, transparent);
-  color: var(--fz-accent);
-}
-.operation-pill.out {
-  background: color-mix(in srgb, var(--fz-negative) 10%, transparent);
-  color: var(--fz-negative);
-}
-.movement-row-actions {
-  display: inline-flex;
-  gap: 5px;
-}
-.movement-pagination {
-  margin-top: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 680;
-}
-.movement-pagination div {
-  display: flex;
-  gap: 7px;
-}
-.movement-pagination button {
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-.movement-pagination button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.fund-empty-compact {
-  min-height: 180px;
-  display: grid;
-  place-items: center;
-  color: var(--fz-muted);
-  font-size: 10px;
-}
-.fund-dialog {
-  width: min(520px, calc(100vw - 32px));
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.34);
-}
-.fund-dialog::backdrop {
-  background: rgba(6, 11, 8, 0.68);
-  backdrop-filter: blur(5px);
-}
-.fund-dialog form {
-  padding: 23px;
-}
-.fund-dialog header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-.fund-dialog h2 {
-  margin: 0;
-  font-size: 18px;
-}
-.movement-calendar-fields {
-  margin-top: 23px;
-  padding: 18px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.movement-calendar-fields label {
-  display: grid;
-  gap: 7px;
-}
-.movement-calendar-fields label span {
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 690;
-}
-.movement-calendar-fields > span {
-  padding-bottom: 9px;
-  color: var(--fz-muted);
-}
-.movement-calendar-fields input {
-  min-width: 0;
-  width: 100%;
-  padding: 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  font-size: 12px;
-}
-.fund-dialog footer {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-}
-.fund-dialog footer button {
-  padding: 9px 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 12px;
-  font-weight: 710;
-  cursor: pointer;
-}
-.fund-dialog footer .primary {
-  border-color: var(--fz-accent);
-  background: var(--fz-accent);
-  color: #f4fff9;
-}
-.fund-dialog footer button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-@media (max-width: 1050px) {
-  .fund-secondary-header {
-    align-items: stretch;
-  }
-  .movements-panel .fund-secondary-header {
-    flex-direction: column;
-  }
-  .fund-collapsible-actions {
-    width: 100%;
-  }
-  .fund-collapsible-actions .movement-filters {
-    flex: 1;
-  }
-}
-@media (max-width: 720px) {
-  .fund-performance-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .movement-filters {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .fund-collapsible-actions {
-    align-items: flex-start;
-  }
-  .movement-filters select,
-  .movement-filters button {
-    width: 100%;
-    max-width: none;
-  }
-  .movement-calendar-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .movement-calendar-fields > span {
-    display: none;
-  }
+  flex-wrap: wrap;
 }
 </style>

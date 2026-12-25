@@ -60,17 +60,13 @@ function changeAccount(event: Event) {
 
 <template>
   <div class="fund-account-bar investment-account-bar">
-    <div class="fund-account-copy">
-      <span class="fund-account-mark" aria-hidden="true">{{
-        selectedAccountLabel.slice(0, 1)
-      }}</span>
-      <div>
-        <small>{{ labels.portfolioView }}</small>
-        <strong>{{ selectedAccountLabel }}</strong>
-      </div>
+    <div class="inv-scope-left fund-account-copy">
+      <span class="inv-scope-label">{{ labels.portfolioView }}</span>
+      <span class="sr-only">{{ selectedAccountLabel }}</span>
     </div>
+
     <div class="fund-account-actions scope-actions">
-      <label>
+      <label class="inv-scope-select-wrap">
         <span class="sr-only">{{ labels.accountAria }}</span>
         <select
           :value="selectedAccount"
@@ -87,6 +83,7 @@ function changeAccount(event: Event) {
           </option>
         </select>
       </label>
+      <span class="inv-scope-spacer" aria-hidden="true" />
       <button v-if="importConfig" type="button" @click="importDialog?.open()">
         {{ labels.importStatement }}
       </button>
@@ -123,6 +120,7 @@ function changeAccount(event: Event) {
         <span aria-hidden="true">+</span> {{ labels.add }}
       </button>
     </div>
+
     <ImporterCatalogStatus
       v-if="accountHasImporter && !importConfig"
       variant="bar"
@@ -144,140 +142,108 @@ function changeAccount(event: Event) {
   white-space: nowrap;
   border: 0;
 }
+
 .investment-account-bar {
-  margin-bottom: 18px;
-  padding: 11px 12px 11px 14px;
+  padding: 8px 12px 8px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px 18px;
+  gap: 10px 16px;
   border: 1px solid var(--fz-line);
-  border-radius: 16px;
-  background:
-    linear-gradient(
-      105deg,
-      color-mix(in srgb, var(--fz-accent) 7%, transparent),
-      transparent 42%
-    ),
-    var(--fz-surface);
-  box-shadow: 0 10px 26px
-    color-mix(in srgb, var(--fz-chart-tooltip-shadow) 34%, transparent);
+  border-radius: 12px;
+  background: var(--fz-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.02);
 }
-.fund-account-copy,
-.fund-account-actions {
+
+.inv-scope-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
-.fund-account-mark {
-  width: 31px;
-  height: 31px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: var(--fz-accent);
-  color: #f4fff9;
-  font-size: 11px;
-  font-weight: 820;
+
+.fund-account-actions {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.fund-account-copy div {
-  display: grid;
-  gap: 1px;
+
+.inv-scope-spacer {
+  flex: 1;
 }
-.fund-account-copy small {
+
+.inv-scope-label {
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 680;
 }
-.fund-account-copy strong {
-  font-size: 11px;
-  font-weight: 750;
-}
-.fund-account-actions select,
-.fund-account-actions button {
-  min-height: 34px;
+
+.inv-scope-select-wrap select {
+  height: 32px;
+  min-width: 170px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 710;
+  border-radius: 8px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  font-size: 12px;
+  font-weight: 620;
+  cursor: pointer;
 }
-.fund-account-actions select {
-  min-width: 174px;
-  padding: 8px 30px 8px 11px;
+
+.fund-account-actions button {
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--fz-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fz-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color 0.14s ease,
+    color 0.14s ease,
+    background 0.14s ease;
+}
+
+.fund-account-actions button:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--inv-accent, var(--fz-accent)) 45%,
+    var(--fz-line)
+  );
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
 }
-.fund-account-actions button {
-  padding: 8px 11px;
-  background: transparent;
-  color: var(--fz-muted);
-  cursor: pointer;
-}
-.fund-account-actions button:hover {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
+
 .fund-account-actions button span {
-  margin-right: 3px;
-  color: var(--fz-accent);
-  font-size: 13px;
+  margin-right: 2px;
+  color: var(--inv-accent, var(--fz-accent));
+  font-weight: 700;
 }
+
 .fund-account-actions .import-catalog-loading {
   opacity: 0.65;
   cursor: wait;
-}
-:deep(.import-compact) {
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 9px;
-  border: 0;
-  background: transparent;
-}
-:deep(.import-compact h2) {
-  display: none;
-}
-:deep(.import-compact select),
-:deep(.import-compact input) {
-  min-width: 0;
-  width: 100%;
-  padding: 9px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 11px;
-}
-:deep(.import-compact button) {
-  padding: 9px 11px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--fz-accent);
-  color: #f4fff9;
-  font-size: 11px;
-  font-weight: 720;
-}
-:deep(.import-compact p) {
-  min-height: 12px;
-  margin: 0;
-  color: var(--fz-muted);
-  font-size: 10px;
 }
 
 @media (max-width: 720px) {
   .investment-account-bar {
     align-items: stretch;
     flex-direction: column;
+    padding: 10px 12px;
   }
-  .fund-account-actions {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+  .inv-scope-left {
+    justify-content: space-between;
   }
-  .fund-account-actions label {
-    grid-column: 1 / -1;
+  .inv-scope-select-wrap {
+    flex: 1;
   }
-  .fund-account-actions select {
+  .inv-scope-select-wrap select {
     width: 100%;
     min-width: 0;
   }

@@ -24,11 +24,28 @@ export const investmentBalancesMessages = defineMessageCatalog(
           "Manually track value, contributions and performance at the end of each month.",
         consolidatedValue: "Consolidated value",
         closeOf: "{month} close",
+        latestClose: "As of {month}",
+        startOfPeriod: "Start of period",
         lastCloseAria: "Latest close results",
         accumulatedPnl: "Accumulated P&L",
         pendingClose: "Awaiting close",
         disclaimer:
           "Manual balances feed into net worth. Do not add an account here if its value already comes from detailed positions.",
+      },
+      chartModes: {
+        total: "Total",
+        accounts: "By account",
+        breakdown: "Capital vs. P&L",
+      },
+      metrics: {
+        periodContributions: "Period contributions",
+        lastMonthFlow: "Last close {amount}",
+        periodPnl: "Period P&L",
+        allTimePnl: "All-time {amount}",
+        latestReturn: "Latest close return",
+        closeStatus: "Close status",
+        upToDateSummary: "{current} of {total} up to date",
+        averagePrefix: "Avg",
       },
       actions: {
         newAccount: "New account",
@@ -42,6 +59,7 @@ export const investmentBalancesMessages = defineMessageCatalog(
       accounts: {
         eyebrow: "Tracked accounts",
         title: "Your accounts",
+        distributionAria: "Value distribution by account",
         emptyTitle: "No investment accounts yet",
         emptyDescription:
           "Create an account and record its first monthly close.",
@@ -127,11 +145,28 @@ export const investmentBalancesMessages = defineMessageCatalog(
           "Control manual del valor, las aportaciones y el rendimiento al terminar cada mes.",
         consolidatedValue: "Valor consolidado",
         closeOf: "Cierre de {month}",
+        latestClose: "Cierre {month}",
+        startOfPeriod: "Inicio del periodo",
         lastCloseAria: "Resultado del último cierre",
         accumulatedPnl: "P&L acumulado",
         pendingClose: "Pendientes de cierre",
         disclaimer:
           "Los balances manuales se usan para el patrimonio. No añadas aquí una cuenta si ya está valorada mediante sus posiciones detalladas.",
+      },
+      chartModes: {
+        total: "Total",
+        accounts: "Por cuenta",
+        breakdown: "Capital vs. P&L",
+      },
+      metrics: {
+        periodContributions: "Aportado en periodo",
+        lastMonthFlow: "Último cierre {amount}",
+        periodPnl: "P&L del periodo",
+        allTimePnl: "Histórico {amount}",
+        latestReturn: "Rentabilidad último cierre",
+        closeStatus: "Estado de cierres",
+        upToDateSummary: "{current} de {total} al día",
+        averagePrefix: "Media",
       },
       actions: {
         newAccount: "Nueva cuenta",
@@ -145,6 +180,7 @@ export const investmentBalancesMessages = defineMessageCatalog(
       accounts: {
         eyebrow: "Cuentas monitorizadas",
         title: "Tus cuentas",
+        distributionAria: "Distribución del valor por cuenta",
         emptyTitle: "Aún no hay cuentas de inversión",
         emptyDescription:
           "Crea una cuenta y registra su primer cierre mensual.",

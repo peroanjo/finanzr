@@ -14,6 +14,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.api.context import workspace
+from apps.api.fx_exposure import fx_exposure_report
 from apps.api.permissions import forbidden_if_readonly
 from apps.api.projection import number
 from apps.api.request_data import decimal, payload
@@ -306,3 +307,9 @@ def fx_convert(request: Request) -> Response:
         )
     except CurrencyConversionError as exc:
         return Response({"error": str(exc)}, status=404)
+
+
+@api_view(["GET"])
+def fx_exposure(request: Request) -> Response:
+    """Return workspace portfolio value grouped by native currency."""
+    return Response(fx_exposure_report(workspace(request)))

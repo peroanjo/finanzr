@@ -436,3 +436,30 @@ onMounted(() => {
     <SettingsView v-if="settingsOpen" @close="settingsOpen = false" />
   </div>
 </template>
+
+<style scoped>
+/* Keep sidebar navigation labels on a single line while expanding/collapsing
+   and prevent horizontal overflow during the grid-template-columns transition. */
+@media (min-width: 721px) {
+  .app-sidebar,
+  .app-nav {
+    overflow-x: hidden;
+  }
+}
+
+.app-nav a,
+.app-nav-button,
+.logout-button {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.app-nav a > span,
+.app-nav-button > span,
+.logout-button > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

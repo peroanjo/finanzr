@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "../api/client";
 import AssetEditorDialog from "../components/AssetEditorDialog.vue";
-import type { AssetReturnMode } from "../components/AssetReturnToggle.vue";
 import CryptoPositionsPanel, {
   type CryptoPerformanceRange,
 } from "../components/crypto/CryptoPositionsPanel.vue";
@@ -12,16 +11,12 @@ import FundPerformanceChart from "../components/FundPerformanceChart.vue";
 import InvestmentAccountDialog from "../components/investments/InvestmentAccountDialog.vue";
 import InvestmentAccountBar from "../components/investments/InvestmentAccountBar.vue";
 import type { InvestmentAllocationItem } from "../components/investments/InvestmentAllocationStrip.vue";
-import InvestmentPerformanceShell, {
-  type InvestmentPerformanceModel,
-} from "../components/investments/InvestmentPerformanceShell.vue";
+import InvestmentHeroCard from "../components/investments/InvestmentHeroCard.vue";
 import InvestmentPerformanceDateFields from "../components/investments/InvestmentPerformanceDateFields.vue";
-import InvestmentOverview from "../components/investments/InvestmentOverview.vue";
 import type {
   InvestmentAccountBarLabels,
   InvestmentImportConfig,
 } from "../components/investments/InvestmentAccountBar.vue";
-import type { InvestmentOverviewLabels } from "../components/investments/InvestmentOverview.vue";
 import MovementDeleteDialog from "../components/MovementDeleteDialog.vue";
 import MovementEditorDialog from "../components/MovementEditorDialog.vue";
 import {
@@ -194,6 +189,8 @@ const selectedAccount = ref(
   new URLSearchParams(window.location.search).get("account") ?? "all",
 );
 const selectedInstrumentId = ref("");
+const activeTab = ref<"positions" | "movements">("positions");
+const hasTopbarTarget = ref(false);
 const range = ref<PerformanceRange>(cryptoPreferences.range);
 const chartRange = ref<PerformanceRange>("1y");
 const candleInterval = ref<CandleIntervalSelection>("auto");
@@ -206,7 +203,6 @@ const error = ref("");
 const performanceError = ref("");
 const chartError = ref("");
 const priceMessage = ref("");
-const assetReturnMode = ref<AssetReturnMode>("percent");
 const calendarDialog = ref<HTMLDialogElement>();
 const accountDialog = ref<InstanceType<typeof InvestmentAccountDialog>>();
 const assetEditor = ref<AssetEditorHandle>();
@@ -233,7 +229,6 @@ const chartDraftEnd = ref(chartCustomEnd.value);
 
 const {
   openPositions,
-  normalizedTopPositions,
   totalValue,
   totalCost,
   unrealizedPnl,
@@ -377,25 +372,6 @@ const displayedRange = computed(() => {
     t("crypto.ranges.period")
   );
 });
-const performancePanelModel = computed<
-  InvestmentPerformanceModel<PerformanceRange>
->(() => ({
-  accountLabel: selectedAccountLabel.value,
-  displayedRange: displayedRange.value,
-  range: range.value,
-  mode: mode.value,
-  ranges: ranges.value,
-  lastPerformance: lastPerformance.value,
-  totalValue: totalValue.value,
-  totalInvested: totalCost.value,
-  realizedPnl: realizedPnl.value,
-  periodLabel: periodLabel.value,
-  periodPnl: periodPnl.value,
-  periodPnlPercent: periodPnlPercent.value,
-  loading: performanceLoading.value,
-  error: performanceError.value,
-  formatters: { money, percentage, signedMoney },
-}));
 const chartRangeLabel = computed(() => {
   const points = chart.value?.data ?? [];
   if (points.length)
@@ -418,7 +394,8 @@ const allocationItems = computed<InvestmentAllocationItem[]>(() => {
   );
   const total = valued.reduce((sum, item) => sum + item.value, 0);
   if (!(total > 0)) return [];
-  const colors = ["#7967f2", "#55cbef", "#f7931a", "#b18cff", "#56d6a0"];
+  /* Subtle purple-led palette for Crypto */
+  const colors = ["#6c5ce7", "#3b679e", "#d68924", "#148a62", "#b96b54"];
   const items = valued.slice(0, 5).map(({ position, value }, index) => ({
     key: position.instrument_id,
     label: position.name,
@@ -435,7 +412,7 @@ const allocationItems = computed<InvestmentAllocationItem[]>(() => {
           label: t("crypto.positions.other"),
           value: other,
           share: other / total,
-          color: "#78909c",
+          color: "#7a8c84",
         },
       ]
     : items;
@@ -445,17 +422,12 @@ const allocationTotal = computed(() =>
 );
 const positionSortColumns = computed(() => [
   { key: "asset" as PositionSortKey, label: t("crypto.positions.asset") },
-  { key: "ticker" as PositionSortKey, label: t("crypto.positions.symbol") },
-  { key: "cost" as PositionSortKey, label: t("crypto.positions.contributed") },
   { key: "quantity" as PositionSortKey, label: t("crypto.positions.quantity") },
-  {
-    key: "averagePrice" as PositionSortKey,
-    label: t("crypto.positions.averagePrice"),
-  },
   {
     key: "currentPrice" as PositionSortKey,
     label: t("crypto.positions.currentPrice"),
   },
+  { key: "cost" as PositionSortKey, label: t("crypto.positions.contributed") },
   { key: "value" as PositionSortKey, label: t("crypto.positions.value") },
   { key: "pnl" as PositionSortKey, label: t("crypto.positions.pnl") },
   { key: "return" as PositionSortKey, label: t("crypto.positions.return") },
@@ -474,39 +446,6 @@ const accountBarLabels = computed<InvestmentAccountBarLabels>(() => ({
   importStatement: t("crypto.accounts.importStatement"),
   manage: t("crypto.accounts.manage"),
   add: t("crypto.accounts.add"),
-}));
-const overviewLabels = computed<InvestmentOverviewLabels>(() => ({
-  assets: {
-    section: t("crypto.assets.section"),
-    title: t("crypto.assets.title"),
-    asset: t("crypto.assets.asset"),
-    portfolioValue: t("crypto.assets.portfolioValue"),
-    contributed: t("crypto.assets.contributed"),
-    currentPrice: t("crypto.assets.currentPrice"),
-    averagePrice: t("crypto.assets.averagePrice"),
-    value: t("crypto.assets.value"),
-    return: t("crypto.assets.return"),
-    pnl: t("crypto.positions.pnl"),
-    pending: t("crypto.positions.pending"),
-    emptyTitle: t("crypto.assets.noOpenPositions"),
-    emptyDescription: t("crypto.assets.noOpenPositionsHint"),
-  },
-  kpis: {
-    section: t("crypto.kpis.section"),
-    title: t("crypto.kpis.title"),
-    portfolioValue: t("crypto.kpis.portfolioValue"),
-    openAsset: t("crypto.kpis.openAsset"),
-    openAssets: t("crypto.kpis.openAssets"),
-    unrealizedPnl: t("crypto.kpis.unrealizedPnl"),
-    versusCost: t("crypto.kpis.versusCost"),
-    realizedPnl: t("crypto.kpis.realizedPnl"),
-    recordedSales: t("crypto.kpis.recordedSales"),
-    totalPnl: t("crypto.kpis.totalPnl"),
-    realizedAndOpen: t("crypto.kpis.realizedPlusOpen"),
-    marketData: t("crypto.kpis.marketData"),
-    updating: t("crypto.kpis.updating"),
-    update: t("crypto.kpis.update"),
-  },
 }));
 const importConfig = computed<InvestmentImportConfig | null>(() =>
   selectedImporter.value
@@ -853,7 +792,7 @@ async function refreshPrices() {
           },
         )
       : t("crypto.prices.updated");
-    await loadDashboard();
+    await loadDashboard(false);
   } catch (reason) {
     priceMessage.value =
       reason instanceof Error
@@ -874,6 +813,10 @@ async function handleAssetSaved(asset: EditableAsset) {
 }
 
 function loadView() {
+  hasTopbarTarget.value = Boolean(
+    typeof document !== "undefined" &&
+    document.getElementById("app-topbar-page-actions"),
+  );
   void loadImporterCatalog();
   void loadDashboard();
 }
@@ -881,19 +824,19 @@ onMounted(loadView);
 </script>
 
 <template>
-  <section class="crypto-page" aria-live="polite">
+  <section class="inv-shell inv-shell--crypto" aria-live="polite">
     <div
       v-if="loading"
-      class="crypto-loading"
+      class="inv-loading"
       :aria-label="t('crypto.loadingAria')"
     >
-      <div />
-      <div />
-      <div />
+      <div class="inv-skeleton inv-skeleton-bar" />
+      <div class="inv-skeleton inv-skeleton-hero" />
+      <div class="inv-skeleton inv-skeleton-ledger" />
     </div>
 
-    <div v-else-if="error" class="overview-error" role="alert">
-      <span aria-hidden="true">!</span>
+    <div v-else-if="error" class="inv-error overview-error" role="alert">
+      <span class="inv-error-mark" aria-hidden="true">!</span>
       <div>
         <strong>{{ t("crypto.errors.loadTitle") }}</strong>
         <p>{{ error }}</p>
@@ -904,6 +847,16 @@ onMounted(loadView);
     </div>
 
     <template v-else>
+      <Teleport v-if="hasTopbarTarget" to="#app-topbar-page-actions">
+        <button
+          class="inv-topbar-action inv-topbar-action--crypto"
+          type="button"
+          @click="openNewMovement"
+        >
+          + {{ t("crypto.movements.add") }}
+        </button>
+      </Teleport>
+
       <InvestmentAccountBar
         :accounts="accounts"
         :selected-account="selectedAccount"
@@ -920,83 +873,158 @@ onMounted(loadView);
         @imported="loadDashboard"
         @retry-importers="loadImporterCatalog"
       />
-      <InvestmentOverview
-        :top-positions="normalizedTopPositions"
+
+      <InvestmentHeroCard
+        variant="crypto"
+        :account-label="selectedAccountLabel"
         :open-positions-count="openPositions.length"
         :total-value="totalValue"
+        :total-invested="totalCost"
         :unrealized-pnl="unrealizedPnl"
         :open-return="openReturn"
         :realized-pnl="realizedPnl"
         :total-pnl="totalPnl"
+        :period-pnl="periodPnl"
+        :period-pnl-percent="periodPnlPercent"
+        :period-label="periodLabel"
+        :displayed-range="displayedRange"
         :latest-update="latestUpdate"
         :price-message="priceMessage"
         :refreshing-prices="refreshingPrices"
-        :currency-label="reportingCurrency"
-        :asset-return-mode="assetReturnMode"
-        :labels="overviewLabels"
+        :mode="mode"
+        :range="range"
+        :ranges="ranges"
+        :has-history="performancePoints.length >= 2"
+        :performance-loading="performanceLoading"
+        :performance-error="performanceError"
         :format-money="money"
         :format-percentage="percentage"
         :format-signed-money="signedMoney"
-        @update:asset-return-mode="assetReturnMode = $event"
-        @refresh="refreshPrices"
-      />
-
-      <InvestmentPerformanceShell
-        variant="crypto"
-        :model="performancePanelModel"
-        :has-history="performancePoints.length >= 2"
         @update:mode="selectPerformanceMode"
         @select-range="selectRange"
         @retry="loadPerformance()"
+        @refresh="refreshPrices"
       >
-        <FundPerformanceChart :points="performancePoints" :mode="mode" />
-      </InvestmentPerformanceShell>
+        <template #chart>
+          <FundPerformanceChart :points="performancePoints" :mode="mode" />
+        </template>
+      </InvestmentHeroCard>
 
-      <CryptoPositionsPanel
-        :positions="positions"
-        :priced-positions="pricedPositions"
-        :selected-account-label="selectedAccountLabel"
-        :base-currency="reportingCurrency"
-        :allocation-items="allocationItems"
-        :allocation-total="allocationTotal"
-        :sorted-positions="sortedPositions"
-        :position-sort-columns="positionSortColumns"
-        :position-sort-key="positionSortKey"
-        :position-sort-direction="positionSortDirection"
-        :selected-instrument-id="selectedInstrumentId"
-        :selected-chart-orders="selectedChartOrders"
-        :average-price="averagePrice"
-        :chart-points="chartPoints"
-        :chart-loading="chartLoading"
-        :chart-error="chartError"
-        :chart-range-label="chartRangeLabel"
-        :ranges="ranges"
-        :chart-range="chartRange"
-        :candle-interval="candleInterval"
-        :candle-intervals="candleIntervals"
-        :format-money="money"
-        :format-percentage="percentage"
-        :format-quantity="(value) => n(value, 'quantity')"
-        :format-signed-money="signedMoney"
-        :position-identity="positionIdentity"
-        :asset-ticker="assetTicker"
-        :market-value-segment-aria="segmentAria"
-        :position-aria-sort="ariaSort"
-        :position-sort-aria="sortAria"
-        :detail-id="detailId"
-        @toggle-position="togglePosition"
-        @select-chart-range="selectChartRange"
-        @select-candle-interval="selectCandleInterval"
-        @retry-chart="loadChart"
-        @edit-position="
-          (position) =>
-            assetEditor?.openEdit(
-              instrumentById(instruments, position.instrument_id),
-            )
-        "
-        @add-asset="assetEditor?.openCreate()"
-        @sort="sortPositions"
-      />
+      <!-- Zone 2: Unified Tabbed Workspace (Positions | Transactions) -->
+      <section class="inv-workspace">
+        <header class="inv-tabs-bar">
+          <div
+            class="inv-tabs-list"
+            role="tablist"
+            :aria-label="t('shared.investmentNext.tabs.aria')"
+          >
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              :class="{ active: activeTab === 'positions' }"
+              :aria-selected="activeTab === 'positions'"
+              @click="activeTab = 'positions'"
+            >
+              <span>{{ t("shared.investmentNext.tabs.positions") }}</span>
+              <span class="inv-tab-count">{{ openPositions.length }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="inv-tab-btn"
+              :class="{ active: activeTab === 'movements' }"
+              :aria-selected="activeTab === 'movements'"
+              @click="activeTab = 'movements'"
+            >
+              <span>{{ t("shared.investmentNext.tabs.movements") }}</span>
+              <span class="inv-tab-count">{{ orders.length }}</span>
+            </button>
+          </div>
+
+          <div class="inv-tabs-actions">
+            <button
+              type="button"
+              class="inv-secondary-btn"
+              :aria-label="t('crypto.assets.add')"
+              @click="assetEditor?.openCreate()"
+            >
+              + {{ t("crypto.assets.add") }}
+            </button>
+          </div>
+        </header>
+
+        <div class="inv-tab-body">
+          <div v-show="activeTab === 'positions'" role="tabpanel">
+            <CryptoPositionsPanel
+              embedded
+              :positions="positions"
+              :priced-positions="pricedPositions"
+              :selected-account-label="selectedAccountLabel"
+              :base-currency="reportingCurrency"
+              :allocation-items="allocationItems"
+              :allocation-total="allocationTotal"
+              :sorted-positions="sortedPositions"
+              :position-sort-columns="positionSortColumns"
+              :position-sort-key="positionSortKey"
+              :position-sort-direction="positionSortDirection"
+              :selected-instrument-id="selectedInstrumentId"
+              :selected-chart-orders="selectedChartOrders"
+              :average-price="averagePrice"
+              :chart-points="chartPoints"
+              :chart-loading="chartLoading"
+              :chart-error="chartError"
+              :chart-range-label="chartRangeLabel"
+              :ranges="ranges"
+              :chart-range="chartRange"
+              :candle-interval="candleInterval"
+              :candle-intervals="candleIntervals"
+              :format-money="money"
+              :format-percentage="percentage"
+              :format-quantity="(value) => n(value, 'quantity')"
+              :format-signed-money="signedMoney"
+              :position-identity="positionIdentity"
+              :asset-ticker="assetTicker"
+              :market-value-segment-aria="segmentAria"
+              :position-aria-sort="ariaSort"
+              :position-sort-aria="sortAria"
+              :detail-id="detailId"
+              @toggle-position="togglePosition"
+              @select-chart-range="selectChartRange"
+              @select-candle-interval="selectCandleInterval"
+              @retry-chart="loadChart"
+              @edit-position="
+                (position) =>
+                  assetEditor?.openEdit(
+                    instrumentById(instruments, position.instrument_id),
+                  )
+              "
+              @add-asset="assetEditor?.openCreate()"
+              @sort="sortPositions"
+            />
+          </div>
+
+          <div v-show="activeTab === 'movements'" role="tabpanel">
+            <CryptoMovementsPanel
+              embedded
+              ref="movementPanel"
+              :orders="orders"
+              :instruments="instruments"
+              :selected-account-label="selectedAccountLabel"
+              :base-currency="reportingCurrency"
+              :format-money="money"
+              :format-quantity="(value) => n(value, 'quantity')"
+              :display-date="displayDate"
+              :base-price="basePrice"
+              :base-amount="baseAmount"
+              :base-fee="baseFee"
+              @add="openNewMovement"
+              @edit="openEditMovement"
+              @delete="askDeleteMovement"
+            />
+          </div>
+        </div>
+      </section>
 
       <MovementEditorDialog
         ref="movementEditor"
@@ -1020,24 +1048,20 @@ onMounted(loadView);
 
       <dialog
         ref="calendarDialog"
-        class="calendar-dialog"
+        class="inv-dialog calendar-dialog"
         aria-labelledby="calendar-dialog-title"
       >
         <form @submit.prevent="applyCustomRange">
           <header>
-            <div>
-              <p class="section-label">
-                {{ t("crypto.calendar.customPeriod") }}
-              </p>
-              <h2 id="calendar-dialog-title">
-                {{ t("crypto.calendar.selectDates") }}
-              </h2>
-            </div>
+            <p>{{ t("crypto.calendar.customPeriod") }}</p>
+            <h2 id="calendar-dialog-title">
+              {{ t("crypto.calendar.selectDates") }}
+            </h2>
           </header>
           <InvestmentPerformanceDateFields
             v-model:start="draftStart"
             v-model:end="draftEnd"
-            class="calendar-fields"
+            class="inv-dialog-fields inv-dialog-fields--dates calendar-fields"
             :from-label="t('crypto.calendar.from')"
             :to-label="t('crypto.calendar.to')"
             show-separator
@@ -1055,42 +1079,44 @@ onMounted(loadView);
 
       <dialog
         ref="chartCalendarDialog"
-        class="calendar-dialog"
+        class="inv-dialog calendar-dialog"
         aria-labelledby="chart-calendar-dialog-title"
       >
         <form @submit.prevent="applyChartCustomRange">
           <header>
-            <div>
-              <p class="section-label">
-                {{ t("crypto.calendar.customPeriod") }}
-              </p>
-              <h2 id="chart-calendar-dialog-title">
-                {{ t("crypto.calendar.selectDates") }}
-              </h2>
-            </div>
+            <p>{{ t("crypto.calendar.customPeriod") }}</p>
+            <h2 id="chart-calendar-dialog-title">
+              {{ t("crypto.calendar.selectDates") }}
+            </h2>
           </header>
-          <div class="calendar-fields">
-            <label
-              ><span>{{ t("crypto.calendar.from") }}</span
-              ><input
+          <div
+            class="inv-dialog-fields inv-dialog-fields--dates calendar-fields"
+          >
+            <label>
+              <span>{{ t("crypto.calendar.from") }}</span>
+              <input
                 v-model="chartDraftStart"
                 type="date"
                 :max="chartDraftEnd"
-                required /></label
-            ><span aria-hidden="true">→</span
-            ><label
-              ><span>{{ t("crypto.calendar.to") }}</span
-              ><input
+                required
+              />
+            </label>
+            <span aria-hidden="true">→</span>
+            <label>
+              <span>{{ t("crypto.calendar.to") }}</span>
+              <input
                 v-model="chartDraftEnd"
                 type="date"
                 :min="chartDraftStart"
                 required
-            /></label>
+              />
+            </label>
           </div>
           <footer class="calendar-dialog-actions">
             <button type="button" @click="closeChartCalendar">
-              {{ t("crypto.actions.cancel") }}</button
-            ><button
+              {{ t("crypto.actions.cancel") }}
+            </button>
+            <button
               class="primary"
               type="submit"
               :disabled="!chartCustomRangeValid"
@@ -1101,6 +1127,7 @@ onMounted(loadView);
         </form>
       </dialog>
     </template>
+
     <InvestmentAccountDialog
       ref="accountDialog"
       kind="crypto"
@@ -1111,188 +1138,7 @@ onMounted(loadView);
       @account-changed="applyAccountMutation"
       @retry-importers="loadImporterCatalog"
     />
-    <CryptoMovementsPanel
-      v-show="!loading && !error"
-      ref="movementPanel"
-      :orders="orders"
-      :instruments="instruments"
-      :selected-account-label="selectedAccountLabel"
-      :base-currency="reportingCurrency"
-      :format-money="money"
-      :format-quantity="(value) => n(value, 'quantity')"
-      :display-date="displayDate"
-      :base-price="basePrice"
-      :base-amount="baseAmount"
-      :base-fee="baseFee"
-      @add="openNewMovement"
-      @edit="openEditMovement"
-      @delete="askDeleteMovement"
-    />
   </section>
 </template>
 
-<style scoped>
-.crypto-page {
-  --crypto-accent-deep: #5543c7;
-  --crypto-signal: #55cbef;
-  --crypto-amber: #f7931a;
-  --fz-accent: var(--crypto-accent);
-  --fz-accent-soft: color-mix(
-    in srgb,
-    var(--crypto-accent) 12%,
-    var(--fz-surface)
-  );
-  width: min(100%, 1440px);
-  margin: 0 auto;
-  padding: 8px 48px 56px;
-}
-.calendar-fields :deep(input) {
-  padding: 8px 28px 8px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 11px;
-  font-weight: 720;
-}
-.calendar-dialog {
-  width: min(520px, calc(100vw - 32px));
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
-  background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.34);
-}
-.calendar-dialog::backdrop {
-  background: rgba(6, 11, 8, 0.68);
-  backdrop-filter: blur(5px);
-}
-.calendar-dialog form {
-  padding: 23px;
-}
-.calendar-dialog header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-}
-.calendar-dialog h2 {
-  font-size: 18px;
-}
-.calendar-fields {
-  margin-top: 23px;
-  padding: 18px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.calendar-fields :deep(label) {
-  display: grid;
-  gap: 7px;
-}
-.calendar-fields :deep(label span) {
-  color: var(--fz-muted);
-  font-size: 9px;
-  font-weight: 690;
-}
-.calendar-fields > :deep(span) {
-  padding-bottom: 9px;
-  color: var(--fz-muted);
-}
-.calendar-fields :deep(input) {
-  width: 100%;
-  min-width: 0;
-  padding-right: 10px;
-}
-.calendar-dialog-actions {
-  margin-top: 20px;
-  display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-}
-.calendar-dialog-actions button {
-  padding: 9px 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 710;
-  cursor: pointer;
-}
-.calendar-dialog-actions .primary {
-  border-color: var(--fz-accent);
-  background: var(--fz-accent);
-  color: #f4fff9;
-}
-.calendar-dialog-actions button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-.crypto-loading {
-  display: grid;
-  grid-template-columns: 1.35fr 0.72fr;
-  gap: 20px;
-}
-.crypto-loading div {
-  min-height: 330px;
-  border-radius: 22px;
-  background: linear-gradient(
-    90deg,
-    var(--fz-surface-soft),
-    var(--fz-surface),
-    var(--fz-surface-soft)
-  );
-  background-size: 220% 100%;
-  animation: skeleton 1.4s ease-in-out infinite;
-}
-.crypto-loading div:last-child {
-  min-height: 430px;
-  grid-column: 1 / -1;
-}
-
-@media (max-width: 720px) {
-  .crypto-page {
-    padding: 4px 18px 32px;
-  }
-  .calendar-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .calendar-fields > :deep(span) {
-    display: none;
-  }
-  .crypto-loading {
-    grid-template-columns: 1fr;
-  }
-  .crypto-loading div:last-child {
-    grid-column: auto;
-  }
-}
-
-/* Type hierarchy shared with Stocks and Funds. */
-.section-label {
-  font-size: 10px;
-}
-.calendar-fields :deep(label span) {
-  font-size: 11px;
-}
-.calendar-dialog-actions button {
-  font-size: 12px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .crypto-page *,
-  .crypto-page *::before,
-  .crypto-page *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-  }
-}
-</style>
+<style src="../components/investments/investmentsNext.css"></style>

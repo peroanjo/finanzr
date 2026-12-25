@@ -1,0 +1,887 @@
+/* Dedicated editorial fintech stylesheet for the redesigned Portfolio view.
+   Shares exact surface, border, typography, and spacing tokens with Overview and Accounts. */
+
+.pf-shell {
+  width: min(100%, 1440px);
+  margin: 0 auto;
+  padding: 6px 48px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Teleported Topbar Action */
+.pf-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pf-topbar-actions button {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--fz-accent);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+
+.app-shell[data-theme="dark"] .pf-topbar-actions button {
+  color: #0d1511;
+}
+
+.pf-topbar-actions button:hover {
+  background: color-mix(in srgb, var(--fz-accent) 88%, var(--fz-ink));
+}
+
+/* Loading & Error States */
+.pf-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.pf-skeleton {
+  border-radius: 16px;
+  border: 1px solid var(--fz-line);
+  background: linear-gradient(
+    90deg,
+    var(--fz-surface) 0%,
+    var(--fz-surface-soft) 50%,
+    var(--fz-surface) 100%
+  );
+  background-size: 200% 100%;
+  animation: pf-shimmer 1.6s ease-in-out infinite;
+}
+
+.pf-skeleton-hero {
+  height: 410px;
+}
+
+.pf-skeleton-table {
+  height: 360px;
+}
+
+@keyframes pf-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.pf-error {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  border: 1px solid color-mix(in srgb, var(--fz-negative) 32%, var(--fz-line));
+  border-radius: 14px;
+  background: var(--fz-surface);
+}
+
+.pf-error-mark {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fz-negative) 12%, transparent);
+  color: var(--fz-negative);
+  font-weight: 700;
+}
+
+.pf-error strong {
+  display: block;
+  font-size: 14px;
+  color: var(--fz-ink);
+}
+
+.pf-error p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--fz-muted);
+}
+
+.pf-error button {
+  margin-left: auto;
+  padding: 9px 16px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Global Filter Toolbar (clean, borderless editorial row) */
+.pf-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pf-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pf-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 220px;
+  max-width: 280px;
+  min-width: 170px;
+}
+
+.pf-search svg {
+  position: absolute;
+  left: 11px;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--fz-muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.pf-search input {
+  width: 100%;
+  height: 34px;
+  padding: 0 12px 0 32px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 12.5px;
+}
+
+.pf-search input::placeholder {
+  color: var(--fz-muted);
+}
+
+.pf-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 9px 0 10px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  font-size: 12px;
+}
+
+.pf-select-wrap.is-active {
+  border-color: color-mix(in srgb, var(--fz-accent) 45%, var(--fz-line));
+  background: color-mix(in srgb, var(--fz-accent) 7%, var(--fz-surface));
+}
+
+.pf-select-wrap span {
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pf-select-wrap select {
+  border: 0;
+  background: transparent;
+  color: var(--fz-ink);
+  font-size: 12px;
+  font-weight: 600;
+  padding-right: 4px;
+  cursor: pointer;
+  max-width: 140px;
+}
+
+.pf-select-wrap select:focus {
+  outline: none;
+}
+
+.pf-clear-btn {
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pf-clear-btn:hover {
+  border-color: color-mix(in srgb, var(--fz-ink) 26%, var(--fz-line));
+}
+
+/* Zone 1: Portfolio Hero Card */
+.pf-hero {
+  border: 1px solid var(--fz-line);
+  border-radius: 16px;
+  background: var(--fz-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.03);
+  overflow: hidden;
+}
+
+.pf-hero-top {
+  padding: 26px 28px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.pf-hero-statement {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pf-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pf-hero-eyebrow h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fz-muted);
+  letter-spacing: -0.01em;
+}
+
+.pf-scope-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-scope-pill.is-filtered {
+  background: color-mix(in srgb, var(--fz-accent) 14%, transparent);
+  color: var(--fz-accent);
+}
+
+.pf-total {
+  margin: 0;
+  font-size: clamp(34px, 4vw, 52px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-total-frac {
+  font-size: 0.56em;
+  font-weight: 500;
+  color: var(--fz-muted);
+  letter-spacing: -0.02em;
+}
+
+.pf-lens-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--fz-line);
+  border-radius: 10px;
+  background: var(--fz-surface-soft);
+  flex-wrap: wrap;
+}
+
+.pf-lens-group button {
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fz-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.pf-lens-group button:hover:not(.active) {
+  color: var(--fz-ink);
+}
+
+.pf-lens-group button.active {
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.08);
+}
+
+.pf-hero-stage {
+  padding: 10px 28px 24px;
+}
+
+/* Integrated 4-Column Concentration & Diversification Rail */
+.pf-metrics-rail {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--fz-line);
+  background: color-mix(in srgb, var(--fz-surface-soft) 32%, var(--fz-surface));
+}
+
+.pf-metric-cell {
+  padding: 18px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-right: 1px solid var(--fz-line);
+  min-width: 0;
+}
+
+.pf-metric-cell:last-child {
+  border-right: 0;
+}
+
+.pf-metric-cell dt {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.pf-metric-value {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-metric-sub {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--fz-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Zone 2: Consolidated Positions Ledger */
+.pf-panel {
+  border: 1px solid var(--fz-line);
+  border-radius: 16px;
+  background: var(--fz-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 18, 0.03);
+  padding: 24px 26px;
+  min-width: 0;
+}
+
+.pf-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.pf-panel-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pf-panel-title h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--fz-ink);
+}
+
+.pf-count-badge {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.pf-panel-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pf-weight-note {
+  font-size: 11.5px;
+  color: var(--fz-muted);
+}
+
+.pf-table {
+  display: flex;
+  flex-direction: column;
+}
+
+.pf-table-head {
+  display: grid;
+  grid-template-columns: minmax(210px, 2.2fr) minmax(130px, 1.2fr) minmax(
+      140px,
+      1.3fr
+    ) minmax(110px, 1fr) minmax(110px, 0.9fr) 92px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 10px;
+  border-bottom: 1px solid var(--fz-line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.pf-table-head .is-right {
+  text-align: right;
+}
+
+.pf-position-row {
+  display: grid;
+  grid-template-columns: minmax(210px, 2.2fr) minmax(130px, 1.2fr) minmax(
+      140px,
+      1.3fr
+    ) minmax(110px, 1fr) minmax(110px, 0.9fr) 92px;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--fz-line) 72%, transparent);
+  border-radius: 10px;
+  transition: background 0.14s ease;
+}
+
+.pf-position-row:last-child {
+  border-bottom: 0;
+}
+
+.pf-position-row:hover {
+  background: color-mix(in srgb, var(--fz-surface-soft) 58%, transparent);
+}
+
+.pf-asset-cell {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.pf-source-dot {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 auto;
+  border-radius: 3px;
+}
+
+.pf-source-dot.fund {
+  background: #2e8b8b;
+}
+.pf-source-dot.stock {
+  background: #c6822c;
+}
+.pf-source-dot.crypto {
+  background: #7a66b8;
+}
+.pf-source-dot.real_estate {
+  background: #b96b54;
+}
+.pf-source-dot.manual {
+  background: #687882;
+}
+
+.app-shell[data-theme="dark"] .pf-source-dot.fund {
+  background: #52bdbd;
+}
+.app-shell[data-theme="dark"] .pf-source-dot.stock {
+  background: #e5ad5e;
+}
+.app-shell[data-theme="dark"] .pf-source-dot.crypto {
+  background: #a793e5;
+}
+.app-shell[data-theme="dark"] .pf-source-dot.real_estate {
+  background: #e3947d;
+}
+.app-shell[data-theme="dark"] .pf-source-dot.manual {
+  background: #99a9b3;
+}
+
+.pf-cell-stack {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pf-cell-stack strong {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--fz-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-cell-stack small {
+  font-size: 11px;
+  color: var(--fz-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pf-cell-stack small.is-mono {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+.pf-value-cell {
+  text-align: right;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-weight-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+.pf-weight-cell strong {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fz-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.pf-weight-track {
+  width: 68px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fz-surface-soft);
+  overflow: hidden;
+}
+
+.pf-weight-track b {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--fz-accent);
+}
+
+.pf-action-cell {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pf-edit-btn {
+  height: 29px;
+  padding: 0 11px;
+  border: 1px solid var(--fz-line);
+  border-radius: 8px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pf-edit-btn:hover {
+  border-color: color-mix(in srgb, var(--fz-ink) 26%, var(--fz-line));
+  background: var(--fz-surface-soft);
+}
+
+.pf-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fz-muted);
+  text-decoration: none;
+  padding: 4px 7px;
+  border-radius: 7px;
+  transition:
+    color 0.14s ease,
+    background 0.14s ease;
+}
+
+.pf-source-link:hover {
+  color: var(--fz-ink);
+  background: var(--fz-surface-soft);
+}
+
+.pf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 36px 20px;
+}
+
+.pf-empty strong {
+  font-size: 14.5px;
+  color: var(--fz-ink);
+}
+
+.pf-empty p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fz-muted);
+}
+
+.pf-empty button {
+  margin-top: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Manual Position Dialog */
+.pf-dialog {
+  width: min(460px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--fz-line);
+  border-radius: 16px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 24px 64px rgba(10, 18, 14, 0.24);
+}
+
+.pf-dialog::backdrop {
+  background: rgba(12, 18, 15, 0.52);
+  backdrop-filter: blur(4px);
+}
+
+.pf-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px 26px;
+}
+
+.pf-dialog header p {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fz-muted);
+}
+
+.pf-dialog header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  color: var(--fz-ink);
+}
+
+.pf-dialog-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pf-dialog-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pf-dialog-fields label.wide {
+  grid-column: 1 / -1;
+}
+
+.pf-dialog-fields label span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.pf-dialog-fields input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 13px;
+}
+
+.pf-dialog-fields input:focus {
+  outline: 2px solid color-mix(in srgb, var(--fz-accent) 35%, transparent);
+  border-color: var(--fz-accent);
+}
+
+.pf-dialog-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--fz-negative) 12%, transparent);
+  color: var(--fz-negative);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pf-dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.pf-dialog footer i {
+  flex: 1;
+}
+
+.pf-dialog footer button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pf-dialog footer button.primary {
+  border-color: transparent;
+  background: var(--fz-accent);
+  color: #ffffff;
+}
+
+.app-shell[data-theme="dark"] .pf-dialog footer button.primary {
+  color: #0d1511;
+}
+
+.pf-dialog footer button.danger {
+  border-color: color-mix(in srgb, var(--fz-negative) 35%, var(--fz-line));
+  color: var(--fz-negative);
+}
+
+/* Responsive */
+@media (max-width: 1200px) {
+  .pf-shell {
+    padding-inline: 24px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .pf-metrics-rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pf-metric-cell:nth-child(2) {
+    border-right: 0;
+  }
+  .pf-metric-cell:nth-child(1),
+  .pf-metric-cell:nth-child(2) {
+    border-bottom: 1px solid var(--fz-line);
+  }
+  .pf-table-head,
+  .pf-position-row {
+    grid-template-columns: minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(
+        110px,
+        1.1fr
+      ) minmax(95px, 1fr) 82px;
+  }
+  .pf-table-head > :nth-child(5),
+  .pf-position-row > :nth-child(5) {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .pf-shell {
+    padding: 6px 16px 36px;
+    gap: 16px;
+  }
+  .pf-hero-top {
+    padding: 20px 18px 10px;
+  }
+  .pf-hero-stage {
+    padding: 8px 18px 20px;
+  }
+  .pf-metric-cell {
+    padding: 14px 16px;
+  }
+  .pf-panel {
+    padding: 20px 18px;
+  }
+  .pf-table-head {
+    display: none;
+  }
+  .pf-position-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+  }
+  .pf-position-row > :nth-child(2),
+  .pf-position-row > :nth-child(3) {
+    grid-column: 1;
+  }
+  .pf-position-row > :nth-child(4) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .pf-position-row > :nth-child(6) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 480px) {
+  .pf-metrics-rail,
+  .pf-dialog-fields {
+    grid-template-columns: 1fr;
+  }
+  .pf-metric-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--fz-line);
+  }
+  .pf-metric-cell:last-child {
+    border-bottom: 0;
+  }
+}

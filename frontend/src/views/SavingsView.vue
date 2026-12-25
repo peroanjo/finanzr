@@ -1,22 +1,30 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
+import AccountMonthlyBars, {
+  type AccountMonthlySeries,
+} from "../components/accounts/AccountMonthlyBars.vue";
+import AccountTrajectoryChart, {
+  type AccountCapitalBreakdown,
+  type AccountTrajectorySeries,
+} from "../components/accounts/AccountTrajectoryChart.vue";
+import {
+  formatMonthLong,
+  formatMonthShort,
+  splitCurrencyParts,
+} from "../components/overview/overviewPalette";
 import { useAccountWorkspaceTags } from "../composables/useAccountWorkspaceTags";
-import LineChart from "../components/LineChart.vue";
-import NavIcon from "../components/NavIcon.vue";
-import MonthlyVariationChart, {
-  type MonthlyVariationSeries,
-} from "../components/MonthlyVariationChart.vue";
-import type { SavingsAccount, SavingsSnapshot } from "../types/api";
-import { registerMessages } from "../i18n";
+import { registerMessages, reportingCurrency } from "../i18n";
 import { balanceChartMessages } from "../i18n/balanceChartMessages";
 import { savingsMessages } from "../i18n/savingsMessages";
+import type { SavingsAccount, SavingsSnapshot } from "../types/api";
 
 registerMessages(savingsMessages);
 registerMessages(balanceChartMessages);
 
 type Range = "6m" | "12m" | "24m" | "all";
+type ChartMode = "total" | "accounts" | "breakdown";
 
 const sortColumns = [
   { key: "name", label: "savings.accounts.columnAccount" },
@@ -29,14 +37,15 @@ type AccountSortKey = (typeof sortColumns)[number]["key"];
 
 const { t, n, d, locale } = useI18n();
 
-const colors = [
-  "var(--fz-source-savings)",
-  "var(--fz-source-manual-investments)",
-  "var(--fz-source-stocks)",
-  "var(--fz-source-crypto)",
-  "var(--fz-source-funds)",
-  "var(--fz-source-crowdfunding)",
+const palette = [
+  "var(--ba-c1)",
+  "var(--ba-c2)",
+  "var(--ba-c3)",
+  "var(--ba-c4)",
+  "var(--ba-c5)",
+  "var(--ba-c6)",
 ];
+
 const ranges = computed<Array<{ key: Range; label: string; months?: number }>>(
   () => [
     { key: "6m", label: t("savings.ranges.sixMonths"), months: 6 },
@@ -45,13 +54,18 @@ const ranges = computed<Array<{ key: Range; label: string; months?: number }>>(
     { key: "all", label: t("savings.ranges.all") },
   ],
 );
+
 const accounts = ref<SavingsAccount[]>([]);
 const workspaceTags = useAccountWorkspaceTags(accounts);
 const history = ref<SavingsSnapshot[]>([]);
 const loading = ref(true);
 const error = ref("");
 const range = ref<Range>("12m");
+const chartMode = ref<ChartMode>("total");
+const hoveredTrajectoryIndex = ref<number | null>(null);
+const hoveredAccountId = ref<string | null>(null);
 const selectedInterestMonth = ref<string | null>(null);
+const previewInterestIndex = ref<number | null>(null);
 const hiddenInterestAccounts = ref(new Set<string>());
 const historyAccount = ref("all");
 const accountSort = ref<{
@@ -59,6 +73,7 @@ const accountSort = ref<{
   direction: "ascending" | "descending";
 }>({ key: "name", direction: "ascending" });
 const expandedAccount = ref<string | null>(null);
+
 const accountDialog = ref<HTMLDialogElement>();
 const snapshotDialog = ref<HTMLDialogElement>();
 const accountMode = ref<"create" | "edit">("create");
@@ -70,6 +85,7 @@ const accountCurrency = ref("EUR");
 const accountBusy = ref(false);
 const accountError = ref("");
 const accountDeleteArmed = ref(false);
+
 const snapshotMode = ref<"create" | "edit">("create");
 const snapshotOriginal = ref<{ accountId: string; date: string } | null>(null);
 const snapshotAccountId = ref("");
@@ -84,6 +100,22 @@ const snapshotDeleteArmed = ref(false);
 const allMonths = computed(() =>
   [...new Set(history.value.map((item) => item.date.slice(0, 7)))].sort(),
 );
+
+const visibleMonths = computed(() => {
+  const months = ranges.value.find((item) => item.key === range.value)?.months;
+  const latest = allMonths.value.at(-1);
+  if (!months || !latest) return allMonths.value;
+  const [year, month] = latest.split("-").map(Number);
+  const cutoff = new Date(year, month - months, 1);
+  const cutoffMonth = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}`;
+  return allMonths.value.filter((value) => value >= cutoffMonth);
+});
+
+watch(visibleMonths, () => {
+  hoveredTrajectoryIndex.value = null;
+  previewInterestIndex.value = null;
+});
+
 const accountRows = computed(() =>
   accounts.value.map((account, index) => {
     const rows = history.value
@@ -91,11 +123,8 @@ const accountRows = computed(() =>
       .sort((a, b) => a.date.localeCompare(b.date));
     const latest = rows.at(-1) ?? null;
     const previous = rows.at(-2) ?? null;
-    const totalInterest = rows.reduce(
-      (total, item) => total + item.interest,
-      0,
-    );
-    const accountType = account.type.toLowerCase();
+    const totalInterest = rows.reduce((sum, item) => sum + item.interest, 0);
+    const kind = account.type.toLowerCase();
     const ownerTag = workspaceTags.value.get(account.workspace_id);
     const ownerName =
       account.workspace_name ||
@@ -105,10 +134,11 @@ const accountRows = computed(() =>
     return {
       account,
       ownerName,
-      color: colors[index % colors.length],
+      color: palette[index % palette.length],
       ownerTag,
       rows,
       latest,
+      hasPrevious: Boolean(latest && previous),
       balance: latest?.balance ?? 0,
       change: latest && previous ? latest.balance - previous.balance : 0,
       contribution: latest?.contribution ?? 0,
@@ -116,19 +146,19 @@ const accountRows = computed(() =>
       totalInterest,
       periodInterest: rows
         .filter((item) => visibleMonths.value.includes(item.date.slice(0, 7)))
-        .reduce((total, item) => total + item.interest, 0),
+        .reduce((sum, item) => sum + item.interest, 0),
       remunerated:
         totalInterest > 0 ||
-        (accountType.includes("remunerada") &&
-          !accountType.includes("no remunerada")) ||
-        (accountType.includes("interest") &&
-          !accountType.includes("non-interest")),
+        (kind.includes("remunerada") && !kind.includes("no remunerada")) ||
+        (kind.includes("interest") && !kind.includes("non-interest")),
     };
   }),
 );
+
 const accountCollator = computed(
   () => new Intl.Collator(locale.value, { numeric: true, sensitivity: "base" }),
 );
+
 const sortedAccountRows = computed(() => {
   const { key, direction } = accountSort.value;
   const compare = accountCollator.value.compare;
@@ -168,15 +198,37 @@ function sortAccounts(key: AccountSortKey) {
 }
 
 const totalBalance = computed(() =>
-  accountRows.value.reduce((total, item) => total + item.balance, 0),
+  accountRows.value.reduce((sum, item) => sum + item.balance, 0),
 );
+
+const distributionSegments = computed(() =>
+  totalBalance.value > 0
+    ? [...accountRows.value]
+        .filter((item) => item.balance > 0)
+        .sort((a, b) => b.balance - a.balance)
+        .map((item) => ({
+          id: item.account.id,
+          name: item.account.name,
+          color: item.color,
+          share: item.balance / totalBalance.value,
+        }))
+    : [],
+);
+
+function accountShare(balance: number) {
+  return totalBalance.value > 0 ? Math.max(balance, 0) / totalBalance.value : 0;
+}
+
 const totalInterest = computed(() =>
-  history.value.reduce((total, item) => total + item.interest, 0),
+  history.value.reduce((sum, item) => sum + item.interest, 0),
+);
+const remuneratedCount = computed(
+  () => accountRows.value.filter((item) => item.remunerated).length,
 );
 const remuneratedBalance = computed(() =>
   accountRows.value
     .filter((item) => item.remunerated)
-    .reduce((total, item) => total + item.balance, 0),
+    .reduce((sum, item) => sum + item.balance, 0),
 );
 const remuneratedShare = computed(() =>
   totalBalance.value ? remuneratedBalance.value / totalBalance.value : 0,
@@ -195,39 +247,122 @@ function accountTypeLabel(value: string) {
   };
   return labels[value] ?? value;
 }
-const visibleMonths = computed(() => {
-  const months = ranges.value.find((item) => item.key === range.value)?.months;
-  const latest = allMonths.value.at(-1);
-  if (!months || !latest) return allMonths.value;
-  const [year, month] = latest.split("-").map(Number);
-  const cutoff = new Date(year, month - months, 1);
-  const cutoffMonth = `${cutoff.getFullYear()}-${String(cutoff.getMonth() + 1).padStart(2, "0")}`;
-  return allMonths.value.filter((value) => value >= cutoffMonth);
-});
+
+function balanceAt(rows: SavingsSnapshot[], month: string) {
+  return (
+    [...rows].reverse().find((item) => item.date.slice(0, 7) <= month)
+      ?.balance ?? 0
+  );
+}
+
+function monthTotal(month: string) {
+  if (!month) return 0;
+  return accountRows.value.reduce(
+    (sum, row) => sum + balanceAt(row.rows, month),
+    0,
+  );
+}
+
+const monthlyTotals = computed(() => visibleMonths.value.map(monthTotal));
 const visibleInterest = computed(() =>
   history.value
     .filter((item) => visibleMonths.value.includes(item.date.slice(0, 7)))
-    .reduce((total, item) => total + item.interest, 0),
+    .reduce((sum, item) => sum + item.interest, 0),
 );
+const transitionInterest = computed(() => {
+  const monthsAfterStart = visibleMonths.value.slice(1);
+  return history.value
+    .filter((item) => monthsAfterStart.includes(item.date.slice(0, 7)))
+    .reduce((sum, item) => sum + item.interest, 0);
+});
+
 const activeRangeLabel = computed(
   () => ranges.value.find((item) => item.key === range.value)?.label ?? "",
 );
-const latestMonthTotal = computed(() =>
-  monthTotal(visibleMonths.value.at(-1) ?? ""),
+const startBalance = computed(() => monthlyTotals.value[0] ?? 0);
+const latestMonthTotal = computed(() => monthlyTotals.value.at(-1) ?? 0);
+const periodChange = computed(() =>
+  visibleMonths.value.length > 1
+    ? latestMonthTotal.value - startBalance.value
+    : 0,
 );
-const periodChange = computed(
-  () => latestMonthTotal.value - monthTotal(visibleMonths.value[0] ?? ""),
+const periodChangePercent = computed(() =>
+  visibleMonths.value.length > 1 && startBalance.value
+    ? periodChange.value / Math.abs(startBalance.value)
+    : null,
 );
-const periodChangePercent = computed(() => {
-  const start = monthTotal(visibleMonths.value[0] ?? "");
-  return start ? periodChange.value / Math.abs(start) : null;
-});
+const periodNetFlow = computed(() =>
+  visibleMonths.value.length > 1
+    ? periodChange.value - transitionInterest.value
+    : 0,
+);
+const monthlyPace = computed(() =>
+  visibleMonths.value.length > 1
+    ? periodChange.value / (visibleMonths.value.length - 1)
+    : 0,
+);
+const avgMonthlyInterest = computed(() =>
+  visibleMonths.value.length
+    ? visibleInterest.value / visibleMonths.value.length
+    : 0,
+);
+
 const periodDates = computed(() =>
   visibleMonths.value.length
-    ? `${monthLabel(visibleMonths.value[0])} – ${monthLabel(visibleMonths.value.at(-1)!)}`
+    ? `${formatMonthShort(visibleMonths.value[0], locale.value)} – ${formatMonthShort(visibleMonths.value.at(-1)!, locale.value)}`
     : "",
 );
-const balanceSeries = computed(() =>
+
+const displayedBalance = computed(() => {
+  const idx = hoveredTrajectoryIndex.value;
+  if (idx !== null && monthlyTotals.value[idx] !== undefined) {
+    return monthlyTotals.value[idx];
+  }
+  return totalBalance.value;
+});
+
+const displayedBalanceParts = computed(() =>
+  splitCurrencyParts(
+    displayedBalance.value,
+    locale.value,
+    reportingCurrency.value,
+  ),
+);
+
+const displayedDateLabel = computed(() => {
+  const idx = hoveredTrajectoryIndex.value;
+  if (idx !== null && visibleMonths.value[idx]) {
+    return formatMonthLong(visibleMonths.value[idx], locale.value);
+  }
+  const latest = visibleMonths.value.at(-1);
+  if (!latest) return "";
+  return t("savings.redesign.latestClose", {
+    month: formatMonthShort(latest, locale.value),
+  });
+});
+
+const displayedDelta = computed(() => {
+  const idx = hoveredTrajectoryIndex.value;
+  if (idx !== null && monthlyTotals.value[idx] !== undefined) {
+    if (idx === 0) return { amount: 0, percent: null, isStart: true };
+    const delta = monthlyTotals.value[idx] - startBalance.value;
+    const pct = startBalance.value
+      ? delta / Math.abs(startBalance.value)
+      : null;
+    return { amount: delta, percent: pct, isStart: false };
+  }
+  return {
+    amount: periodChange.value,
+    percent: periodChangePercent.value,
+    isStart: false,
+  };
+});
+
+const chartLabels = computed(() =>
+  visibleMonths.value.map((month) => formatMonthShort(month, locale.value)),
+);
+
+const balanceSeries = computed<AccountTrajectorySeries[]>(() =>
   accountRows.value.map((row) => ({
     key: row.account.id,
     label: row.account.name,
@@ -235,48 +370,94 @@ const balanceSeries = computed(() =>
     values: visibleMonths.value.map((month) => balanceAt(row.rows, month)),
   })),
 );
-const interestSeries = computed<MonthlyVariationSeries[]>(() =>
+
+function monthCumulativeInterest(month: string) {
+  if (!month) return 0;
+  return history.value
+    .filter((item) => item.date.slice(0, 7) <= month)
+    .reduce((sum, item) => sum + item.interest, 0);
+}
+
+const balanceBreakdown = computed<AccountCapitalBreakdown | null>(() => {
+  if (chartMode.value !== "breakdown") return null;
+  const gainValues = visibleMonths.value.map(monthCumulativeInterest);
+  const capitalValues = visibleMonths.value.map(
+    (month, index) => monthTotal(month) - gainValues[index],
+  );
+  return {
+    capitalLabel: t("shared.balanceChartMode.contributedCapital"),
+    capitalColor: "var(--ba-c2)",
+    capitalValues,
+    gainLabel: t("shared.balanceChartMode.accumulatedInterest"),
+    gainColor: "var(--fz-accent)",
+    lossColor: "var(--fz-negative)",
+    gainValues,
+  };
+});
+
+const interestSeries = computed<AccountMonthlySeries[]>(() =>
   accountRows.value
     .filter((row) => row.remunerated)
     .map((row) => ({
       key: row.account.id,
       label: row.account.name,
-      color: row.color.slice(4, -1),
+      color: row.color,
       values: visibleMonths.value.map((month) =>
         row.rows
           .filter((item) => item.date.startsWith(month))
-          .reduce((total, item) => total + item.interest, 0),
+          .reduce((sum, item) => sum + item.interest, 0),
       ),
     })),
 );
+
 const visibleInterestSeries = computed(() =>
   interestSeries.value.filter(
     ({ key }) => !hiddenInterestAccounts.value.has(key),
   ),
 );
+
 const monthlyInterest = computed(() =>
   visibleMonths.value.map((_, index) =>
     visibleInterestSeries.value.reduce(
-      (total, series) => total + series.values[index],
+      (sum, series) => sum + series.values[index],
       0,
     ),
   ),
 );
+
 const chartInterestTotal = computed(() =>
-  monthlyInterest.value.reduce((total, value) => total + value, 0),
+  monthlyInterest.value.reduce((sum, value) => sum + value, 0),
 );
+
 function toggleInterestAccount(id: string) {
-  const hidden = hiddenInterestAccounts.value;
-  if (hidden.has(id)) hidden.delete(id);
-  else hidden.add(id);
+  const next = new Set(hiddenInterestAccounts.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  hiddenInterestAccounts.value = next;
 }
+
 const selectedInterestIndex = computed(() => {
   const index = visibleMonths.value.findIndex(
     (month) => month === selectedInterestMonth.value,
   );
-  return index === -1 ? visibleMonths.value.length - 1 : index;
+  return index === -1 ? Math.max(0, visibleMonths.value.length - 1) : index;
 });
-const chartLabels = computed(() => visibleMonths.value.map(monthLabel));
+
+const activeInterestIndex = computed(() =>
+  previewInterestIndex.value !== null
+    ? previewInterestIndex.value
+    : selectedInterestIndex.value,
+);
+
+const activeInterestMonthLabel = computed(() => {
+  const month = visibleMonths.value[activeInterestIndex.value];
+  return month ? formatMonthLong(month, locale.value) : "";
+});
+
+const activeInterestMonthAmount = computed(
+  () => monthlyInterest.value[activeInterestIndex.value] ?? 0,
+);
+
 const displayedHistory = computed(() =>
   [...history.value]
     .filter(
@@ -289,31 +470,10 @@ const displayedHistory = computed(() =>
 
 const money = (value: number) => n(value, "currency");
 const percentage = (value: number) => n(value, "percent");
-
-function balanceAt(rows: SavingsSnapshot[], month: string) {
-  return (
-    [...rows].reverse().find((item) => item.date.slice(0, 7) <= month)
-      ?.balance ?? 0
-  );
-}
-
-function monthTotal(month: string) {
-  if (!month) return 0;
-  return accountRows.value.reduce(
-    (total, row) => total + balanceAt(row.rows, month),
-    0,
-  );
-}
-
-function monthLabel(month: string) {
-  const [year, value] = month.split("-").map(Number);
-  return new Intl.DateTimeFormat(locale.value, {
-    month: "short",
-    year: "2-digit",
-  })
-    .format(new Date(year, value - 1, 1))
-    .replace(".", "");
-}
+const signedMoney = (value: number) =>
+  `${value >= 0 ? "+" : "−"}${money(Math.abs(value))}`;
+const signedPercent = (value: number) =>
+  `${value >= 0 ? "+" : "−"}${percentage(Math.abs(value))}`;
 
 function displayDate(value: string) {
   const [year, month, day] = value.slice(0, 10).split("-");
@@ -328,10 +488,6 @@ function monthEndDate(monthValue: string) {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-function signedMoney(value: number) {
-  return `${value >= 0 ? "+" : "−"}${money(Math.abs(value))}`;
-}
-
 function accountNameFor(id: string) {
   return (
     accounts.value.find((item) => item.id === id)?.name ??
@@ -341,7 +497,8 @@ function accountNameFor(id: string) {
 
 function accountColor(id: string) {
   return (
-    accountRows.value.find((item) => item.account.id === id)?.color ?? colors[0]
+    accountRows.value.find((item) => item.account.id === id)?.color ??
+    palette[0]
   );
 }
 
@@ -539,27 +696,30 @@ onMounted(load);
 </script>
 
 <template>
-  <section class="savings-page balance-accounts-page dashboard-page">
-    <div
-      v-if="loading"
-      class="savings-loading"
-      :aria-label="t('savings.loading')"
-    >
-      <div />
-      <div />
-      <div />
+  <section class="ba-shell" aria-live="polite">
+    <div v-if="loading" class="ba-loading" :aria-label="t('savings.loading')">
+      <div class="ba-skeleton ba-skeleton-hero" />
+      <div class="ba-skeleton ba-skeleton-table" />
+      <div class="ba-skeleton-row">
+        <div class="ba-skeleton ba-skeleton-card" />
+        <div class="ba-skeleton ba-skeleton-card" />
+      </div>
     </div>
-    <article v-else-if="error" class="savings-error" role="alert">
-      <strong>{{ t("savings.errors.title") }}</strong>
-      <p>{{ error }}</p>
+
+    <article v-else-if="error" class="ba-error" role="alert">
+      <span class="ba-error-mark" aria-hidden="true">!</span>
+      <div>
+        <strong>{{ t("savings.errors.title") }}</strong>
+        <p>{{ error }}</p>
+      </div>
       <button type="button" @click="load">{{ t("common.retry") }}</button>
     </article>
 
     <template v-else>
       <Teleport to="#app-topbar-page-actions">
-        <div class="savings-topbar-actions">
+        <div class="ba-topbar-actions">
           <button type="button" @click="openAccountCreate">
-            ＋ {{ t("savings.actions.newAccount") }}
+            + {{ t("savings.actions.newAccount") }}
           </button>
           <button
             class="primary"
@@ -567,154 +727,310 @@ onMounted(load);
             :disabled="!accounts.length"
             @click="openSnapshotCreate()"
           >
-            ＋ {{ t("savings.redesign.recordBalance") }}
+            + {{ t("savings.redesign.recordBalance") }}
           </button>
         </div>
       </Teleport>
-      <div class="dashboard-lead">
-        <article class="liquidity-hero" aria-labelledby="savings-total-title">
-          <header>
-            <h2 id="savings-total-title">
-              {{ t("savings.redesign.recordedBalance") }}
-            </h2>
-            <div
-              class="range-control"
-              role="group"
-              :aria-label="t('overview.periodAria')"
-            >
-              <button
-                v-for="item in ranges"
-                :key="item.key"
-                type="button"
-                :class="{ active: range === item.key }"
-                :aria-pressed="range === item.key"
-                @click="range = item.key"
-              >
-                {{ item.label }}
-              </button>
-            </div>
-          </header>
-          <div class="cash-total">
-            <strong>{{ money(totalBalance) }}</strong>
-            <div class="savings-delta" :class="{ negative: periodChange < 0 }">
-              <template v-if="visibleMonths.length > 1">
-                <strong
-                  >{{ signedMoney(periodChange)
-                  }}<template v-if="periodChangePercent !== null">
-                    · {{ percentage(periodChangePercent) }}</template
-                  ></strong
-                >
-                <small>{{ periodDates }}</small>
-              </template>
-              <small v-else>{{ t("savings.redesign.needHistory") }}</small>
-            </div>
-          </div>
-          <div class="savings-trend dashboard-trend">
-            <LineChart
-              v-if="visibleMonths.length"
-              :labels="chartLabels"
-              :values="visibleMonths.map(monthTotal)"
-              :series="balanceSeries"
-              featured
-              :total-label="t('savings.redesign.recordedBalance')"
-              :aria-label="t('savings.charts.balanceTitle')"
-            />
-            <p v-else class="empty-chart">
-              {{ t("savings.redesign.noHistory") }}
-            </p>
-          </div>
-          <div class="liquidity-legend">
-            <span
-              ><i class="total-marker" />{{
-                t("savings.redesign.recordedBalance")
-              }}</span
-            >
-            <span v-for="item in accountRows" :key="item.account.id"
-              ><i :style="{ background: item.color }" />{{
-                item.account.name
-              }}</span
-            >
-          </div>
-        </article>
-        <section
-          class="savings-essentials"
-          :aria-label="t('overview.essentials')"
+
+      <!-- Top command bar -->
+      <div class="ba-toolbar">
+        <span class="ba-status-pill">
+          <i class="ba-status-dot" aria-hidden="true" />
+          {{
+            t("savings.redesign.statusSummary", {
+              count: accounts.length,
+              remunerated: remuneratedCount,
+            })
+          }}
+        </span>
+
+        <div
+          class="ba-period-group"
+          role="group"
+          :aria-label="t('overview.periodAria')"
         >
-          <dl class="insight-grid savings-kpis">
-            <div class="insight-card">
-              <dt>
-                <NavIcon name="wallet" class="insight-icon" />
-                <span>{{ t("savings.hero.interestBearingBalance") }}</span>
-              </dt>
-              <dd class="insight-value">{{ money(remuneratedBalance) }}</dd>
-              <dd class="insight-detail">
-                {{
-                  t("savings.hero.ofCash", {
-                    share: percentage(remuneratedShare),
-                  })
-                }}
-              </dd>
-            </div>
-            <div class="insight-card interest-insight">
-              <dt>
-                <NavIcon name="trend" class="insight-icon" />
-                <span>{{ t("savings.redesign.periodInterest") }}</span>
-              </dt>
-              <dd class="insight-value">{{ signedMoney(visibleInterest) }}</dd>
-              <dd class="insight-detail">
-                {{ periodDates || activeRangeLabel }} ·
-                {{
-                  t("savings.hero.sinceStart", { total: money(totalInterest) })
-                }}
-              </dd>
-            </div>
-            <div class="insight-card accounts-insight">
-              <dt>
-                <NavIcon name="building" class="insight-icon" />
-                <span>{{ t("savings.hero.activeAccounts") }}</span>
-              </dt>
-              <dd class="insight-value">{{ accounts.length }}</dd>
-              <dd class="insight-detail">
-                {{
-                  t("savings.hero.earningInterest", {
-                    count: accountRows.filter((item) => item.remunerated)
-                      .length,
-                  })
-                }}
-              </dd>
-            </div>
-          </dl>
-        </section>
+          <button
+            v-for="item in ranges"
+            :key="item.key"
+            type="button"
+            :class="{ active: range === item.key }"
+            :aria-pressed="range === item.key"
+            @click="range = item.key"
+          >
+            {{ item.label }}
+          </button>
+        </div>
       </div>
 
-      <div class="lower-grid">
-        <section
-          class="accounts-section"
-          aria-labelledby="savings-accounts-title"
-        >
-          <div class="accounts-heading">
-            <h2 id="savings-accounts-title">
-              {{ t("savings.redesign.yourAccounts") }}
-            </h2>
+      <!-- Zone 1: Editorial Cash Statement + Trajectory + 4-column Attribution Rail -->
+      <article class="ba-hero" aria-labelledby="savings-total-title">
+        <header class="ba-hero-top">
+          <div class="ba-hero-statement">
+            <div class="ba-hero-eyebrow">
+              <h2 id="savings-total-title">
+                {{ t("savings.redesign.recordedBalance") }}
+              </h2>
+              <span
+                v-if="displayedDateLabel"
+                class="ba-date-pill"
+                :class="{ 'is-scrubbing': hoveredTrajectoryIndex !== null }"
+              >
+                {{ displayedDateLabel }}
+              </span>
+            </div>
+
+            <p class="ba-total">
+              <span v-if="displayedBalanceParts.prefix">{{
+                displayedBalanceParts.prefix
+              }}</span
+              ><span>{{ displayedBalanceParts.integer }}</span
+              ><span
+                v-if="displayedBalanceParts.decimal"
+                class="ba-total-frac"
+                >{{ displayedBalanceParts.decimal }}</span
+              ><span
+                v-if="displayedBalanceParts.suffix"
+                class="ba-total-frac"
+                >{{ displayedBalanceParts.suffix }}</span
+              >
+            </p>
+
+            <div class="ba-delta-row">
+              <template v-if="visibleMonths.length > 1">
+                <template v-if="displayedDelta.isStart">
+                  <span class="ba-delta-badge is-neutral">
+                    {{ t("savings.redesign.startOfPeriod") }}
+                  </span>
+                </template>
+                <template v-else>
+                  <span
+                    class="ba-delta-badge"
+                    :class="{
+                      'is-negative': displayedDelta.amount < 0,
+                      'is-neutral': displayedDelta.amount === 0,
+                    }"
+                  >
+                    {{ signedMoney(displayedDelta.amount)
+                    }}<template v-if="displayedDelta.percent !== null">
+                      ({{ signedPercent(displayedDelta.percent) }})</template
+                    >
+                  </span>
+                  <span class="ba-delta-context">{{ periodDates }}</span>
+                </template>
+              </template>
+              <span v-else class="ba-delta-context">
+                {{ t("savings.redesign.needHistory") }}
+              </span>
+            </div>
           </div>
-          <div v-if="!accountRows.length" class="savings-panel empty-accounts">
-            <h3>{{ t("savings.redesign.noAccounts") }}</h3>
-            <p>{{ t("savings.redesign.createFirst") }}</p>
-            <button type="button" @click="openAccountCreate">
-              ＋ {{ t("savings.actions.newAccount") }}
+
+          <div
+            v-if="visibleMonths.length"
+            class="ba-mode-toggle"
+            role="group"
+            :aria-label="t('shared.balanceChartMode.aria')"
+          >
+            <button
+              type="button"
+              :class="{ active: chartMode === 'total' }"
+              :aria-pressed="chartMode === 'total'"
+              @click="chartMode = 'total'"
+            >
+              {{ t("savings.chartModes.total") }}
+            </button>
+            <button
+              type="button"
+              :class="{ active: chartMode === 'accounts' }"
+              :aria-pressed="chartMode === 'accounts'"
+              @click="chartMode = 'accounts'"
+            >
+              {{ t("savings.chartModes.accounts") }}
+            </button>
+            <button
+              type="button"
+              :class="{ active: chartMode === 'breakdown' }"
+              :aria-pressed="chartMode === 'breakdown'"
+              @click="chartMode = 'breakdown'"
+            >
+              {{ t("savings.chartModes.breakdown") }}
             </button>
           </div>
+        </header>
+
+        <div class="ba-hero-chart">
+          <AccountTrajectoryChart
+            v-if="visibleMonths.length"
+            :labels="chartLabels"
+            :values="monthlyTotals"
+            :series="balanceSeries"
+            :breakdown="balanceBreakdown"
+            :mode="chartMode"
+            :total-label="t('savings.redesign.recordedBalance')"
+            :chart-label="t('savings.charts.balanceTitle')"
+            @hover="hoveredTrajectoryIndex = $event"
+          />
+          <p v-else class="ba-empty-chart">
+            {{ t("savings.redesign.noHistory") }}
+          </p>
+
+          <ul
+            v-if="chartMode === 'accounts' && accountRows.length"
+            class="ba-chart-legend"
+          >
+            <li v-for="item in accountRows" :key="item.account.id">
+              <i :style="{ background: item.color }" aria-hidden="true" />
+              <span>{{ item.account.name }}</span>
+            </li>
+          </ul>
+          <ul
+            v-else-if="chartMode === 'breakdown' && balanceBreakdown"
+            class="ba-chart-legend"
+          >
+            <li>
+              <i
+                class="is-dashed"
+                :style="{ background: balanceBreakdown.capitalColor }"
+                aria-hidden="true"
+              />
+              <span>{{ balanceBreakdown.capitalLabel }}</span>
+            </li>
+            <li>
+              <i
+                :style="{ background: balanceBreakdown.gainColor }"
+                aria-hidden="true"
+              />
+              <span>{{ balanceBreakdown.gainLabel }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- Integrated 4-column Key Metrics Rail -->
+        <dl class="ba-metrics-rail" :aria-label="t('overview.essentials')">
+          <div class="ba-metric-cell">
+            <dt>{{ t("savings.hero.interestBearingBalance") }}</dt>
+            <dd class="ba-metric-value">{{ money(remuneratedBalance) }}</dd>
+            <dd class="ba-metric-sub">
+              {{
+                t("savings.hero.ofCash", {
+                  share: percentage(remuneratedShare),
+                })
+              }}
+            </dd>
+          </div>
+
+          <div class="ba-metric-cell">
+            <dt>{{ t("savings.metrics.netFlow") }}</dt>
+            <dd class="ba-metric-value">
+              {{ visibleMonths.length > 1 ? signedMoney(periodNetFlow) : "—" }}
+            </dd>
+            <dd class="ba-metric-sub">
+              {{ t("savings.metrics.netFlowHint") }}
+            </dd>
+          </div>
+
+          <div class="ba-metric-cell">
+            <dt>{{ t("savings.redesign.periodInterest") }}</dt>
+            <dd
+              class="ba-metric-value"
+              :class="{ positive: visibleInterest > 0 }"
+            >
+              {{ signedMoney(visibleInterest) }}
+            </dd>
+            <dd class="ba-metric-sub">
+              {{
+                t("savings.hero.sinceStart", { total: money(totalInterest) })
+              }}
+            </dd>
+          </div>
+
+          <div class="ba-metric-cell">
+            <dt>{{ t("savings.metrics.monthlyPace") }}</dt>
+            <dd
+              class="ba-metric-value"
+              :class="{
+                positive: visibleMonths.length > 1 && monthlyPace > 0,
+                negative: visibleMonths.length > 1 && monthlyPace < 0,
+              }"
+            >
+              {{ visibleMonths.length > 1 ? signedMoney(monthlyPace) : "—" }}
+            </dd>
+            <dd class="ba-metric-sub">
+              <template v-if="avgMonthlyInterest > 0">
+                {{
+                  t("savings.metrics.avgInterestPerMonth", {
+                    amount: money(avgMonthlyInterest),
+                  })
+                }}
+              </template>
+              <template v-else>
+                {{
+                  t("savings.hero.earningInterest", {
+                    count: remuneratedCount,
+                  })
+                }}
+              </template>
+            </dd>
+          </div>
+        </dl>
+      </article>
+
+      <!-- Zone 2: Accounts Ledger -->
+      <section aria-labelledby="savings-accounts-title">
+        <article v-if="!accountRows.length" class="ba-panel ba-empty-accounts">
+          <h2 id="savings-accounts-title" class="ba-sr-only">
+            {{ t("savings.redesign.yourAccounts") }}
+          </h2>
+          <h3>{{ t("savings.redesign.noAccounts") }}</h3>
+          <p>{{ t("savings.redesign.createFirst") }}</p>
+          <button type="button" @click="openAccountCreate">
+            + {{ t("savings.actions.newAccount") }}
+          </button>
+        </article>
+
+        <article v-else class="ba-panel">
+          <header class="ba-panel-header">
+            <div class="ba-panel-title">
+              <h2 id="savings-accounts-title">
+                {{ t("savings.redesign.yourAccounts") }}
+              </h2>
+              <span class="ba-count-badge">{{ accounts.length }}</span>
+            </div>
+          </header>
+
           <div
-            v-else
-            class="account-grid"
+            v-if="distributionSegments.length"
+            class="ba-dist-bar"
+            role="img"
+            :aria-label="t('savings.cashDistributionAria')"
+          >
+            <span
+              v-for="segment in distributionSegments"
+              :key="segment.id"
+              class="ba-dist-segment"
+              :class="{
+                'is-dimmed':
+                  hoveredAccountId !== null && hoveredAccountId !== segment.id,
+              }"
+              :style="{
+                flexGrow: segment.share,
+                background: segment.color,
+              }"
+              :title="`${segment.name} · ${percentage(segment.share)}`"
+              @mouseenter="hoveredAccountId = segment.id"
+              @mouseleave="hoveredAccountId = null"
+            />
+          </div>
+
+          <div
+            class="ba-table"
             role="table"
             aria-labelledby="savings-accounts-title"
           >
-            <div class="account-columns" role="row">
+            <div class="ba-table-head" role="row">
               <div
                 v-for="column in sortColumns"
                 :key="column.key"
-                :class="`account-column-${column.key}`"
+                :class="`ba-col-${column.key}`"
                 role="columnheader"
                 :aria-sort="
                   accountSort.key === column.key
@@ -735,20 +1051,31 @@ onMounted(load);
                   </span>
                 </button>
               </div>
-              <div class="account-column-actions" role="columnheader">
+              <div class="ba-col-actions" role="columnheader">
                 {{ t("savings.accounts.columnActions") }}
               </div>
             </div>
+
             <div
               v-for="item in sortedAccountRows"
               :key="item.account.id"
-              class="cash-account"
+              class="ba-account-group"
+              :class="{
+                'is-expanded': expandedAccount === item.account.id,
+                'is-active': hoveredAccountId === item.account.id,
+                'is-dimmed':
+                  hoveredAccountId !== null &&
+                  hoveredAccountId !== item.account.id,
+              }"
+              :style="{ '--account-accent': item.color }"
               role="rowgroup"
+              @mouseenter="hoveredAccountId = item.account.id"
+              @mouseleave="hoveredAccountId = null"
             >
-              <div class="account-row" role="row">
-                <div class="account-column-name" role="cell">
+              <div class="ba-account-row" role="row">
+                <div class="ba-col-name" role="cell">
                   <button
-                    class="account-identity"
+                    class="ba-account-trigger"
                     type="button"
                     :aria-expanded="expandedAccount === item.account.id"
                     :aria-controls="`account-detail-${item.account.id}`"
@@ -759,30 +1086,38 @@ onMounted(load);
                           : item.account.id
                     "
                   >
-                    <span class="account-expand" aria-hidden="true">{{
-                      expandedAccount === item.account.id ? "⌃" : "⌄"
-                    }}</span>
-                    <span
-                      ><strong>{{ item.account.name }}</strong
-                      ><small v-if="item.account.bank">{{
+                    <i class="ba-account-dot" aria-hidden="true" />
+                    <span class="ba-account-copy">
+                      <strong>{{ item.account.name }}</strong>
+                      <small v-if="item.account.bank">{{
                         item.account.bank
-                      }}</small></span
+                      }}</small>
+                    </span>
+                    <svg
+                      class="ba-chevron"
+                      viewBox="0 0 16 16"
+                      aria-hidden="true"
                     >
+                      <path d="M4.25 6.25L8 10l3.75-3.75" />
+                    </svg>
                   </button>
                 </div>
-                <div class="account-column-owner" role="cell">
+
+                <div class="ba-col-owner" role="cell">
                   <span
-                    class="account-tag account-owner"
+                    class="ba-tag ba-tag-owner"
                     :style="{ '--tag-accent': item.ownerTag?.color }"
                   >
                     {{ item.ownerName }}
                   </span>
                 </div>
-                <div class="account-column-interest" role="cell">
+
+                <div class="ba-col-status" role="cell">
                   <span
-                    class="account-tag"
-                    :class="{ 'account-interest-bearing': item.remunerated }"
+                    class="ba-tag"
+                    :class="{ 'is-positive': item.remunerated }"
                   >
+                    <i class="ba-tag-status-dot" aria-hidden="true" />
                     {{
                       t(
                         item.remunerated
@@ -792,19 +1127,37 @@ onMounted(load);
                     }}
                   </span>
                 </div>
-                <div class="account-balance account-column-balance" role="cell">
+
+                <div class="ba-col-balance ba-balance-cell" role="cell">
                   <strong>{{ item.latest ? money(item.balance) : "—" }}</strong>
+                  <span
+                    v-if="item.latest && totalBalance > 0"
+                    class="ba-balance-meta"
+                  >
+                    <span
+                      v-if="item.hasPrevious && item.change !== 0"
+                      class="ba-balance-delta"
+                      :class="{
+                        positive: item.change > 0,
+                        negative: item.change < 0,
+                      }"
+                    >
+                      {{ signedMoney(item.change) }}
+                    </span>
+                    <span>{{ percentage(accountShare(item.balance)) }}</span>
+                  </span>
                 </div>
-                <div class="account-actions account-column-actions" role="cell">
+
+                <div class="ba-col-actions ba-row-actions" role="cell">
                   <button
-                    class="update-balance"
+                    class="ba-row-action"
                     type="button"
                     @click="openSnapshotCreate(item.account.id)"
                   >
                     {{ t("savings.actions.updateBalance") }}
                   </button>
                   <button
-                    class="edit-account"
+                    class="ba-row-action ba-row-action-icon"
                     type="button"
                     :aria-label="
                       t('savings.actions.editNamed', {
@@ -817,21 +1170,24 @@ onMounted(load);
                   </button>
                 </div>
               </div>
+
               <div v-if="expandedAccount === item.account.id" role="row">
                 <div
                   :id="`account-detail-${item.account.id}`"
-                  class="account-detail"
+                  class="ba-detail-drawer"
                   role="cell"
                   :aria-colspan="sortColumns.length + 1"
                 >
-                  <dl class="account-facts">
+                  <dl class="ba-detail-facts">
                     <div v-if="item.account.type">
                       <dt>{{ t("common.type") }}</dt>
                       <dd>{{ accountTypeLabel(item.account.type) }}</dd>
                     </div>
                     <div>
                       <dt>{{ t("savings.redesign.periodInterest") }}</dt>
-                      <dd>{{ money(item.periodInterest) }}</dd>
+                      <dd :class="{ positive: item.periodInterest > 0 }">
+                        {{ money(item.periodInterest) }}
+                      </dd>
                     </div>
                     <div>
                       <dt>{{ t("savings.redesign.lastRecord") }}</dt>
@@ -844,25 +1200,28 @@ onMounted(load);
                       </dd>
                     </div>
                   </dl>
-                  <div class="account-detail-heading">
+
+                  <div class="ba-detail-chart-head">
                     <h3>{{ t("savings.charts.balanceTitle") }}</h3>
                     <span>{{ activeRangeLabel }}</span>
                   </div>
-                  <div class="account-detail-chart">
-                    <LineChart
-                      v-if="item.rows.length"
-                      :labels="chartLabels"
-                      :values="
-                        visibleMonths.map((month) =>
-                          balanceAt(item.rows, month),
-                        )
-                      "
-                      :total-label="item.account.name"
-                      :aria-label="t('savings.charts.balanceTitle')"
-                    />
-                    <p v-else>{{ t("savings.redesign.noHistory") }}</p>
-                  </div>
-                  <div class="account-detail-history">
+
+                  <AccountTrajectoryChart
+                    v-if="item.rows.length"
+                    compact
+                    mode="total"
+                    :labels="chartLabels"
+                    :values="
+                      visibleMonths.map((month) => balanceAt(item.rows, month))
+                    "
+                    :total-label="item.account.name"
+                    :chart-label="t('savings.charts.balanceTitle')"
+                  />
+                  <p v-else class="ba-empty-chart">
+                    {{ t("savings.redesign.noHistory") }}
+                  </p>
+
+                  <div v-if="item.rows.length" class="ba-detail-history">
                     <button
                       v-for="entry in [...item.rows].reverse()"
                       :key="entry.date"
@@ -870,51 +1229,83 @@ onMounted(load);
                       @click="openSnapshotEdit(entry)"
                     >
                       <span>{{ displayDate(entry.date) }}</span>
-                      <span
-                        >{{ t("savings.history.balance") }}
-                        <strong>{{ money(entry.balance) }}</strong></span
-                      >
-                      <span
-                        >{{ t("savings.redesign.contribution") }}
-                        <strong>{{ money(entry.contribution) }}</strong></span
-                      >
-                      <span
-                        >{{ t("savings.history.interest") }}
-                        <strong>{{ money(entry.interest) }}</strong></span
-                      >
+                      <span>
+                        {{ t("savings.history.balance") }}
+                        <strong>{{ money(entry.balance) }}</strong>
+                      </span>
+                      <span>
+                        {{ t("savings.redesign.contribution") }}
+                        <strong>{{ money(entry.contribution) }}</strong>
+                      </span>
+                      <span>
+                        {{ t("savings.history.interest") }}
+                        <strong>{{ money(entry.interest) }}</strong>
+                      </span>
                     </button>
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        </section>
+        </article>
+      </section>
 
+      <!-- Zone 3: Monthly Interest Bars + Chronological History Ledger -->
+      <div class="ba-lower-grid">
         <article
-          class="savings-panel interest-panel monthly-chart-surface"
+          class="ba-panel ba-bars-card"
           aria-labelledby="savings-interest-title"
         >
-          <header>
-            <h2 id="savings-interest-title">
-              {{ t("savings.charts.interestTitle") }}
-            </h2>
+          <header class="ba-bars-header">
+            <div>
+              <h2 id="savings-interest-title">
+                {{ t("savings.charts.interestTitle") }}
+              </h2>
+              <p
+                v-if="visibleInterestSeries.length && activeInterestMonthLabel"
+                class="ba-bars-sub"
+              >
+                {{ activeInterestMonthLabel }} ·
+                {{ signedMoney(activeInterestMonthAmount) }}
+              </p>
+            </div>
             <span
-              >{{ money(chartInterestTotal) }} · {{ activeRangeLabel }}</span
+              class="ba-bars-total"
+              :class="{ positive: chartInterestTotal > 0 }"
             >
+              {{ money(chartInterestTotal) }}
+            </span>
           </header>
-          <MonthlyVariationChart
+
+          <ul
+            v-if="interestSeries.length && chartLabels.length"
+            class="ba-filter-chips"
+          >
+            <li v-for="series in interestSeries" :key="series.key">
+              <button
+                type="button"
+                :aria-pressed="!hiddenInterestAccounts.has(series.key)"
+                @click="toggleInterestAccount(series.key)"
+              >
+                <i :style="{ background: series.color }" aria-hidden="true" />
+                <span>{{ series.label }}</span>
+              </button>
+            </li>
+          </ul>
+
+          <AccountMonthlyBars
             v-if="visibleInterestSeries.length && chartLabels.length"
-            class="interest-chart"
             :labels="chartLabels"
             :values="monthlyInterest"
             :series="visibleInterestSeries"
-            :label="t('savings.charts.interestTitle')"
             :selected-index="selectedInterestIndex"
-            :selected-month="chartLabels[selectedInterestIndex]"
-            show-tooltip
+            :selected-month="activeInterestMonthLabel"
+            :chart-label="t('savings.charts.interestTitle')"
+            :average-prefix="t('savings.metrics.averagePrefix')"
             @select="selectedInterestMonth = visibleMonths[$event]"
+            @preview="previewInterestIndex = $event"
           />
-          <div v-else class="chart-empty interest-chart">
+          <div v-else class="ba-bars-empty">
             {{
               t(
                 interestSeries.length && chartLabels.length
@@ -923,34 +1314,17 @@ onMounted(load);
               )
             }}
           </div>
-          <ul
-            v-if="interestSeries.length && chartLabels.length"
-            class="liquidity-legend interest-legend"
-          >
-            <li v-for="series in interestSeries" :key="series.key">
-              <button
-                type="button"
-                :aria-pressed="!hiddenInterestAccounts.has(series.key)"
-                @click="toggleInterestAccount(series.key)"
-              >
-                <i
-                  :style="{ background: `var(${series.color})` }"
-                  aria-hidden="true"
-                />
-                <span>{{ series.label }}</span>
-              </button>
-            </li>
-          </ul>
         </article>
 
-        <article class="savings-panel history-panel">
-          <header>
-            <h2>
-              {{ t("savings.history.title") }}
-              <span>{{ displayedHistory.length }}</span>
-            </h2>
+        <article class="ba-panel ba-history-card">
+          <header class="ba-panel-header">
+            <div class="ba-panel-title">
+              <h2>{{ t("savings.history.title") }}</h2>
+              <span class="ba-count-badge">{{ displayedHistory.length }}</span>
+            </div>
             <select
               v-model="historyAccount"
+              class="ba-history-select"
               :aria-label="t('savings.history.filterAria')"
             >
               <option value="all">
@@ -965,83 +1339,89 @@ onMounted(load);
               </option>
             </select>
           </header>
-          <div class="history-list">
-            <p v-if="!displayedHistory.length" class="empty-chart">
+
+          <div class="ba-history-list">
+            <p v-if="!displayedHistory.length" class="ba-empty-chart">
               {{ t("savings.redesign.noHistory") }}
             </p>
             <button
               v-for="item in displayedHistory"
               :key="`${item.account_id}:${item.date}`"
+              class="ba-history-row"
               type="button"
               @click="openSnapshotEdit(item)"
             >
-              <i :style="{ background: accountColor(item.account_id) }" />
-              <span
-                ><strong>{{ accountNameFor(item.account_id) }}</strong
-                ><small>{{ displayDate(item.date) }}</small></span
-              >
-              <span
-                ><small>{{ t("savings.history.balance") }}</small
-                ><strong>{{ money(item.balance) }}</strong></span
-              >
-              <span
-                ><small>{{ t("savings.redesign.contribution") }}</small
-                ><strong
+              <i
+                class="ba-history-dot"
+                :style="{ background: accountColor(item.account_id) }"
+                aria-hidden="true"
+              />
+              <span class="ba-history-col">
+                <strong>{{ accountNameFor(item.account_id) }}</strong>
+                <small>{{ displayDate(item.date) }}</small>
+              </span>
+              <span class="ba-history-col is-num">
+                <small>{{ t("savings.history.balance") }}</small>
+                <strong>{{ money(item.balance) }}</strong>
+              </span>
+              <span class="ba-history-col is-num">
+                <small>{{ t("savings.redesign.contribution") }}</small>
+                <strong
                   :class="{
                     positive: item.contribution > 0,
                     negative: item.contribution < 0,
                   }"
-                  >{{
-                    item.contribution ? signedMoney(item.contribution) : "—"
-                  }}</strong
-                ></span
-              >
-              <span
-                ><small>{{ t("savings.history.interest") }}</small
-                ><strong :class="{ positive: item.interest > 0 }">{{
-                  item.interest ? money(item.interest) : "—"
-                }}</strong></span
-              >
+                >
+                  {{ item.contribution ? signedMoney(item.contribution) : "—" }}
+                </strong>
+              </span>
+              <span class="ba-history-col is-num">
+                <small>{{ t("savings.history.interest") }}</small>
+                <strong :class="{ positive: item.interest > 0 }">
+                  {{ item.interest ? money(item.interest) : "—" }}
+                </strong>
+              </span>
             </button>
           </div>
         </article>
       </div>
     </template>
 
-    <dialog ref="accountDialog" class="savings-dialog">
+    <!-- Create / Edit Account Dialog -->
+    <dialog ref="accountDialog" class="ba-dialog">
       <form @submit.prevent="saveAccount">
         <header>
-          <div>
-            <p class="section-label">
-              {{ t("savings.accountDialog.eyebrow") }}
-            </p>
-            <h2>
-              {{
-                accountMode === "create"
-                  ? t("savings.accountDialog.createTitle")
-                  : t("savings.accountDialog.editTitle")
-              }}
-            </h2>
-          </div>
+          <p>{{ t("savings.accountDialog.eyebrow") }}</p>
+          <h2>
+            {{
+              accountMode === "create"
+                ? t("savings.accountDialog.createTitle")
+                : t("savings.accountDialog.editTitle")
+            }}
+          </h2>
         </header>
-        <div class="dialog-fields">
-          <label
-            ><span>{{ t("common.name") }}</span
-            ><input v-model="accountName" required /></label
-          ><label
-            ><span>{{ t("savings.accountDialog.bank") }}</span
-            ><input v-model="accountBank" /></label
-          ><label
-            ><span>{{ t("savings.accountDialog.currency") }}</span
-            ><input
+        <div class="ba-dialog-fields">
+          <label>
+            <span>{{ t("common.name") }}</span>
+            <input v-model="accountName" required />
+          </label>
+          <label>
+            <span>{{ t("savings.accountDialog.bank") }}</span>
+            <input v-model="accountBank" />
+          </label>
+          <label>
+            <span>{{ t("savings.accountDialog.currency") }}</span>
+            <input
               v-model="accountCurrency"
               maxlength="3"
               minlength="3"
               pattern="[A-Za-z]{3}"
-              required /></label
-          ><label class="wide"
-            ><span>{{ t("common.type") }}</span
-            ><select v-model="accountType">
+              required
+            />
+          </label>
+          <label class="wide">
+            <span>{{ t("common.type") }}</span>
+            <select v-model="accountType">
               <option value="Cuenta corriente">
                 {{ t("savings.accountTypes.current") }}
               </option>
@@ -1054,10 +1434,10 @@ onMounted(load);
               <option value="Efectivo">
                 {{ t("savings.accountTypes.cash") }}
               </option>
-            </select></label
-          >
+            </select>
+          </label>
         </div>
-        <p v-if="accountError" class="dialog-error">{{ accountError }}</p>
+        <p v-if="accountError" class="ba-dialog-error">{{ accountError }}</p>
         <footer>
           <button
             v-if="accountMode === 'edit'"
@@ -1069,10 +1449,13 @@ onMounted(load);
               accountDeleteArmed
                 ? t("common.confirmDeletion")
                 : t("savings.actions.deleteAccount")
-            }}</button
-          ><i /><button type="button" @click="accountDialog?.close()">
-            {{ t("common.cancel") }}</button
-          ><button class="primary" type="submit">
+            }}
+          </button>
+          <i />
+          <button type="button" @click="accountDialog?.close()">
+            {{ t("common.cancel") }}
+          </button>
+          <button class="primary" type="submit">
             {{
               accountBusy
                 ? t("common.saving")
@@ -1083,26 +1466,23 @@ onMounted(load);
       </form>
     </dialog>
 
-    <dialog ref="snapshotDialog" class="savings-dialog">
+    <!-- Create / Edit Snapshot Dialog -->
+    <dialog ref="snapshotDialog" class="ba-dialog">
       <form @submit.prevent="saveSnapshot">
         <header>
-          <div>
-            <p class="section-label">
-              {{ t("savings.snapshotDialog.eyebrow") }}
-            </p>
-            <h2>
-              {{
-                snapshotMode === "create"
-                  ? t("savings.snapshotDialog.createTitle")
-                  : t("savings.snapshotDialog.editTitle")
-              }}
-            </h2>
-          </div>
+          <p>{{ t("savings.snapshotDialog.eyebrow") }}</p>
+          <h2>
+            {{
+              snapshotMode === "create"
+                ? t("savings.snapshotDialog.createTitle")
+                : t("savings.snapshotDialog.editTitle")
+            }}
+          </h2>
         </header>
-        <div class="dialog-fields">
-          <label
-            ><span>{{ t("common.account") }}</span
-            ><select v-model="snapshotAccountId" required>
+        <div class="ba-dialog-fields">
+          <label>
+            <span>{{ t("common.account") }}</span>
+            <select v-model="snapshotAccountId" required>
               <option
                 v-for="item in accounts"
                 :key="item.id"
@@ -1110,33 +1490,36 @@ onMounted(load);
               >
                 {{ item.name }}
               </option>
-            </select></label
-          ><label
-            ><span>{{ t("common.month") }}</span
-            ><input v-model="snapshotDate" type="month" required /></label
-          ><label
-            ><span>{{ t("savings.snapshotDialog.closingBalance") }}</span
-            ><input
+            </select>
+          </label>
+          <label>
+            <span>{{ t("common.month") }}</span>
+            <input v-model="snapshotDate" type="month" required />
+          </label>
+          <label>
+            <span>{{ t("savings.snapshotDialog.closingBalance") }}</span>
+            <input
               v-model="snapshotBalance"
               type="number"
               step="0.01"
-              required /></label
-          ><label
-            ><span>{{ t("savings.snapshotDialog.contribution") }}</span
-            ><input
-              v-model="snapshotContribution"
-              type="number"
-              step="0.01" /></label
-          ><label class="wide"
-            ><span>{{ t("savings.snapshotDialog.interest") }}</span
-            ><input
+              required
+            />
+          </label>
+          <label>
+            <span>{{ t("savings.snapshotDialog.contribution") }}</span>
+            <input v-model="snapshotContribution" type="number" step="0.01" />
+          </label>
+          <label class="wide">
+            <span>{{ t("savings.snapshotDialog.interest") }}</span>
+            <input
               v-model="snapshotInterest"
               type="number"
               min="0"
               step="0.01"
-          /></label>
+            />
+          </label>
         </div>
-        <p v-if="snapshotError" class="dialog-error">{{ snapshotError }}</p>
+        <p v-if="snapshotError" class="ba-dialog-error">{{ snapshotError }}</p>
         <footer>
           <button
             v-if="snapshotMode === 'edit'"
@@ -1148,10 +1531,13 @@ onMounted(load);
               snapshotDeleteArmed
                 ? t("common.confirmDeletion")
                 : t("savings.actions.deleteSnapshot")
-            }}</button
-          ><i /><button type="button" @click="snapshotDialog?.close()">
-            {{ t("common.cancel") }}</button
-          ><button class="primary" type="submit">
+            }}
+          </button>
+          <i />
+          <button type="button" @click="snapshotDialog?.close()">
+            {{ t("common.cancel") }}
+          </button>
+          <button class="primary" type="submit">
             {{
               snapshotBusy
                 ? t("common.saving")
@@ -1164,4 +1550,4 @@ onMounted(load);
   </section>
 </template>
 
-<style scoped src="./balanceAccounts.css"></style>
+<style src="../components/accounts/accountsNext.css"></style>

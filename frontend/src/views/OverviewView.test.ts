@@ -1,7 +1,7 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setWorkspaceContext } from "../api/client";
-import type { MonthlyVariationSeries } from "../components/MonthlyVariationChart.vue";
+import type { MonthlyPulseSeries } from "../components/overview/MonthlyPulseChart.vue";
 import { applyLocale, registerMessages } from "../i18n";
 import { viewMessagesA } from "../i18n/viewMessagesA";
 
@@ -9,26 +9,30 @@ registerMessages(viewMessagesA);
 
 const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
 vi.stubGlobal("fetch", fetchMock);
+
 const chartStubs = {
-  LineChart: {
-    name: "LineChart",
-    props: ["labels", "values", "series", "totalLabel", "ariaLabel"],
+  RouterLink: RouterLinkStub,
+  WealthTrajectoryChart: {
+    name: "WealthTrajectoryChart",
+    props: ["labels", "values", "series", "mode", "totalLabel", "chartLabel"],
+    emits: ["hover"],
     template:
-      '<div data-testid="line-chart" :data-series="series?.length ?? 0">{{ values.length }}</div>',
+      '<div data-testid="trajectory-chart" :data-mode="mode" :data-series="series?.length ?? 0">{{ values.length }}</div>',
   },
-  MonthlyVariationChart: {
-    name: "MonthlyVariationChart",
+  MonthlyPulseChart: {
+    name: "MonthlyPulseChart",
     props: [
       "labels",
       "values",
-      "label",
       "series",
       "selectedIndex",
       "selectedMonth",
+      "chartLabel",
+      "averagePrefix",
     ],
     emits: ["select", "preview"],
     template:
-      '<button data-testid="monthly-variation-chart" @click="$emit(\'select\', 0)">{{ values.join(",") }}</button>',
+      '<button data-testid="monthly-pulse-chart" @click="$emit(\'select\', 0)">{{ values.join(",") }}</button>',
   },
 };
 
@@ -73,8 +77,13 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
+function normalizeSpace(value: string) {
+  return value.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
+}
+
 describe("OverviewView", () => {
   beforeEach(() => {
+    applyLocale("es-ES");
     setWorkspaceContext(null);
     fetchMock.mockReset();
     fetchMock.mockImplementation(async (path: string) => {
@@ -89,7 +98,7 @@ describe("OverviewView", () => {
     setWorkspaceContext(null);
   });
 
-  it("renders live API totals using two GET requests and recalculates the selected period", async () => {
+  it("renders consolidated net worth, attribution math, allocation ledger, and period recalculation using two GET requests", async () => {
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
@@ -99,203 +108,201 @@ describe("OverviewView", () => {
       "/api/overview",
       "/api/real-estate",
     ]);
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      "/api/summary",
-      expect.anything(),
+
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "2700,00 €",
     );
-    expect(fetchMock).not.toHaveBeenCalledWith(
-      "/api/net-worth-history",
-      expect.anything(),
-    );
-    expect(wrapper.text()).toContain("2700,00");
-    expect(wrapper.text()).toContain("Ahorro");
-    expect(wrapper.get(".net-worth-info-tooltip").text()).toContain(
+    expect(wrapper.get("#ov-sources-popover").text()).toContain(
       "Calculado con cuentas de ahorro manuales, balances manuales y crowdfunding",
     );
-    expect(wrapper.text()).not.toContain("Al excluir P&L se sustituyen");
-    expect(wrapper.text()).not.toContain("Tu patrimonio, sin ruido.");
-    expect(wrapper.text()).not.toContain("Posición consolidada");
-    expect(wrapper.find(".overview-hero .period-control").exists()).toBe(true);
-    expect(wrapper.findAll(".trend-panel")).toHaveLength(1);
-    expect(wrapper.findAll(".trend-panel .period-control button")).toHaveLength(
-      4,
-    );
+
+    // Period controls default to 2Y (25 points, 24 monthly intervals)
+    const periodButtons = wrapper.findAll(".ov-period-group button");
+    expect(periodButtons.map((b) => b.text())).toEqual([
+      "6M",
+      "1A",
+      "2A",
+      "Todo",
+    ]);
     expect(
-      wrapper
-        .findAll(".trend-panel .period-control button")
-        .map((button) => button.text()),
-    ).toEqual(["6 meses", "1 año", "2 años", "Todo"]);
-    expect(wrapper.findAll(".allocation-pie-legend button")).toHaveLength(3);
-    expect(wrapper.findAll(".allocation-pie-slice")).toHaveLength(3);
+      wrapper.get('.ov-period-group button[aria-pressed="true"]').text(),
+    ).toBe("2A");
+    expect(wrapper.get('[data-testid="trajectory-chart"]').text()).toBe("25");
     expect(
-      wrapper.get('.period-control button[aria-pressed="true"]').text(),
-    ).toBe("2 años");
-    expect(wrapper.get('[data-testid="line-chart"]').text()).toBe("25");
-    await wrapper
-      .findAll(".trend-panel .period-control button")[1]
-      .trigger("click");
-    expect(wrapper.get('[data-testid="line-chart"]').text()).toBe("13");
+      wrapper.get('[data-testid="trajectory-chart"]').attributes("data-mode"),
+    ).toBe("total");
+
+    // Period attribution rail reconciles exactly: 24 * (80 + 10 + 10) = 2400
+    const attrValues = wrapper
+      .findAll(".ov-attr-value")
+      .map((node) => normalizeSpace(node.text()));
+    expect(attrValues).toEqual([
+      "+1920,00 €",
+      "+240,00 €",
+      "+240,00 €",
+      "+100,00 €",
+    ]);
+
+    // Allocation ledger links to each source section and hides empty maturity card
+    expect(wrapper.findAll(".ca-row")).toHaveLength(3);
+    expect(wrapper.find(".ca-maturity").exists()).toBe(false);
+    expect(wrapper.get(".ca-subtitle").text()).toContain("liquidez");
+    expect(wrapper.get(".ca-subtitle").text()).toContain("invertido");
+
+    // Switch chart mode to composition
+    const modeButtons = wrapper.findAll(".ov-mode-toggle button");
+    await modeButtons[1].trigger("click");
     expect(
-      wrapper.get('[data-testid="line-chart"]').attributes("data-series"),
-    ).toBe("2");
-    expect(wrapper.find(".hero-history-summary").exists()).toBe(false);
-    expect(wrapper.findAll(".hero-legend li")).toHaveLength(3);
-    expect(wrapper.get(".hero-legend").text()).toContain("Patrimonio total");
+      wrapper.get('[data-testid="trajectory-chart"]').attributes("data-mode"),
+    ).toBe("composition");
+    expect(wrapper.findAll(".ov-composition-legend li")).toHaveLength(2);
+
+    // Switch period to 1Y (13 points, 12 monthly deltas)
+    await periodButtons[1].trigger("click");
+    expect(wrapper.get('[data-testid="trajectory-chart"]').text()).toBe("13");
     expect(
-      wrapper.get('[data-testid="monthly-variation-chart"]').text().split(","),
+      wrapper.get('[data-testid="monthly-pulse-chart"]').text().split(","),
     ).toHaveLength(12);
-    expect(
-      wrapper.get('[data-testid="monthly-variation-chart"]').text(),
-    ).toContain("100");
-    expect(wrapper.text()).toContain("+1200,00");
-    expect(wrapper.get(".largest-block-insight dd").text()).toBe("Ahorro");
-    expect(wrapper.get(".largest-block-insight small").text()).toContain(
-      "del patrimonio",
+    expect(normalizeSpace(wrapper.get(".ov-delta-badge").text())).toContain(
+      "+1200,00 €",
     );
-    expect(wrapper.get(".upcoming-project-insight dd").text()).toBe("Ninguno");
-    expect(wrapper.get(".upcoming-project-insight small").text()).toBe(
-      "Próximos 3 meses",
-    );
-    expect(wrapper.find(".monthly-insight-copy").exists()).toBe(false);
-    expect(wrapper.get("#monthly-breakdown-title").text()).toBe(
-      "junio de 2027",
+
+    // Monthly pulse stepper & chart selection
+    expect(wrapper.get("#ov-monthly-breakdown-title").text()).toBe(
+      "Junio de 2027",
     );
     const previousMonth = wrapper.get('button[aria-label="Mes anterior"]');
     const nextMonth = wrapper.get('button[aria-label="Mes siguiente"]');
     expect(nextMonth.attributes("disabled")).toBeDefined();
     await previousMonth.trigger("click");
-    expect(wrapper.get("#monthly-breakdown-title").text()).toBe("mayo de 2027");
+    expect(wrapper.get("#ov-monthly-breakdown-title").text()).toBe(
+      "Mayo de 2027",
+    );
     await nextMonth.trigger("click");
     expect(
       wrapper
-        .getComponent({ name: "MonthlyVariationChart" })
+        .getComponent({ name: "MonthlyPulseChart" })
         .props("selectedIndex"),
     ).toBe(11);
+    expect(normalizeSpace(wrapper.get(".ov-pulse-total").text())).toBe(
+      "+100,00 €",
+    );
     expect(
       wrapper
-        .get(".monthly-breakdown-total strong")
-        .text()
-        .replaceAll("\u00a0", " "),
-    ).toBe("+100,00 €");
-    expect(
-      wrapper
-        .findAll(".monthly-breakdown-list dd")
-        .map((item) => item.text().replaceAll("\u00a0", " ")),
+        .findAll(".ov-series-chip-value")
+        .map((node) => normalizeSpace(node.text())),
     ).toEqual(["+80,00 €", "+10,00 €", "+10,00 €"]);
 
-    await wrapper
-      .get('[data-testid="monthly-variation-chart"]')
-      .trigger("click");
-    expect(wrapper.get("#monthly-breakdown-title").text()).toBe(
-      "julio de 2026",
+    await wrapper.get('[data-testid="monthly-pulse-chart"]').trigger("click");
+    expect(wrapper.get("#ov-monthly-breakdown-title").text()).toBe(
+      "Julio de 2026",
     );
-    expect(
-      wrapper
-        .getComponent({ name: "MonthlyVariationChart" })
-        .props("selectedIndex"),
-    ).toBe(0);
     expect(previousMonth.attributes("disabled")).toBeDefined();
 
-    const excludePnl = wrapper.get('[data-series="pnl"] input');
-    await excludePnl.setValue(false);
-    expect(
-      wrapper.get('[data-testid="monthly-variation-chart"]').text(),
-    ).toContain("90");
-    expect(excludePnl.element).toHaveProperty("checked", false);
-    expect(wrapper.get("#monthly-breakdown-title").text()).toBe(
-      "julio de 2026",
+    // Exclude P&L via switch chip
+    const pnlChip = wrapper.get('[data-series="pnl"]');
+    await pnlChip.trigger("click");
+    expect(pnlChip.attributes("aria-checked")).toBe("false");
+    expect(pnlChip.classes()).toContain("is-off");
+    expect(normalizeSpace(wrapper.get(".ov-pulse-total").text())).toBe(
+      "+90,00 €",
     );
-    expect(
-      wrapper
-        .get(".monthly-breakdown-total strong")
-        .text()
-        .replaceAll("\u00a0", " "),
-    ).toBe("+90,00 €");
-    expect(wrapper.get('[data-series="pnl"]').classes()).toContain("excluded");
+    expect(wrapper.get('[data-testid="monthly-pulse-chart"]').text()).toContain(
+      "90",
+    );
 
-    const sixMonths = wrapper
-      .findAll("button")
-      .find((button) => button.text() === "6 meses");
-    expect(sixMonths).toBeDefined();
-    await sixMonths!.trigger("click");
-
-    expect(wrapper.get('[data-testid="line-chart"]').text()).toBe("7");
+    // Switch to 6M
+    await periodButtons[0].trigger("click");
+    expect(wrapper.get('[data-testid="trajectory-chart"]').text()).toBe("7");
     expect(
-      wrapper.get('[data-testid="monthly-variation-chart"]').text().split(","),
+      wrapper.get('[data-testid="monthly-pulse-chart"]').text().split(","),
     ).toHaveLength(6);
-    expect(wrapper.text()).toContain("+600,00");
-
-    const twoYears = wrapper
-      .findAll("button")
-      .find((button) => button.text() === "2 años");
-    expect(twoYears).toBeDefined();
-    await twoYears!.trigger("click");
-
-    expect(wrapper.get('[data-testid="line-chart"]').text()).toBe("25");
-    expect(
-      wrapper.get('[data-testid="monthly-variation-chart"]').text().split(","),
-    ).toHaveLength(24);
-    expect(wrapper.text()).toContain("+2400,00");
     wrapper.unmount();
   });
 
-  it("previews a month in the breakdown and returns to the selected month", async () => {
+  it("scrubs the hero net worth and date when hovering points on the trajectory chart", async () => {
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    const chart = wrapper.getComponent({ name: "MonthlyVariationChart" });
-    const title = wrapper.get("#monthly-breakdown-title");
-    expect(title.text()).toBe("junio de 2027");
+    const chart = wrapper.getComponent({ name: "WealthTrajectoryChart" });
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "2700,00 €",
+    );
+
+    // Hover index 0 (start of 2Y window = history[5], total = 1500)
+    chart.vm.$emit("hover", 0);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "1500,00 €",
+    );
+    expect(wrapper.get(".ov-delta-badge").text()).toBe("Inicio del periodo");
+
+    // Hover index 2 (history[7], total = 1700, delta = +200)
+    chart.vm.$emit("hover", 2);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "1700,00 €",
+    );
+    expect(normalizeSpace(wrapper.get(".ov-delta-badge").text())).toContain(
+      "+200,00 €",
+    );
+
+    // Leave chart -> snaps back to live summary net worth
+    chart.vm.$emit("hover", null);
+    await wrapper.vm.$nextTick();
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "2700,00 €",
+    );
+    wrapper.unmount();
+  });
+
+  it("previews a month in the monthly pulse and restores the selected month", async () => {
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
+    await flushPromises();
+
+    const chart = wrapper.getComponent({ name: "MonthlyPulseChart" });
+    const title = wrapper.get("#ov-monthly-breakdown-title");
+    expect(title.text()).toBe("Junio de 2027");
 
     chart.vm.$emit("preview", 0);
     await wrapper.vm.$nextTick();
-    expect(title.text()).toBe("julio de 2025");
+    expect(title.text()).toBe("Julio de 2025");
     expect(chart.props("selectedIndex")).toBe(23);
-    expect(chart.props("selectedMonth")).toBe("junio de 2027");
 
     chart.vm.$emit("preview", null);
     await wrapper.vm.$nextTick();
-    expect(title.text()).toBe("junio de 2027");
+    expect(title.text()).toBe("Junio de 2027");
     wrapper.unmount();
   });
 
-  it("filters each chart component and recovers from an empty selection", async () => {
+  it("filters each monthly pulse series and recovers cleanly from an empty selection", async () => {
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    const chart = () => wrapper.getComponent({ name: "MonthlyVariationChart" });
+    const chart = () => wrapper.getComponent({ name: "MonthlyPulseChart" });
     const keys = () =>
-      (chart().props("series") as MonthlyVariationSeries[]).map(
-        ({ key }) => key,
-      );
-    const savings = wrapper.get('[data-series="savings"] input');
-    const interest = wrapper.get('[data-series="interest"] input');
-    const pnl = wrapper.get('[data-series="pnl"] input');
-    const plot = wrapper.get(".monthly-variation-plot").element;
+      (chart().props("series") as MonthlyPulseSeries[]).map(({ key }) => key);
 
-    await savings.setValue(false);
+    await wrapper.get('[data-series="savings"]').trigger("click");
     expect(keys()).toEqual(["interest", "pnl"]);
     expect(chart().props("values")[0]).toBe(20);
-    await interest.setValue(false);
+
+    await wrapper.get('[data-series="interest"]').trigger("click");
     expect(keys()).toEqual(["pnl"]);
     expect(chart().props("values")[0]).toBe(10);
-    const lastAmount = wrapper.get(".monthly-breakdown-total strong").text();
-    await pnl.setValue(false);
-    expect(wrapper.get(".monthly-series-empty").text()).toBe(
+
+    await wrapper.get('[data-series="pnl"]').trigger("click");
+    expect(wrapper.get(".ov-pulse-empty-selection").text()).toBe(
       "Activa un elemento de la leyenda para ver el gráfico.",
     );
-    expect(wrapper.get(".monthly-variation-plot").element).toBe(plot);
-    expect(wrapper.get(".monthly-amount-empty").text()).toBe("—");
-    expect(wrapper.get(".monthly-breakdown-amount .is-hidden").text()).toBe(
-      lastAmount,
-    );
-    await savings.setValue(true);
-    expect(wrapper.get(".monthly-variation-plot").element).toBe(plot);
+    expect(wrapper.get(".ov-pulse-total").text()).toBe("—");
+
+    await wrapper.get('[data-series="savings"]').trigger("click");
     expect(keys()).toEqual(["savings"]);
     expect(chart().props("values")[0]).toBe(80);
-    expect(chart().props("selectedIndex")).toBe(23);
     wrapper.unmount();
   });
 
@@ -344,24 +351,13 @@ describe("OverviewView", () => {
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    expect(
-      wrapper
-        .getComponent({ name: "MonthlyVariationChart" })
-        .props("values")[0],
-    ).toBeCloseTo(355.04, 2);
-    expect(
-      wrapper
-        .get(".monthly-breakdown-total strong")
-        .text()
-        .replaceAll("\u00a0", " "),
-    ).toBe("+355,04 €");
-    expect(wrapper.text()).toContain("Ahorro y movimientos netos");
-    expect(wrapper.text()).not.toContain("Aportación inmobiliaria");
+    const monthlyChart = wrapper.getComponent({ name: "MonthlyPulseChart" });
+    expect(monthlyChart.props("values")[0]).toBeCloseTo(355.04, 2);
+    expect(normalizeSpace(wrapper.get(".ov-pulse-total").text())).toBe(
+      "+355,04 €",
+    );
 
-    const monthlyChart = wrapper.getComponent({
-      name: "MonthlyVariationChart",
-    });
-    const components: MonthlyVariationSeries[] = monthlyChart.props("series");
+    const components: MonthlyPulseSeries[] = monthlyChart.props("series");
     expect(components.map((item) => item.key)).toEqual([
       "savings",
       "interest",
@@ -370,20 +366,12 @@ describe("OverviewView", () => {
     expect(
       components.reduce((total, item) => total + item.values[0], 0),
     ).toBeCloseTo(355.04, 2);
-    await wrapper.get('[data-series="pnl"] input').setValue(false);
-    expect(monthlyChart.props("series")).toEqual(components.slice(0, 2));
 
-    expect(
-      wrapper
-        .getComponent({ name: "MonthlyVariationChart" })
-        .props("values")[0],
-    ).toBeCloseTo(147.91, 2);
-    expect(
-      wrapper
-        .get(".monthly-breakdown-total strong")
-        .text()
-        .replaceAll("\u00a0", " "),
-    ).toBe("+147,91 €");
+    await wrapper.get('[data-series="pnl"]').trigger("click");
+    expect(monthlyChart.props("values")[0]).toBeCloseTo(147.91, 2);
+    expect(normalizeSpace(wrapper.get(".ov-pulse-total").text())).toBe(
+      "+147,91 €",
+    );
     wrapper.unmount();
   });
 
@@ -411,23 +399,15 @@ describe("OverviewView", () => {
       if (path === "/api/real-estate") return okResponse([]);
       throw new Error(`Unexpected path: ${path}`);
     });
+
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
-    expect(wrapper.get(".net-worth-info-tooltip").text()).toContain(
+
+    expect(wrapper.get("#ov-sources-popover").text()).toContain(
       "Calculado con Acciones y ETF",
     );
-    const essentials = wrapper.get(
-      'section[aria-labelledby="essentials-title"]',
-    );
-    expect(essentials.get("h2").text()).toBe("Lo esencial");
-    expect(essentials.findAll(".insight-card")).toHaveLength(4);
-    expect(essentials.get(".upcoming-project-insight dd").text()).toBe(
-      "Sin datos",
-    );
-    expect(essentials.get(".upcoming-project-insight small").text()).toBe(
-      "Crowdfunding fuera del resumen",
-    );
+    expect(wrapper.find(".ca-maturity").exists()).toBe(false);
     expect(refreshCount).toBe(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
@@ -435,7 +415,9 @@ describe("OverviewView", () => {
     await flushPromises();
     expect(refreshCount).toBe(2);
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(wrapper.text()).toContain("2,00");
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "2,00 €",
+    );
     wrapper.unmount();
   });
 
@@ -479,29 +461,23 @@ describe("OverviewView", () => {
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    const chart = wrapper.getComponent({ name: "LineChart" });
+    const chart = wrapper.getComponent({ name: "WealthTrajectoryChart" });
     expect(chart.props("totalLabel")).toBe("Patrimonio total");
     expect(chart.props("series")).toEqual([
-      expect.objectContaining({
-        key: "savings",
-        values: [450, 500],
-        currentValue: 500,
-      }),
-      expect.objectContaining({
-        key: "stocks",
-        values: [350, 420],
-        currentValue: 420,
-      }),
-      expect.objectContaining({
-        key: "crypto",
-        values: [200, 280],
-        currentValue: 280,
-      }),
+      expect.objectContaining({ key: "savings", values: [450, 500] }),
+      expect.objectContaining({ key: "stocks", values: [350, 420] }),
+      expect.objectContaining({ key: "crypto", values: [200, 280] }),
     ]);
+
+    // Per-source period deltas appear in the allocation ledger
+    const deltas = wrapper
+      .findAll(".ca-delta")
+      .map((node) => normalizeSpace(node.text()));
+    expect(deltas).toEqual(["+50,00 €", "+70,00 €", "+80,00 €"]);
     wrapper.unmount();
   });
 
-  it("highlights the next active crowdfunding project maturing within three months", async () => {
+  it("shows the contextual upcoming maturity callout when an active crowdfunding project matures within 3 months", async () => {
     const maturity = new Date();
     maturity.setMonth(maturity.getMonth() + 2);
     const maturityDate = [
@@ -509,6 +485,7 @@ describe("OverviewView", () => {
       String(maturity.getMonth() + 1).padStart(2, "0"),
       String(maturity.getDate()).padStart(2, "0"),
     ].join("-");
+
     fetchMock.mockImplementation(async (path: string) => {
       if (path === "/api/overview") {
         return okResponse({
@@ -556,11 +533,12 @@ describe("OverviewView", () => {
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    expect(wrapper.get(".upcoming-project-insight dd").text()).toBe(
-      "Madrid Norte",
-    );
-    expect(wrapper.get(".upcoming-project-insight small").text()).toContain(
-      "Finaliza el",
+    expect(wrapper.find(".ca-maturity").exists()).toBe(true);
+    expect(wrapper.get(".ca-maturity-name").text()).toBe("Madrid Norte");
+    expect(wrapper.get(".ca-maturity-meta").text()).toContain("Vence el");
+    expect(wrapper.get(".ca-maturity-meta").text()).toContain("Urbanitae");
+    expect(normalizeSpace(wrapper.get(".ca-maturity-amount").text())).toBe(
+      "1000,00 €",
     );
     wrapper.unmount();
   });
@@ -572,12 +550,12 @@ describe("OverviewView", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("Net worth");
-    expect(wrapper.text()).toContain("€2,700.00");
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "€2,700.00",
+    );
     expect(
-      wrapper
-        .findAll(".trend-panel .period-control button")
-        .map((button) => button.text()),
-    ).toEqual(["6 months", "1 year", "2 years", "All"]);
+      wrapper.findAll(".ov-period-group button").map((button) => button.text()),
+    ).toEqual(["6M", "1Y", "2Y", "All"]);
     wrapper.unmount();
   });
 
@@ -598,9 +576,11 @@ describe("OverviewView", () => {
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    expect(wrapper.find(".overview-error").exists()).toBe(false);
-    expect(wrapper.text()).toContain("2700,00");
-    expect(wrapper.get(".upcoming-project-insight dd").text()).toBe("Ninguno");
+    expect(wrapper.find(".ov-error").exists()).toBe(false);
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "2700,00 €",
+    );
+    expect(wrapper.find(".ca-maturity").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -622,17 +602,16 @@ describe("OverviewView", () => {
 
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
-    expect(wrapper.find(".overview-loading").exists()).toBe(true);
+    expect(wrapper.find(".ov-loading").exists()).toBe(true);
 
     window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
     await flushPromises();
     expect(overviewCalls).toBe(2);
 
-    // Late rejection from the superseded load must not show an error or clear loading.
     firstOverview.reject(new Error("Stale load failed"));
     await flushPromises();
-    expect(wrapper.find(".overview-loading").exists()).toBe(true);
-    expect(wrapper.find(".overview-error").exists()).toBe(false);
+    expect(wrapper.find(".ov-loading").exists()).toBe(true);
+    expect(wrapper.find(".ov-error").exists()).toBe(false);
 
     secondOverview.resolve(
       okResponse({
@@ -641,11 +620,11 @@ describe("OverviewView", () => {
       }),
     );
     await flushPromises();
-    expect(wrapper.find(".overview-loading").exists()).toBe(false);
-    expect(wrapper.text()).toContain("4200,00");
+    expect(wrapper.find(".ov-loading").exists()).toBe(false);
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "4200,00 €",
+    );
 
-    // Start a third load whose response arrives before a fourth load finishes;
-    // late success from the superseded load must not overwrite the latest load.
     const thirdOverview = createDeferred<ReturnType<typeof okResponse>>();
     const fourthOverview = createDeferred<ReturnType<typeof okResponse>>();
     fetchMock.mockImplementation((path: string) => {
@@ -670,7 +649,9 @@ describe("OverviewView", () => {
       }),
     );
     await flushPromises();
-    expect(wrapper.text()).toContain("5100,00");
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "5100,00 €",
+    );
 
     thirdOverview.resolve(
       okResponse({
@@ -679,7 +660,9 @@ describe("OverviewView", () => {
       }),
     );
     await flushPromises();
-    expect(wrapper.text()).toContain("5100,00");
+    expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+      "5100,00 €",
+    );
     expect(wrapper.text()).not.toContain("1111,00");
     wrapper.unmount();
   });
@@ -702,9 +685,6 @@ describe("OverviewView", () => {
     try {
       expect(signals).toHaveLength(2);
 
-      // Even if /api/overview already resolved before the workspace switch,
-      // switching workspaces while /api/real-estate is pending must abort it
-      // and discard both results without showing stale data or an error.
       overviewRequest.resolve(
         okResponse({
           summary: { ...defaultSummary, net_worth: 9999 },
@@ -719,12 +699,10 @@ describe("OverviewView", () => {
       projectsRequest.resolve(okResponse([]));
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(true);
-      expect(wrapper.find(".overview-error").exists()).toBe(false);
+      expect(wrapper.find(".ov-loading").exists()).toBe(true);
+      expect(wrapper.find(".ov-error").exists()).toBe(false);
       expect(wrapper.text()).not.toContain("9999,00");
 
-      // Reloading in the new workspace and switching again while both requests
-      // are still pending must abort both client signals and ignore stale data.
       const nextOverview = createDeferred<ReturnType<typeof okResponse>>();
       const nextProjects = createDeferred<ReturnType<typeof okResponse>>();
       fetchMock.mockImplementation((path: string, init?: RequestInit) => {
@@ -750,8 +728,8 @@ describe("OverviewView", () => {
       nextProjects.resolve(okResponse([]));
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(true);
-      expect(wrapper.find(".overview-error").exists()).toBe(false);
+      expect(wrapper.find(".ov-loading").exists()).toBe(true);
+      expect(wrapper.find(".ov-error").exists()).toBe(false);
       expect(wrapper.text()).not.toContain("7777,00");
     } finally {
       wrapper.unmount();
@@ -822,16 +800,16 @@ describe("OverviewView", () => {
       setWorkspaceContext("synthetic-shared");
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(true);
-      expect(wrapper.find(".overview-error").exists()).toBe(false);
+      expect(wrapper.find(".ov-loading").exists()).toBe(true);
+      expect(wrapper.find(".ov-error").exists()).toBe(false);
       expect(wrapper.text()).not.toContain("9999,00");
 
       window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
       setWorkspaceContext("synthetic-third");
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(true);
-      expect(wrapper.find(".overview-error").exists()).toBe(false);
+      expect(wrapper.find(".ov-loading").exists()).toBe(true);
+      expect(wrapper.find(".ov-error").exists()).toBe(false);
     } finally {
       wrapper.unmount();
     }
@@ -856,15 +834,17 @@ describe("OverviewView", () => {
     try {
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(false);
-      expect(wrapper.find(".overview-error").exists()).toBe(true);
+      expect(wrapper.find(".ov-loading").exists()).toBe(false);
+      expect(wrapper.find(".ov-error").exists()).toBe(true);
 
-      await wrapper.get(".overview-error button").trigger("click");
+      await wrapper.get(".ov-error button").trigger("click");
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(false);
-      expect(wrapper.find(".overview-error").exists()).toBe(false);
-      expect(wrapper.text()).toContain("2700,00");
+      expect(wrapper.find(".ov-loading").exists()).toBe(false);
+      expect(wrapper.find(".ov-error").exists()).toBe(false);
+      expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+        "2700,00 €",
+      );
     } finally {
       wrapper.unmount();
     }
@@ -885,12 +865,12 @@ describe("OverviewView", () => {
     try {
       await flushPromises();
 
-      expect(wrapper.find(".overview-loading").exists()).toBe(false);
-      expect(wrapper.find(".overview-error").exists()).toBe(false);
-      expect(wrapper.text()).toContain("2700,00");
-      expect(wrapper.get(".upcoming-project-insight dd").text()).toBe(
-        "Ninguno",
+      expect(wrapper.find(".ov-loading").exists()).toBe(false);
+      expect(wrapper.find(".ov-error").exists()).toBe(false);
+      expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
+        "2700,00 €",
       );
+      expect(wrapper.find(".ca-maturity").exists()).toBe(false);
     } finally {
       wrapper.unmount();
     }

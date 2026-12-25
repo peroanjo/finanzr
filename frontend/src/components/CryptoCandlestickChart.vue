@@ -323,12 +323,12 @@ const tooltip = computed(() => {
     return null;
   const candle = hoveredCandle.value;
   if (!candle) return null;
-  const tooltipWidth = 156;
-  const tooltipHeight = 56;
+  const tooltipWidth = 196;
+  const tooltipHeight = 108;
   const x =
-    candle.x > bounds.left + plotWidth * 0.72
-      ? candle.x - tooltipWidth - 12
-      : candle.x + 12;
+    candle.x > bounds.left + plotWidth * 0.68
+      ? candle.x - tooltipWidth - 14
+      : candle.x + 14;
   const y = Math.max(
     bounds.top + 4,
     Math.min(
@@ -338,6 +338,12 @@ const tooltip = computed(() => {
   );
   return { candle, x, y, width: tooltipWidth, height: tooltipHeight };
 });
+
+function formatCandlePrice(value: number) {
+  return Math.abs(value) < 1000
+    ? preciseMoney.value.format(value)
+    : money.value.format(value);
+}
 const yTicks = computed(() =>
   Array.from({ length: 5 }, (_, index) => {
     const value =
@@ -959,15 +965,64 @@ function handlePointerLeave(event: PointerEvent) {
               :height="tooltip.height - 18"
               rx="1.5"
             />
-            <text class="tooltip-date" :x="tooltip.x + 14" :y="tooltip.y + 21">
+            <text class="tooltip-date" :x="tooltip.x + 14" :y="tooltip.y + 19">
               {{ pointLabel(tooltip.candle.date) }}
             </text>
-            <text class="tooltip-value" :x="tooltip.x + 14" :y="tooltip.y + 43">
+            <text class="tooltip-value" :x="tooltip.x + 14" :y="tooltip.y + 37">
               {{
                 t("shared.candlestick.close", {
-                  value: money.format(tooltip.candle.close),
+                  value: formatCandlePrice(tooltip.candle.close),
                 })
               }}
+            </text>
+            <line
+              class="operation-tooltip-divider"
+              :x1="tooltip.x + 14"
+              :x2="tooltip.x + tooltip.width - 12"
+              :y1="tooltip.y + 47"
+              :y2="tooltip.y + 47"
+            />
+            <text
+              class="tooltip-ohlc-label"
+              :x="tooltip.x + 14"
+              :y="tooltip.y + 63"
+            >
+              {{ t("shared.candlestick.open") }}
+            </text>
+            <text
+              class="tooltip-ohlc-val"
+              :x="tooltip.x + tooltip.width - 12"
+              :y="tooltip.y + 63"
+            >
+              {{ formatCandlePrice(tooltip.candle.open) }}
+            </text>
+            <text
+              class="tooltip-ohlc-label"
+              :x="tooltip.x + 14"
+              :y="tooltip.y + 80"
+            >
+              {{ t("shared.candlestick.high") }}
+            </text>
+            <text
+              class="tooltip-ohlc-val"
+              :x="tooltip.x + tooltip.width - 12"
+              :y="tooltip.y + 80"
+            >
+              {{ formatCandlePrice(tooltip.candle.high) }}
+            </text>
+            <text
+              class="tooltip-ohlc-label"
+              :x="tooltip.x + 14"
+              :y="tooltip.y + 97"
+            >
+              {{ t("shared.candlestick.low") }}
+            </text>
+            <text
+              class="tooltip-ohlc-val"
+              :x="tooltip.x + tooltip.width - 12"
+              :y="tooltip.y + 97"
+            >
+              {{ formatCandlePrice(tooltip.candle.low) }}
             </text>
           </g>
         </g>
@@ -1040,20 +1095,20 @@ function handlePointerLeave(event: PointerEvent) {
 }
 .range-summary {
   position: absolute;
-  z-index: 2;
-  top: 12px;
+  z-index: 6;
+  top: 10px;
   left: 50%;
   display: grid;
   grid-template-columns: auto auto;
   align-items: center;
   gap: 12px;
-  padding: 8px 11px 8px 12px;
-  color: var(--fz-chart-tooltip-text);
-  background: var(--fz-chart-tooltip);
-  border: 1px solid var(--fz-chart-tooltip-border);
-  border-radius: 10px;
-  box-shadow: 0 8px 18px var(--fz-chart-tooltip-shadow);
-  backdrop-filter: blur(10px) saturate(120%);
+  padding: 9px 13px 9px 14px;
+  color: var(--fz-tip-ink);
+  background: var(--fz-tip-bg);
+  border: 1px solid var(--fz-tip-border);
+  border-radius: 11px;
+  box-shadow: var(--fz-tip-shadow);
+  backdrop-filter: blur(12px) saturate(130%);
   transform: translateX(-50%);
   pointer-events: none;
   white-space: nowrap;
@@ -1063,34 +1118,35 @@ function handlePointerLeave(event: PointerEvent) {
   width: 3px;
   align-self: stretch;
   grid-row: 1;
-  background: var(--fz-accent);
+  background: var(--fz-tip-positive);
   border-radius: 999px;
 }
 .range-summary-dates {
   grid-column: 2;
-  color: var(--fz-chart-tooltip-muted);
-  font-size: 10px;
-  font-weight: 650;
+  color: var(--fz-tip-muted);
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .range-summary strong {
   grid-column: 3;
-  color: var(--fz-accent);
+  color: var(--fz-tip-positive);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 12px;
-  font-weight: 780;
+  font-weight: 680;
   font-variant-numeric: tabular-nums;
 }
 .range-summary.is-down::before {
-  background: var(--fz-negative);
+  background: var(--fz-tip-negative);
 }
 .range-summary.is-down strong {
-  color: var(--fz-negative);
+  color: var(--fz-tip-negative);
 }
 .range-summary.is-flat::before {
-  background: var(--fz-muted);
+  background: var(--fz-tip-muted);
 }
 .range-summary.is-flat strong {
-  color: var(--fz-chart-tooltip-muted);
+  color: var(--fz-tip-muted);
 }
 .candles line {
   stroke-width: 1.25;
@@ -1190,7 +1246,8 @@ function handlePointerLeave(event: PointerEvent) {
   pointer-events: none;
 }
 .operation-tooltip .tooltip-card {
-  fill: var(--fz-chart-operation-tooltip, var(--fz-chart-tooltip));
+  fill: var(--fz-tip-bg-solid);
+  stroke: var(--fz-tip-border);
 }
 .operation-tooltip-leader {
   stroke: color-mix(in srgb, var(--fz-muted) 48%, transparent);
@@ -1199,67 +1256,71 @@ function handlePointerLeave(event: PointerEvent) {
   vector-effect: non-scaling-stroke;
 }
 .operation-tooltip-title {
-  fill: var(--fz-chart-tooltip-text);
+  fill: var(--fz-tip-ink);
   font-size: 11px;
-  font-weight: 780;
+  font-weight: 680;
 }
 .operation-tooltip-date,
 .operation-tooltip-meta {
-  fill: var(--fz-chart-tooltip-muted);
+  fill: var(--fz-tip-muted);
   font-size: 10px;
-  font-weight: 620;
+  font-weight: 600;
 }
 .operation-tooltip-value {
-  fill: var(--fz-chart-tooltip-text);
-  font-size: 11px;
-  font-weight: 720;
+  fill: var(--fz-tip-ink);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 620;
   font-variant-numeric: tabular-nums;
 }
 .operation-tooltip-meta {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .operation-tooltip-adjustment {
   fill: var(--fz-accent);
   font-size: 10px;
-  font-weight: 720;
+  font-weight: 650;
 }
 .operation-tooltip .tooltip-accent.rising {
-  fill: var(--fz-trade-buy-outline);
+  fill: var(--fz-trade-buy-outline, #3b6ff5);
 }
 .operation-tooltip .tooltip-accent.falling {
-  fill: var(--fz-trade-sell-outline);
+  fill: var(--fz-trade-sell-outline, #d97706);
 }
 .operation-tooltip-divider {
-  stroke: color-mix(in srgb, var(--fz-chart-tooltip-border) 72%, transparent);
+  stroke: var(--fz-tip-divider);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .operation-tooltip-dot.buy {
-  fill: var(--fz-trade-buy-outline);
+  fill: var(--fz-trade-buy-outline, #3b6ff5);
 }
 .operation-tooltip-dot.sell {
-  fill: var(--fz-trade-sell-outline);
+  fill: var(--fz-trade-sell-outline, #d97706);
 }
 .operation-tooltip-row-account,
 .operation-tooltip-row-total {
-  fill: var(--fz-chart-tooltip-text);
+  fill: var(--fz-tip-ink);
   font-size: 10px;
-  font-weight: 760;
+  font-weight: 650;
 }
 .operation-tooltip-row-total {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   text-anchor: end;
   font-variant-numeric: tabular-nums;
 }
 .operation-tooltip-row-detail {
-  fill: var(--fz-chart-tooltip-muted);
+  fill: var(--fz-tip-muted);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 9px;
-  font-weight: 620;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .operation-tooltip-row-adjustment {
   fill: var(--fz-accent);
   font-size: 8px;
-  font-weight: 700;
+  font-weight: 650;
 }
 .chart-tooltip {
   pointer-events: none;
@@ -1271,30 +1332,44 @@ function handlePointerLeave(event: PointerEvent) {
   vector-effect: non-scaling-stroke;
 }
 .tooltip-card-group {
-  filter: drop-shadow(0 8px 14px var(--fz-chart-tooltip-shadow));
+  filter: drop-shadow(0 10px 18px rgba(15, 23, 18, 0.14));
 }
 .tooltip-card {
-  fill: var(--fz-chart-tooltip);
-  stroke: var(--fz-chart-tooltip-border);
+  fill: var(--fz-tip-bg-solid);
+  stroke: var(--fz-tip-border);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 .tooltip-accent.rising {
-  fill: #25b982;
+  fill: var(--fz-tip-positive);
 }
 .tooltip-accent.falling {
-  fill: #dc6b67;
+  fill: var(--fz-tip-negative);
 }
 .tooltip-date {
-  fill: var(--fz-chart-tooltip-muted);
-  font-size: 10px;
-  font-weight: 620;
+  fill: var(--fz-tip-muted);
+  font-size: 10.5px;
+  font-weight: 600;
 }
 .tooltip-value {
-  fill: var(--fz-chart-tooltip-text);
-  font-size: 12px;
-  font-weight: 750;
+  fill: var(--fz-tip-ink);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11.5px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
+}
+.tooltip-ohlc-label {
+  fill: var(--fz-tip-muted);
+  font-size: 10px;
+  font-weight: 560;
+}
+.tooltip-ohlc-val {
+  fill: var(--fz-tip-ink);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 10.5px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  text-anchor: end;
 }
 </style>

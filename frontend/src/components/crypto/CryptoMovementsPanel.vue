@@ -17,6 +17,7 @@ export interface CryptoMovementsPanelProps {
   basePrice: (order: CryptoOrder) => number;
   baseAmount: (order: CryptoOrder) => number;
   baseFee: (order: CryptoOrder) => number;
+  embedded?: boolean;
 }
 
 const props = defineProps<CryptoMovementsPanelProps>();
@@ -56,6 +57,8 @@ function writeStorageItem(key: string, value: string) {
 const collapsed = ref(
   readStorageItem("finanzr-crypto-movements-collapsed") === "true",
 );
+
+const isCollapsed = computed(() => !props.embedded && collapsed.value);
 
 const movementSymbols = computed(() => {
   const names = new Map(
@@ -214,16 +217,17 @@ function applyMovementRange() {
 </script>
 
 <template>
-  <div class="fund-performance-panel movement-panel-host">
+  <div class="movement-panel-host">
     <article
-      class="fund-performance-panel movements-panel"
-      :class="{ collapsed }"
+      class="movements-panel crypto-movements-panel"
+      :class="{ 'is-embedded': props.embedded, collapsed: isCollapsed }"
     >
-      <header class="fund-secondary-header">
-        <div>
-          <p class="section-label">{{ t("crypto.movements.section") }}</p>
-          <h2>{{ t("crypto.movements.title") }}</h2>
-          <p class="fund-range-label">
+      <header class="inv-mov-toolbar">
+        <div class="inv-mov-head-copy">
+          <h2 v-if="!props.embedded" class="inv-mov-title">
+            {{ t("crypto.movements.title") }}
+          </h2>
+          <span class="inv-mov-meta">
             {{
               t(
                 filteredMovements.length === 1
@@ -233,10 +237,11 @@ function applyMovementRange() {
               )
             }}
             · {{ movementRangeLabel }}
-          </p>
+          </span>
         </div>
-        <div class="fund-collapsible-actions">
-          <div v-show="!collapsed" class="movement-filters">
+
+        <div class="inv-mov-actions-wrap">
+          <div v-show="!isCollapsed" class="inv-mov-filters movement-filters">
             <button type="button" class="add-movement" @click="emit('add')">
               + {{ t("crypto.movements.add") }}
             </button>
@@ -274,6 +279,7 @@ function applyMovementRange() {
             </button>
           </div>
           <InvestmentCollapseButton
+            v-if="!props.embedded"
             :collapsed="collapsed"
             controls="crypto-movements-content"
             :label="
@@ -287,19 +293,27 @@ function applyMovementRange() {
           />
         </div>
       </header>
-      <div v-show="!collapsed" id="crypto-movements-content">
-        <div class="fund-table-scroll">
-          <table class="fund-table movement-table">
+
+      <div v-show="!isCollapsed" id="crypto-movements-content">
+        <div v-if="filteredMovements.length" class="inv-table-wrap">
+          <table class="inv-mov-table movement-table">
+            <colgroup>
+              <col class="inv-mov-col-date" />
+              <col class="inv-mov-col-asset" />
+              <col class="inv-mov-col-exec" />
+              <col class="inv-mov-col-amount" />
+              <col class="inv-mov-col-actions" />
+            </colgroup>
             <thead>
               <tr>
                 <th>{{ t("crypto.movements.date") }}</th>
-                <th>{{ t("crypto.movements.movement") }}</th>
-                <th>{{ t("crypto.movements.asset") }}</th>
-                <th>{{ t("crypto.movements.account") }}</th>
-                <th>{{ t("crypto.movements.quantity") }}</th>
-                <th>{{ t("crypto.movements.price") }}</th>
-                <th>{{ t("crypto.movements.amount") }}</th>
-                <th>{{ t("crypto.movements.fee") }}</th>
+                <th>
+                  {{ t("shared.investmentNext.movements.assetAccountCol") }}
+                </th>
+                <th class="is-right">
+                  {{ t("shared.investmentNext.movements.executionCol") }}
+                </th>
+                <th class="is-right">{{ t("crypto.movements.amount") }}</th>
                 <th />
               </tr>
             </thead>
@@ -309,44 +323,60 @@ function applyMovementRange() {
                 :key="item.id"
                 :data-testid="'movement-' + item.id"
               >
-                <td>{{ props.displayDate(item.trade_date) }}</td>
                 <td>
-                  <span class="operation-pill" :class="operationGroup(item)">
-                    {{ movementLabel(item) }}</span
-                  >
+                  <div class="inv-mov-date-stack">
+                    <strong>{{ props.displayDate(item.trade_date) }}</strong>
+                    <span
+                      class="inv-op-pill operation-pill"
+                      :class="operationGroup(item)"
+                    >
+                      {{ movementLabel(item) }}
+                    </span>
+                  </div>
                 </td>
                 <td>
-                  <strong>{{ item.asset_name }}</strong
-                  ><small>{{ item.symbol }}</small>
+                  <div class="inv-mov-asset-stack">
+                    <strong>{{ item.asset_name }}</strong>
+                    <small>
+                      {{ item.account_name || props.selectedAccountLabel }}
+                      <template v-if="item.symbol">
+                        · {{ item.symbol }}</template
+                      >
+                    </small>
+                  </div>
                 </td>
-                <td>
-                  {{ item.account_name || props.selectedAccountLabel
-                  }}<small>{{
-                    item.platform || t("crypto.accounts.cryptoFallback")
-                  }}</small>
+                <td class="is-right">
+                  <div class="inv-cell-stack">
+                    <strong>{{ props.formatQuantity(item.quantity) }}</strong>
+                    <small>
+                      × {{ props.formatMoney(props.basePrice(item)) }}
+                      <template v-if="hasOriginalCurrency(item)">
+                        ({{ originalMoney(item.unit_price, item.currency) }})
+                      </template>
+                    </small>
+                  </div>
                 </td>
-                <td>{{ props.formatQuantity(item.quantity) }}</td>
-                <td>
-                  {{ props.formatMoney(props.basePrice(item))
-                  }}<small v-if="hasOriginalCurrency(item)">{{
-                    originalMoney(item.unit_price, item.currency)
-                  }}</small>
+                <td class="is-right">
+                  <div class="inv-cell-stack">
+                    <strong>{{
+                      props.formatMoney(props.baseAmount(item))
+                    }}</strong>
+                    <small v-if="props.baseFee(item) > 0">
+                      {{
+                        t("shared.investmentNext.movements.feeShort", {
+                          amount: props.formatMoney(props.baseFee(item)),
+                        })
+                      }}
+                      <template v-if="hasOriginalCurrency(item)">
+                        · {{ originalMoney(item.fee, item.currency) }}
+                      </template>
+                    </small>
+                    <small v-else-if="hasOriginalCurrency(item)">
+                      {{ originalMoney(item.net_amount, item.currency) }}
+                    </small>
+                  </div>
                 </td>
-                <td>
-                  <strong>{{
-                    props.formatMoney(props.baseAmount(item))
-                  }}</strong
-                  ><small v-if="hasOriginalCurrency(item)">{{
-                    originalMoney(item.net_amount, item.currency)
-                  }}</small>
-                </td>
-                <td>
-                  {{ props.formatMoney(props.baseFee(item))
-                  }}<small v-if="hasOriginalCurrency(item)">{{
-                    originalMoney(item.fee, item.currency)
-                  }}</small>
-                </td>
-                <td>
+                <td class="is-right">
                   <InvestmentMovementActions
                     :edit-label="t('crypto.movements.edit')"
                     :delete-label="t('crypto.movements.delete')"
@@ -358,12 +388,14 @@ function applyMovementRange() {
             </tbody>
           </table>
         </div>
-        <div v-if="!filteredMovements.length" class="fund-empty-compact">
-          {{ t("crypto.movements.noResults") }}
+
+        <div v-else class="inv-empty-box fund-empty-compact">
+          <strong>{{ t("crypto.movements.noResults") }}</strong>
         </div>
+
         <nav
-          v-else-if="movementPages > 1"
-          class="movement-pagination"
+          v-if="filteredMovements.length && movementPages > 1"
+          class="inv-mov-pagination movement-pagination"
           :aria-label="t('crypto.movements.paginationAria')"
         >
           <span>{{
@@ -372,18 +404,18 @@ function applyMovementRange() {
               pages: movementPages,
             })
           }}</span>
-          <div>
+          <div class="inv-mov-pagination-controls">
             <button
               type="button"
               :disabled="movementPage === 1"
-              @click="movementPage -= 1"
+              @click="movementPage--"
             >
               {{ t("crypto.movements.previous") }}
             </button>
             <button
               type="button"
               :disabled="movementPage === movementPages"
-              @click="movementPage += 1"
+              @click="movementPage++"
             >
               {{ t("crypto.movements.next") }}
             </button>
@@ -394,22 +426,18 @@ function applyMovementRange() {
 
     <dialog
       ref="movementCalendarDialog"
-      class="calendar-dialog movement-calendar-dialog"
+      class="inv-dialog calendar-dialog"
       aria-labelledby="movement-calendar-title"
       @cancel.prevent="closeMovementCalendar"
     >
       <form @submit.prevent="applyMovementRange">
         <header>
-          <div>
-            <p class="section-label">
-              {{ t("crypto.movements.filterSection") }}
-            </p>
-            <h2 id="movement-calendar-title">
-              {{ t("crypto.calendar.selectDates") }}
-            </h2>
-          </div>
+          <p>{{ t("crypto.movements.title") }}</p>
+          <h2 id="movement-calendar-title">
+            {{ t("crypto.calendar.selectDates") }}
+          </h2>
         </header>
-        <div class="calendar-fields">
+        <div class="inv-dialog-fields inv-dialog-fields--dates calendar-fields">
           <label>
             <span>{{ t("crypto.calendar.from") }}</span>
             <input
@@ -447,274 +475,31 @@ function applyMovementRange() {
 .movement-panel-host {
   display: contents;
 }
-.fund-performance-panel {
-  margin-top: 20px;
-  padding: 24px;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 22px;
-  background: var(--fz-surface);
-  box-shadow: var(--fz-shadow);
-}
-.movements-panel {
-  margin-top: 20px;
-  padding: 24px;
-  overflow: hidden;
-}
-.fund-secondary-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 18px;
-}
-.fund-secondary-header h2 {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 750;
-  letter-spacing: -0.03em;
-}
-.fund-range-label {
-  margin: 7px 0 0;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.fund-collapsible-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.movement-filters {
-  display: flex;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.movement-filters select,
-.movement-filters button {
-  min-height: 34px;
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 9px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 11px;
-}
-.movement-filters .add-movement {
-  background: var(--fz-accent);
-  color: #fff;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.fund-table-scroll {
-  overflow-x: auto;
-}
-.fund-table {
-  width: 100%;
-  min-width: 980px;
+
+.movements-panel:not(.is-embedded) {
   margin-top: 18px;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-.fund-table th {
-  padding: 0 10px 9px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 700;
-  text-align: right;
-  border-bottom: 1px solid var(--fz-line);
-}
-.fund-table th:first-child,
-.fund-table td:first-child,
-.fund-table th:nth-child(2),
-.fund-table td:nth-child(2) {
-  text-align: left;
-}
-.fund-table td {
-  padding: 11px 10px;
-  border-bottom: 1px solid var(--fz-line);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.fund-table td small {
-  display: block;
-  color: var(--fz-muted);
-  font-size: 9px;
-}
-.movement-row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 5px;
-}
-.movement-row-actions button {
-  padding: 6px 8px;
+  padding: 24px;
   border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 690;
-  cursor: pointer;
-}
-.movement-row-actions button:hover {
-  border-color: var(--fz-accent);
-  color: var(--fz-ink);
-}
-.movement-row-actions .delete {
-  color: var(--fz-negative);
-}
-.movement-pagination {
-  margin-top: 15px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  color: var(--fz-muted);
-  font-size: 11px;
-}
-.movement-pagination button {
-  padding: 7px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.movement-pagination button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-.fund-empty-compact {
-  min-height: 180px;
-  display: grid;
-  place-content: center;
-  gap: 5px;
-  color: var(--fz-muted);
-  font-size: 10px;
-  text-align: center;
-}
-.calendar-dialog {
-  width: min(520px, calc(100vw - 32px));
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--fz-line);
-  border-radius: 20px;
+  border-radius: 16px;
   background: var(--fz-surface);
-  color: var(--fz-ink);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.34);
 }
-.calendar-dialog::backdrop {
-  background: rgba(6, 11, 8, 0.68);
-  backdrop-filter: blur(5px);
-}
-.calendar-dialog form {
-  padding: 23px;
-}
-.calendar-dialog header {
+
+.inv-mov-head-copy {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
+  flex-direction: column;
+  gap: 2px;
 }
-.calendar-dialog h2 {
-  font-size: 18px;
+
+.inv-mov-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
 }
-.calendar-fields {
-  margin-top: 23px;
-  padding: 18px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: 12px;
-  border-radius: 14px;
-  background: var(--fz-surface-soft);
-}
-.calendar-fields label {
-  display: grid;
-  gap: 7px;
-}
-.calendar-fields label span {
-  color: var(--fz-muted);
-  font-size: 11px;
-  font-weight: 690;
-}
-.calendar-fields > span {
-  padding-bottom: 9px;
-  color: var(--fz-muted);
-}
-.calendar-fields input {
-  width: 100%;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 11px;
-  font-weight: 720;
-}
-.calendar-dialog-actions {
-  margin-top: 20px;
+
+.inv-mov-actions-wrap {
   display: flex;
-  justify-content: flex-end;
-  gap: 9px;
-}
-.calendar-dialog-actions button {
-  padding: 9px 13px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fz-muted);
-  font-size: 12px;
-  font-weight: 710;
-  cursor: pointer;
-}
-.calendar-dialog-actions .primary {
-  border-color: var(--fz-accent);
-  background: var(--fz-accent);
-  color: #f4fff9;
-}
-.calendar-dialog-actions button:disabled {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
-@media (max-width: 1050px) {
-  .fund-secondary-header {
-    align-items: stretch;
-    flex-direction: column;
-  }
-}
-@media (max-width: 720px) {
-  .fund-performance-panel {
-    padding: 19px 17px;
-    border-radius: 18px;
-  }
-  .fund-secondary-header {
-    display: grid;
-    justify-content: stretch;
-    gap: 14px;
-  }
-  .fund-collapsible-actions {
-    width: 100%;
-    flex-wrap: wrap;
-  }
-  .fund-collapsible-actions .movement-filters {
-    width: 100%;
-    order: 2;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .fund-collapsible-actions .movement-filters select,
-  .fund-collapsible-actions .movement-filters button {
-    width: 100%;
-    min-width: 0;
-  }
-  .calendar-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .calendar-fields > span {
-    display: none;
-  }
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 </style>

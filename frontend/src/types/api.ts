@@ -443,4 +443,32 @@ export interface FetchFxRatesResult {
   updated_count: number;
   errors: string[];
 }
+export interface FxExposureSource {
+  source:
+    | "savings"
+    | "manual_investments"
+    | "funds"
+    | "stocks"
+    | "crypto"
+    | "manual_assets"
+    | "crowdfunding";
+  value: number;
+  count: number;
+}
+export interface FxExposureCurrency {
+  currency: string;
+  value: number;
+  share: number;
+  is_base: boolean;
+  impact_5pct: number;
+  position_count: number;
+  sources: FxExposureSource[];
+}
+export interface FxExposureResponse {
+  base_currency: string;
+  total_value: number;
+  foreign_value: number;
+  foreign_share: number;
+  currencies: FxExposureCurrency[];
+}
 export type ApiRow = Record<string, string | number | boolean | null>;

@@ -49,6 +49,28 @@ export const realEstateMessages = defineMessageCatalog(
       maturities: {
         empty: "No scheduled maturities",
         title: "Upcoming maturities",
+        today: "Today",
+        chartAria:
+          "Chronological timeline of active crowdfunding projects and scheduled maturities",
+      },
+      views: {
+        aria: "Overview perspective",
+        horizon: "Timeline",
+        platforms: "By platform",
+      },
+      ledger: {
+        project: "Project",
+        termStatus: "Status / term",
+        irrTerm: "IRR / term",
+        periodDates: "Period",
+        withholding: "Withholding",
+      },
+      platforms: {
+        all: "All platforms",
+        filterAria: "Filter active projects by platform",
+        projectCount: "{count} active | {count} active",
+        avgIrr: "Avg IRR {irr}",
+        emptyActive: "No active capital across platforms yet.",
       },
       projects: {
         title: "Crowdfunding projects",
@@ -63,6 +85,7 @@ export const realEstateMessages = defineMessageCatalog(
       actions: {
         newInvestment: "New investment",
         addInvestment: "Add investment",
+        edit: "Edit",
         editNamed: "Edit {name}",
         deleteProject: "Delete project",
         saveInvestment: "Save investment",
@@ -162,6 +185,27 @@ export const realEstateMessages = defineMessageCatalog(
       maturities: {
         empty: "Sin vencimientos programados",
         title: "Próximos vencimientos",
+        today: "Hoy",
+        chartAria: "Cronograma de proyectos activos y vencimientos previstos",
+      },
+      views: {
+        aria: "Vista del resumen",
+        horizon: "Cronograma",
+        platforms: "Por plataforma",
+      },
+      ledger: {
+        project: "Proyecto",
+        termStatus: "Estado / plazo",
+        irrTerm: "TIR / plazo",
+        periodDates: "Vigencia",
+        withholding: "Retención",
+      },
+      platforms: {
+        all: "Todas",
+        filterAria: "Filtrar proyectos activos por plataforma",
+        projectCount: "{count} activo | {count} activos",
+        avgIrr: "TIR media {irr}",
+        emptyActive: "Aún no hay capital vivo en plataformas.",
       },
       projects: {
         title: "Proyectos de crowdfunding",
@@ -178,6 +222,7 @@ export const realEstateMessages = defineMessageCatalog(
       actions: {
         newInvestment: "Nueva inversión",
         addInvestment: "Añadir inversión",
+        edit: "Editar",
         editNamed: "Editar {name}",
         deleteProject: "Eliminar proyecto",
         saveInvestment: "Guardar inversión",

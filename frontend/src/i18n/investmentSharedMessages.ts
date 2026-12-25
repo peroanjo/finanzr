@@ -111,6 +111,9 @@ export const investmentSharedMessages = defineMessageCatalog(
         fee: "Fee {value}",
         totalAndFee: "Total {total} · Fee {fee}",
         chartAdjustment: "Chart adjustment · {label}",
+        open: "Open",
+        high: "High",
+        low: "Low",
         close: "Close {value}",
         intervals: {
           auto: "Auto",
@@ -150,6 +153,39 @@ export const investmentSharedMessages = defineMessageCatalog(
         groupAria: "Return format",
         percentAria: "Show percentage return",
         pnlAria: "Show profit and loss",
+      },
+      investmentNext: {
+        tabs: {
+          aria: "Section view",
+          positions: "Positions",
+          movements: "Transactions",
+        },
+        allocation: {
+          modeAria: "Allocation grouping",
+          byAsset: "By fund",
+          byCategory: "By category",
+          uncategorized: "Uncategorized",
+        },
+        hero: {
+          updatedAt: "Updated {date}",
+          openPositions:
+            "No open positions | {count} open position | {count} open positions",
+          valueVsCost: "Value vs. cost",
+          returnMode: "Return %",
+        },
+        positions: {
+          positionCol: "Position",
+          avgShort: "Avg {price}",
+          weightShort: "{share} weight",
+          resultCol: "Result",
+          edit: "Edit",
+        },
+        movements: {
+          assetAccountCol: "Asset / account",
+          executionCol: "Qty × price",
+          feeShort: "Fee {amount}",
+          originalShort: "Orig. {amount}",
+        },
       },
     },
   },
@@ -264,6 +300,9 @@ export const investmentSharedMessages = defineMessageCatalog(
         fee: "Comisión {value}",
         totalAndFee: "Total {total} · Comisión {fee}",
         chartAdjustment: "Ajuste gráfico · {label}",
+        open: "Apertura",
+        high: "Máximo",
+        low: "Mínimo",
         close: "Cierre {value}",
         intervals: {
           auto: "Auto",
@@ -304,6 +343,39 @@ export const investmentSharedMessages = defineMessageCatalog(
         groupAria: "Formato de rentabilidad",
         percentAria: "Mostrar rendimiento porcentual",
         pnlAria: "Mostrar pérdidas y ganancias",
+      },
+      investmentNext: {
+        tabs: {
+          aria: "Vista de sección",
+          positions: "Posiciones",
+          movements: "Movimientos",
+        },
+        allocation: {
+          modeAria: "Agrupación de distribución",
+          byAsset: "Por fondo",
+          byCategory: "Por categoría",
+          uncategorized: "Sin categoría",
+        },
+        hero: {
+          updatedAt: "Act. {date}",
+          openPositions:
+            "Sin posiciones abiertas | {count} posición abierta | {count} posiciones abiertas",
+          valueVsCost: "Valor vs. aportado",
+          returnMode: "Rentabilidad %",
+        },
+        positions: {
+          positionCol: "Posición",
+          avgShort: "Medio {price}",
+          weightShort: "{share} peso",
+          resultCol: "Resultado",
+          edit: "Editar",
+        },
+        movements: {
+          assetAccountCol: "Activo / cuenta",
+          executionCol: "Cant. × precio",
+          feeShort: "Com. {amount}",
+          originalShort: "Orig. {amount}",
+        },
       },
     },
   },
