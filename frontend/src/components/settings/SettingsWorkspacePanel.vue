@@ -11,6 +11,7 @@ import { useI18n } from "vue-i18n";
 import { registerMessages } from "../../i18n";
 import { workspaceMessages } from "../../i18n/workspaceMessages";
 import { api, json } from "../../api/client";
+import { clearChartCache } from "../../api/chartCache";
 import { useSessionStore } from "../../stores/session";
 import type { UserSession } from "../../types/api";
 
@@ -209,6 +210,7 @@ function shareResources(items: ShareResource[], access: string) {
           access,
         }),
       );
+      clearChartCache();
       completed++;
       sharingStatus.value = t("workspace.sharedProgress", {
         count: completed,
@@ -233,6 +235,7 @@ function changeSharePermission(share: ResourceShare, access: string) {
 function revokeShare(share: ResourceShare) {
   return updateSharing(async () => {
     await api(`/workspaces/shares/${share.id}`, { method: "DELETE" });
+    clearChartCache();
     sharingStatus.value = t("workspace.stoppedSharing", { name: share.name });
   });
 }

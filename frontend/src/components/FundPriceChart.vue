@@ -468,11 +468,12 @@ function closeActiveOperation(event: Event) {
   target?.blur();
 }
 
-function render() {
+function render(animate = true) {
   const previousActiveId = activeOperationId.value;
   priceTooltip.value = null;
   markerPositions.value = {};
   chart?.destroy();
+  chart = null;
   if (
     previousActiveId &&
     !operationMarkers.value.some((marker) => marker.id === previousActiveId)
@@ -599,6 +600,7 @@ function render() {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: animate ? { duration: 180 } : false,
       interaction: { intersect: false, mode: "nearest" },
       plugins: {
         legend: { display: false },
@@ -664,10 +666,10 @@ function render() {
 }
 
 onMounted(() => {
-  render();
+  render(true);
   const shell = canvas.value?.closest(".app-shell");
   if (shell) {
-    themeObserver = new MutationObserver(render);
+    themeObserver = new MutationObserver(() => render(false));
     themeObserver.observe(shell, {
       attributes: true,
       attributeFilter: ["data-theme"],
@@ -682,13 +684,13 @@ watch(
     locale.value,
     reportingCurrency.value,
   ],
-  render,
-  { deep: true },
+  () => render(true),
 );
 onBeforeUnmount(() => {
   themeObserver?.disconnect();
   cancelClose();
   chart?.destroy();
+  chart = null;
 });
 </script>
 

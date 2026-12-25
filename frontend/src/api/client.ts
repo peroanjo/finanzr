@@ -4,6 +4,22 @@ let csrfToken = "";
 let workspaceId: string | null = null;
 let workspaceGeneration = 0;
 const pending = new Set<AbortController>();
+type WorkspaceContextListener = () => void;
+const workspaceListeners = new Set<WorkspaceContextListener>();
+
+export function onWorkspaceContextChange(
+  listener: WorkspaceContextListener,
+): () => void {
+  workspaceListeners.add(listener);
+  return () => {
+    workspaceListeners.delete(listener);
+  };
+}
+
+export function getWorkspaceGeneration(): number {
+  return workspaceGeneration;
+}
+
 function contextChanged() {
   const error = new Error(clientMessage("workspaceChanged"));
   error.name = "WorkspaceContextChangedError";
@@ -25,6 +41,7 @@ export function setWorkspaceContext(id: string | null) {
   workspaceGeneration += 1;
   for (const controller of pending) controller.abort();
   pending.clear();
+  for (const listener of workspaceListeners) listener();
 }
 
 type ApiClientMessageKey = keyof typeof apiMessages.en.apiClient;

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from django.db.models import Case, IntegerField, QuerySet, Value, When
+from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from django.utils.translation import gettext_lazy as _
 
 from .models import FxRate, WorkspaceFxOverride
@@ -251,6 +252,116 @@ def _fetch_pair_rate(
     )
 
 
+def _latest_within_window(
+    sorted_dates: list[date],
+    values: list[tuple[Decimal, str]],
+    requested_date: date,
+) -> tuple[date, Decimal, str] | None:
+    """Return the latest stored entry on or before ``requested_date`` within 7 days."""
+    index = bisect_right(sorted_dates, requested_date) - 1
+    if index < 0:
+        return None
+    rate_date = sorted_dates[index]
+    if rate_date < requested_date - timedelta(days=7):
+        return None
+    rate, source = values[index]
+    return rate_date, rate, source
+
+
+def _sorted_series(
+    by_date: dict[date, tuple[Decimal, str]],
+) -> tuple[list[date], list[tuple[Decimal, str]]]:
+    if not by_date:
+        return [], []
+    ordered_dates = sorted(by_date)
+    return ordered_dates, [by_date[item] for item in ordered_dates]
+
+
+def _stored_conversions_batch(
+    quote: str,
+    base: str,
+    dates: list[date],
+    *,
+    workspace: Workspace | None,
+) -> tuple[dict[date, FxConversion], list[date]]:
+    """Resolve stored FX rates for many dates in at most two SQL queries."""
+    window_start = dates[0] - timedelta(days=7)
+    window_end = dates[-1]
+
+    direct_override_by_date: dict[date, tuple[Decimal, str]] = {}
+    inverse_override_by_date: dict[date, tuple[Decimal, str]] = {}
+    if workspace is not None:
+        override_rows = (
+            WorkspaceFxOverride.objects.filter(
+                workspace=workspace,
+                rate_date__gte=window_start,
+                rate_date__lte=window_end,
+            )
+            .filter(
+                Q(quote_currency=quote, base_currency=base)
+                | Q(quote_currency=base, base_currency=quote)
+            )
+            .order_by("-rate_date", "-updated_at", "pk")
+            .values_list("quote_currency", "base_currency", "rate_date", "rate", "source")
+        )
+        for row_quote, row_base, rate_date, rate, row_source in override_rows:
+            if row_quote == quote and row_base == base:
+                direct_override_by_date.setdefault(rate_date, (rate, row_source))
+            elif row_quote == base and row_base == quote:
+                inverse_override_by_date.setdefault(rate_date, (rate, row_source))
+
+    quote_pair, base_pair, scale = _pair_details(quote, base)
+    direct_provider_by_date: dict[date, tuple[Decimal, str]] = {}
+    inverse_provider_by_date: dict[date, tuple[Decimal, str]] = {}
+    provider_rows = (
+        _provider_priority(
+            FxRate.objects.filter(
+                rate_date__gte=window_start,
+                rate_date__lte=window_end,
+            ).filter(
+                Q(quote_currency=quote_pair, base_currency=base_pair)
+                | Q(quote_currency=base_pair, base_currency=quote_pair)
+            )
+        )
+        .order_by("-rate_date", "source_priority", "source", "created_at", "pk")
+        .values_list("quote_currency", "base_currency", "rate_date", "rate", "source")
+    )
+    for row_quote, row_base, rate_date, rate, row_source in provider_rows:
+        if row_quote == quote_pair and row_base == base_pair:
+            direct_provider_by_date.setdefault(rate_date, (rate, row_source))
+        elif row_quote == base_pair and row_base == quote_pair:
+            inverse_provider_by_date.setdefault(rate_date, (rate, row_source))
+
+    direct_ov_dates, direct_ov_vals = _sorted_series(direct_override_by_date)
+    inverse_ov_dates, inverse_ov_vals = _sorted_series(inverse_override_by_date)
+    direct_pr_dates, direct_pr_vals = _sorted_series(direct_provider_by_date)
+    inverse_pr_dates, inverse_pr_vals = _sorted_series(inverse_provider_by_date)
+
+    resolved: dict[date, FxConversion] = {}
+    missing: list[date] = []
+    for requested_date in dates:
+        if direct_ov := _latest_within_window(direct_ov_dates, direct_ov_vals, requested_date):
+            rate_date, rate, row_source = direct_ov
+            resolved[requested_date] = FxConversion(rate, rate_date, row_source)
+            continue
+        if inverse_ov := _latest_within_window(inverse_ov_dates, inverse_ov_vals, requested_date):
+            rate_date, rate, row_source = inverse_ov
+            resolved[requested_date] = FxConversion(Decimal("1") / rate, rate_date, row_source)
+            continue
+        if direct_pr := _latest_within_window(direct_pr_dates, direct_pr_vals, requested_date):
+            rate_date, rate, row_source = direct_pr
+            resolved[requested_date] = FxConversion(rate * scale, rate_date, row_source)
+            continue
+        if inverse_pr := _latest_within_window(inverse_pr_dates, inverse_pr_vals, requested_date):
+            rate_date, rate, row_source = inverse_pr
+            resolved[requested_date] = FxConversion(
+                Decimal("1") / rate * scale, rate_date, row_source
+            )
+            continue
+        missing.append(requested_date)
+    return resolved, missing
+
+
 def rates_to_base(
     quote_currency: object,
     base_currency: object,
@@ -258,7 +369,7 @@ def rates_to_base(
     *,
     workspace: Workspace | None = None,
 ) -> dict[date, FxConversion]:
-    """Resolve a whole historical series with one market-data request."""
+    """Resolve a whole historical series with batched DB reads and at most one market request."""
     quote = normalize_currency(quote_currency)
     base = normalize_currency(base_currency)
     dates = sorted(set(requested_dates))
@@ -268,15 +379,12 @@ def rates_to_base(
         return {value: FxConversion(Decimal("1"), value, "identity") for value in dates}
 
     quote_pair, base_pair, scale = _pair_details(quote, base)
-    result: dict[date, FxConversion] = {}
-    missing: list[date] = []
-    for requested_date in dates:
-        stored = _stored_conversion(quote, base, requested_date, workspace=workspace)
-        if stored is None:
-            missing.append(requested_date)
-        else:
-            result[requested_date] = stored
+    result, missing = _stored_conversions_batch(quote, base, dates, workspace=workspace)
     if not missing:
+        return result
+    if quote_pair == base_pair:
+        for requested_date in missing:
+            result[requested_date] = FxConversion(scale, requested_date, "identity")
         return result
 
     start = missing[0] - timedelta(days=14)
@@ -314,38 +422,34 @@ def rates_to_base(
             % {"quote": quote, "base": base, "detail": detail}
         )
 
-    for rate_date, rate in points_by_date.items():
-        FxRate.objects.get_or_create(
-            quote_currency=quote_pair,
-            base_currency=base_pair,
-            rate_date=rate_date,
-            source=source,
-            defaults={"rate": rate},
-        )
-    for requested_date in dates:
-        if requested_date in result:
-            continue
-        exact = points_by_date.get(requested_date)
-        if exact is None:
-            prior = [
-                value
-                for value in points_by_date
-                if requested_date - timedelta(days=7) <= value < requested_date
-            ]
-            if prior:
-                selected_date = max(prior)
-                exact = points_by_date[selected_date]
-            else:
-                raise CurrencyConversionError(
-                    _("No exchange rate is available for %(quote)s/%(base)s on %(date)s")
-                    % {
-                        "quote": quote,
-                        "base": base,
-                        "date": requested_date.isoformat(),
-                    }
-                )
+    FxRate.objects.bulk_create(
+        [
+            FxRate(
+                quote_currency=quote_pair,
+                base_currency=base_pair,
+                rate_date=rate_date,
+                rate=rate,
+                source=source,
+            )
+            for rate_date, rate in points_by_date.items()
+        ],
+        ignore_conflicts=True,
+    )
+    sorted_yahoo_dates = sorted(points_by_date)
+    for requested_date in missing:
+        index = bisect_right(sorted_yahoo_dates, requested_date) - 1
+        if index >= 0 and sorted_yahoo_dates[index] >= requested_date - timedelta(days=7):
+            selected_date = sorted_yahoo_dates[index]
+            exact = points_by_date[selected_date]
         else:
-            selected_date = requested_date
+            raise CurrencyConversionError(
+                _("No exchange rate is available for %(quote)s/%(base)s on %(date)s")
+                % {
+                    "quote": quote,
+                    "base": base,
+                    "date": requested_date.isoformat(),
+                }
+            )
         result[requested_date] = FxConversion(exact * scale, selected_date, source)
     return result
 

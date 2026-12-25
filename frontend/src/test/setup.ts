@@ -1,5 +1,6 @@
 import { config } from "@vue/test-utils";
 import { beforeEach } from "vitest";
+import { clearChartCache } from "../api/chartCache";
 import { applyLocale, i18n, registerMessages } from "../i18n";
 import { coreMessages } from "../i18n/coreMessages";
 import { viewMessagesA } from "../i18n/viewMessagesA";
@@ -21,5 +22,6 @@ registerMessages(apiMessages);
 config.global.plugins = [i18n];
 
 beforeEach(() => {
+  clearChartCache();
   applyLocale("es-ES");
 });

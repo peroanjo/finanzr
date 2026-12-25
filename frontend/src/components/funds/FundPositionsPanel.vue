@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import FundPriceChart from "../../components/FundPriceChart.vue";
 import type { NormalizedLineChartPoint } from "../../domain/investments/normalized";
@@ -51,6 +51,7 @@ export interface FundPositionsPanelProps {
 const props = defineProps<FundPositionsPanelProps>();
 const emit = defineEmits<{
   "toggle-fund": [instrumentId: string];
+  "prefetch-fund": [instrumentId: string];
   "select-range": [range: PerformanceRange];
   "retry-chart": [];
   "edit-fund": [position: FundPosition];
@@ -61,6 +62,25 @@ const collapsed = ref(
   localStorage.getItem("finanzr-funds-positions-collapsed") === "true",
 );
 const hoveredAllocKey = ref<string | null>(null);
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelPrefetch() {
+  if (prefetchTimer !== null) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+}
+
+function schedulePrefetch(instrumentId: string) {
+  cancelPrefetch();
+  if (props.selectedFund === instrumentId) return;
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null;
+    emit("prefetch-fund", instrumentId);
+  }, 180);
+}
+
+onBeforeUnmount(cancelPrefetch);
 
 const isCollapsed = computed(() => !props.embedded && collapsed.value);
 
@@ -121,6 +141,7 @@ function toggleCollapsed() {
 }
 
 function toggleFund(instrumentId: string) {
+  cancelPrefetch();
   emit("toggle-fund", instrumentId);
 }
 </script>
@@ -370,6 +391,8 @@ function toggleFund(instrumentId: string) {
                   'is-highlighted': isRowHighlighted(position),
                 }"
                 @click="toggleFund(position.instrument_id)"
+                @pointerenter="schedulePrefetch(position.instrument_id)"
+                @pointerleave="cancelPrefetch"
               >
                 <td>
                   <div class="inv-asset-cell">
@@ -575,16 +598,30 @@ function toggleFund(instrumentId: string) {
                       </div>
                     </div>
 
-                    <div class="inv-drawer-body">
+                    <div
+                      class="inv-drawer-body"
+                      :class="{
+                        'is-refreshing':
+                          props.fundChartLoading &&
+                          props.fundChartPoints.length > 0,
+                      }"
+                      :aria-busy="props.fundChartLoading ? 'true' : undefined"
+                    >
                       <div
-                        v-if="props.fundChartLoading"
+                        v-if="
+                          props.fundChartLoading &&
+                          !props.fundChartPoints.length
+                        "
                         class="inv-chart-state fund-chart-state"
                       >
                         {{ t("funds.priceChart.loading") }}
                       </div>
                       <div
-                        v-else-if="props.fundChartError"
+                        v-else-if="
+                          props.fundChartError && !props.fundChartPoints.length
+                        "
                         class="inv-chart-state fund-chart-state error-state"
+                        role="alert"
                       >
                         <strong>{{ t("funds.priceChart.unavailable") }}</strong>
                         <p>{{ props.fundChartError }}</p>
@@ -592,14 +629,26 @@ function toggleFund(instrumentId: string) {
                           {{ t("funds.actions.retry") }}
                         </button>
                       </div>
-                      <FundPriceChart
+                      <div
                         v-else-if="props.fundChartPoints.length"
-                        :points="props.fundChartPoints"
-                        :orders="props.selectedFundOrders"
-                        :average-price="
-                          props.selectedFundPosition?.average_price ?? null
-                        "
-                      />
+                        class="inv-chart-live"
+                      >
+                        <FundPriceChart
+                          :points="props.fundChartPoints"
+                          :orders="props.selectedFundOrders"
+                          :average-price="
+                            props.selectedFundPosition?.average_price ?? null
+                          "
+                        />
+                        <span
+                          v-if="props.fundChartLoading"
+                          class="inv-chart-refresh-pill"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          {{ t("funds.priceChart.loading") }}
+                        </span>
+                      </div>
                       <div v-else class="inv-chart-state">
                         {{ t("funds.priceChart.noHistory") }}
                       </div>

@@ -12,6 +12,10 @@ from finanzr.domain.funds import (
     calculate_fund_positions,
     calculate_fund_realized_pnl,
 )
+from finanzr.domain.investment_performance import (
+    active_performance_assets,
+    calculate_investment_performance,
+)
 from finanzr.domain.investments import monthly_pnl
 from finanzr.domain.net_worth import current_total, monthly_history
 from finanzr.domain.real_estate import live_capital, live_capital_for_month, new_capital
@@ -943,6 +947,547 @@ class TestMonthlyFundHistory(unittest.TestCase):
             prices_by_month={},
         )
         self.assertEqual(result, [1.0, 1.0])
+
+
+def _legacy_investment_performance(
+    records,
+    histories,
+    *,
+    kind="fund",
+    account_id="all",
+    splits=(),
+    ignore_savebacks=False,
+    timeline_start=None,
+    timeline_end=None,
+):
+    """Exact pre-Phase-3 reference algorithm for parity verification."""
+    from finanzr.domain.investment_performance import (
+        _FUND_BUYS,
+        _FUND_SELLS,
+        _FUND_TRANSFER_IN,
+        _FUND_TRANSFER_OUT,
+        _TRADED_BUYS,
+        _TRADED_SELLS,
+        _account,
+        _amount,
+        _asset,
+        _is_saveback,
+        _operation,
+        _quantity,
+        _record_date,
+        _record_sort_key,
+        _text,
+    )
+    from finanzr.domain.money import ZERO, decimal
+
+    selected_account = _text(account_id)
+    selected = [
+        dict(record)
+        for record in records
+        if (selected_account in {"", "all"} or _account(record) == selected_account)
+        and (not timeline_end or _record_date(record) <= timeline_end)
+    ]
+    buys = _FUND_BUYS if kind == "fund" else _TRADED_BUYS
+    sells = _FUND_SELLS if kind == "fund" else _TRADED_SELLS
+    external_buys = {"SUSCRIPCION", "buy", "BUY"} if kind == "fund" else _TRADED_BUYS
+    external_sells = {"REEMBOLSO", "sell", "SELL"} if kind == "fund" else _TRADED_SELLS
+    selected.sort(key=_record_sort_key)
+    usable_assets = {
+        _asset(record, kind)
+        for record in selected
+        if _asset(record, kind)
+        and _asset(record, kind) in histories
+        and histories[_asset(record, kind)]
+    }
+    if not usable_assets:
+        return []
+    all_dates_set = {
+        _text(value)[:10]
+        for asset in usable_assets
+        for value in histories.get(asset, {})
+        if _text(value)[:10]
+        and (not timeline_start or _text(value)[:10] >= timeline_start)
+        and (not timeline_end or _text(value)[:10] <= timeline_end)
+    }
+    all_dates_set.update(
+        _record_date(record)
+        for record in selected
+        if _record_date(record)
+        and (not timeline_start or _record_date(record) >= timeline_start)
+        and (not timeline_end or _record_date(record) <= timeline_end)
+    )
+    all_dates = sorted(all_dates_set)
+    if not all_dates:
+        return []
+    grouped_splits = {}
+    if kind == "stock":
+        for split in splits:
+            asset = _text(split.get("isin") or split.get("asset_id"))
+            if asset:
+                grouped_splits.setdefault(asset, []).append(split)
+
+    def split_factor(asset, order_date, as_of):
+        factor = Decimal("1")
+        for split in grouped_splits.get(asset, ()):
+            split_date = _text(split.get("fecha") or split.get("effective_date"))[:10]
+            if not split_date or not (order_date < split_date <= as_of):
+                continue
+            try:
+                ratio = decimal(split.get("ratio"))
+            except (ArithmeticError, ValueError):
+                continue
+            if ratio > ZERO:
+                factor *= ratio
+        return factor
+
+    def amount_for(record):
+        if ignore_savebacks and kind == "stock" and _is_saveback(record):
+            return ZERO
+        return _amount(record)
+
+    data = []
+    for as_of in all_dates:
+        if kind == "fund" and selected_account in {"", "all"}:
+            out = sum(
+                (
+                    _amount(r)
+                    for r in selected
+                    if _operation(r) == _FUND_TRANSFER_OUT and _record_date(r) <= as_of
+                ),
+                ZERO,
+            )
+            inc = sum(
+                (
+                    _amount(r)
+                    for r in selected
+                    if _operation(r) == _FUND_TRANSFER_IN and _record_date(r) <= as_of
+                ),
+                ZERO,
+            )
+            total_value = max(ZERO, out - inc)
+        else:
+            total_value = ZERO
+        priced_asset = False
+        for asset in sorted(usable_assets):
+            available_prices = {
+                _text(value)[:10]: price
+                for value, price in histories.get(asset, {}).items()
+                if _text(value)[:10] <= as_of and price not in (None, "")
+            }
+            raw_price = available_prices.get(max(available_prices)) if available_prices else None
+            if raw_price in (None, ""):
+                continue
+            priced_asset = True
+            quantity = ZERO
+            for record in selected:
+                if _asset(record, kind) != asset or _record_date(record) > as_of:
+                    continue
+                operation = _operation(record)
+                sign = (
+                    Decimal("1")
+                    if operation in buys
+                    else Decimal("-1")
+                    if operation in sells
+                    else ZERO
+                )
+                if sign:
+                    quantity += (
+                        sign * _quantity(record) * split_factor(asset, _record_date(record), as_of)
+                    )
+            if quantity > ZERO:
+                total_value += quantity * decimal(raw_price)
+        contributions = sum(
+            (
+                amount_for(r)
+                for r in selected
+                if _operation(r) in external_buys and _record_date(r) <= as_of
+            ),
+            ZERO,
+        )
+        withdrawals = sum(
+            (
+                amount_for(r)
+                for r in selected
+                if _operation(r) in external_sells and _record_date(r) <= as_of
+            ),
+            ZERO,
+        )
+        if kind == "fund" and selected_account not in {"", "all"}:
+            contributions += sum(
+                (
+                    _amount(r)
+                    for r in selected
+                    if _operation(r) == _FUND_TRANSFER_IN and _record_date(r) <= as_of
+                ),
+                ZERO,
+            )
+            withdrawals += sum(
+                (
+                    _amount(r)
+                    for r in selected
+                    if _operation(r) == _FUND_TRANSFER_OUT and _record_date(r) <= as_of
+                ),
+                ZERO,
+            )
+        invested = max(ZERO, contributions - withdrawals)
+        pnl = total_value + withdrawals - contributions
+        if not priced_asset or (
+            total_value <= ZERO and contributions <= ZERO and withdrawals <= ZERO
+        ):
+            continue
+        pnl_pct = (pnl / contributions * Decimal("100")) if contributions > ZERO else ZERO
+        data.append(
+            {
+                "fecha": as_of,
+                "valor": round(float(total_value), 2),
+                "invertido": round(float(invested), 2),
+                "pnl": round(float(pnl), 2),
+                "pnl_pct": round(float(pnl_pct), 3),
+            }
+        )
+    return data
+
+
+class TestInvestmentPerformanceDomain(unittest.TestCase):
+    def test_seeded_random_parity_with_reference_across_kinds_splits_transfers_and_windows(self):
+        rng = random.Random(20261225)
+        calendar = [f"2026-{m:02d}-{d:02d}" for m in range(1, 7) for d in (1, 5, 10, 15, 20, 25)]
+
+        for scenario in range(300):
+            kind = ("fund", "stock", "crypto")[scenario % 3]
+            asset_key = "symbol" if kind == "crypto" else "isin"
+            assets = [f"SYN{i}" for i in range(1, rng.randint(2, 6))]
+            accounts = ["acc-1", "acc-2"]
+            account_id = rng.choice(["all", "acc-1", "acc-2"])
+            ignore_savebacks = rng.choice([False, True])
+
+            records = []
+            for idx in range(rng.randint(1, 25)):
+                asset = rng.choice(assets)
+                tx_date = rng.choice(calendar) if rng.random() > 0.05 else ""
+                if kind == "fund":
+                    op = rng.choice(
+                        [
+                            "SUSCRIPCION",
+                            "REEMBOLSO",
+                            "SUSCR.POR TRASPASO I",
+                            "REEMB.POR TRASPASO I",
+                            "UNKNOWN",
+                        ]
+                    )
+                else:
+                    op = rng.choice(["Compra", "Venta", "buy", "sell", "DIVIDEND"])
+                records.append(
+                    {
+                        "id": f"00000000-0000-0000-0000-{idx:012d}",
+                        "cuenta_id": rng.choice(accounts),
+                        asset_key: asset,
+                        "fecha_operacion": tx_date,
+                        "tipo_operacion": op,
+                        "titulos": Decimal(str(rng.randint(1, 20))) / Decimal("4"),
+                        "importe_neto": Decimal(str(rng.randint(50, 1000))) / Decimal("2"),
+                        "es_saveback": kind == "stock" and rng.random() < 0.2,
+                        "plataforma": rng.choice(["Trade Republic", "Synthetic Broker"]),
+                    }
+                )
+            rng.shuffle(records)
+
+            histories = {}
+            for asset in assets:
+                if rng.random() < 0.15:
+                    histories[asset] = {}
+                    continue
+                series = {}
+                for day in calendar:
+                    if rng.random() < 0.6:
+                        if rng.random() < 0.08:
+                            series[day] = None
+                        else:
+                            # Include colliding 10-char keys (date + timestamp, or valid + None)
+                            series[day] = round(rng.uniform(5.0, 250.0), 4)
+                            if rng.random() < 0.12:
+                                series[f"{day}T12:00:00Z"] = round(rng.uniform(5.0, 250.0), 4)
+                            elif rng.random() < 0.08:
+                                series[f"{day}T15:00:00Z"] = None
+                histories[asset] = series
+
+            splits = []
+            if kind == "stock":
+                for _ in range(rng.randint(0, 5)):
+                    splits.append(
+                        {
+                            "isin": rng.choice(assets),
+                            "fecha": rng.choice(calendar),
+                            "ratio": rng.choice(["2", "3", "0.5", "0", "-1", "bad"]),
+                        }
+                    )
+
+            t_start = rng.choice([None, calendar[0], calendar[8], calendar[18]])
+            t_end = rng.choice([None, calendar[15], calendar[-1]])
+            if t_start and t_end and t_start > t_end:
+                t_start, t_end = t_end, t_start
+
+            expected = _legacy_investment_performance(
+                records,
+                histories,
+                kind=kind,
+                account_id=account_id,
+                splits=splits,
+                ignore_savebacks=ignore_savebacks,
+                timeline_start=t_start,
+                timeline_end=t_end,
+            )
+            actual = calculate_investment_performance(
+                records,
+                histories,
+                kind=kind,
+                account_id=account_id,
+                splits=splits,
+                ignore_savebacks=ignore_savebacks,
+                timeline_start=t_start,
+                timeline_end=t_end,
+            )
+            self.assertEqual(actual, expected, f"Parity mismatch on scenario {scenario} ({kind})")
+
+    def test_active_performance_assets_prunes_pre_window_closed_positions_with_splits(self):
+        records = [
+            # SOLD_PRE: bought 10, split 2:1 -> 20, sold 20 before timeline_start -> inactive
+            {
+                "id": "1",
+                "cuenta_id": "acc-1",
+                "isin": "SOLD_PRE",
+                "fecha_operacion": "2024-01-10",
+                "tipo_operacion": "Compra",
+                "titulos": "10",
+                "importe_neto": "100",
+            },
+            {
+                "id": "2",
+                "cuenta_id": "acc-1",
+                "isin": "SOLD_PRE",
+                "fecha_operacion": "2024-07-10",
+                "tipo_operacion": "Venta",
+                "titulos": "20",
+                "importe_neto": "250",
+            },
+            # OPEN_PRE: bought 10, split 2:1 -> 20, sold 15 -> 5 remaining -> active!
+            {
+                "id": "3",
+                "cuenta_id": "acc-1",
+                "isin": "OPEN_PRE",
+                "fecha_operacion": "2024-01-10",
+                "tipo_operacion": "Compra",
+                "titulos": "10",
+                "importe_neto": "100",
+            },
+            {
+                "id": "4",
+                "cuenta_id": "acc-1",
+                "isin": "OPEN_PRE",
+                "fecha_operacion": "2024-07-10",
+                "tipo_operacion": "Venta",
+                "titulos": "15",
+                "importe_neto": "180",
+            },
+            # TRADED_IN_WINDOW: traded inside window -> active!
+            {
+                "id": "5",
+                "cuenta_id": "acc-1",
+                "isin": "TRADED_IN",
+                "fecha_operacion": "2026-03-01",
+                "tipo_operacion": "Compra",
+                "titulos": "1",
+                "importe_neto": "50",
+            },
+            # OTHER_ACC: only in acc-2
+            {
+                "id": "6",
+                "cuenta_id": "acc-2",
+                "isin": "OTHER_ACC",
+                "fecha_operacion": "2026-03-01",
+                "tipo_operacion": "Compra",
+                "titulos": "1",
+                "importe_neto": "50",
+            },
+        ]
+        splits = [
+            {"isin": "SOLD_PRE", "fecha": "2024-06-01", "ratio": "2"},
+            {"isin": "OPEN_PRE", "fecha": "2024-06-01", "ratio": "2"},
+        ]
+
+        all_active = active_performance_assets(
+            records,
+            kind="stock",
+            account_id="all",
+            splits=splits,
+            timeline_start="2026-01-01",
+            timeline_end="2026-12-31",
+        )
+        self.assertEqual(all_active, {"OPEN_PRE", "TRADED_IN", "OTHER_ACC"})
+
+        acc1_active = active_performance_assets(
+            records,
+            kind="stock",
+            account_id="acc-1",
+            splits=splits,
+            timeline_start="2026-01-01",
+            timeline_end="2026-12-31",
+        )
+        self.assertEqual(acc1_active, {"OPEN_PRE", "TRADED_IN"})
+
+        # Without timeline_start, all assets present in selected records are active
+        self.assertEqual(
+            active_performance_assets(
+                records, kind="stock", account_id="acc-1", splits=splits, timeline_end="2026-12-31"
+            ),
+            {"SOLD_PRE", "OPEN_PRE", "TRADED_IN"},
+        )
+
+    def test_active_performance_assets_edge_cases_and_non_finite_splits(self):
+        # Empty trade_date + split on timeline_start + post-timeline_end trade + fund transfers
+        stock_records = [
+            {
+                "id": "1",
+                "cuenta_id": "a1",
+                "isin": "EMPTY_DATE_OPEN",
+                "fecha_operacion": "",
+                "tipo_operacion": "Compra",
+                "titulos": "5",
+                "importe_neto": "50",
+            },
+            {
+                "id": "2",
+                "cuenta_id": "a1",
+                "isin": "AFTER_END",
+                "fecha_operacion": "2027-02-01",
+                "tipo_operacion": "Compra",
+                "titulos": "5",
+                "importe_neto": "50",
+            },
+            {
+                "id": "3",
+                "cuenta_id": "a1",
+                "isin": "SPLIT_ON_START",
+                "fecha_operacion": "2025-01-01",
+                "tipo_operacion": "Compra",
+                "titulos": "2",
+                "importe_neto": "20",
+            },
+        ]
+        splits = [
+            {"isin": "EMPTY_DATE_OPEN", "fecha": "2026-01-01", "ratio": "2"},
+            {"isin": "SPLIT_ON_START", "fecha": "2026-01-01", "ratio": "2"},
+            {"isin": "SPLIT_ON_START", "fecha": "2026-01-01", "ratio": "NaN"},
+            {"isin": "SPLIT_ON_START", "fecha": "2026-01-01", "ratio": "Infinity"},
+            {"isin": "SPLIT_ON_START", "fecha": "2026-02-01", "ratio": "3"},
+        ]
+        active_stocks = active_performance_assets(
+            stock_records,
+            kind="stock",
+            splits=splits,
+            timeline_start="2026-01-01",
+            timeline_end="2026-12-31",
+        )
+        self.assertEqual(active_stocks, {"EMPTY_DATE_OPEN", "SPLIT_ON_START"})
+
+        # Fund transfers: pre-window transfer-out closes A; transfer-in opens B
+        fund_records = [
+            {
+                "id": "1",
+                "cuenta_id": "f1",
+                "isin": "FUND_A",
+                "fecha_operacion": "2025-01-01",
+                "tipo_operacion": "SUSCRIPCION",
+                "titulos": "10",
+                "importe_neto": "100",
+            },
+            {
+                "id": "2",
+                "cuenta_id": "f1",
+                "isin": "FUND_A",
+                "fecha_operacion": "2025-06-01",
+                "tipo_operacion": "REEMB.POR TRASPASO I",
+                "titulos": "10",
+                "importe_neto": "120",
+            },
+            {
+                "id": "3",
+                "cuenta_id": "f1",
+                "isin": "FUND_B",
+                "fecha_operacion": "2025-06-02",
+                "tipo_operacion": "SUSCR.POR TRASPASO I",
+                "titulos": "12",
+                "importe_neto": "120",
+            },
+        ]
+        self.assertEqual(
+            active_performance_assets(
+                fund_records,
+                kind="fund",
+                timeline_start="2026-01-01",
+                timeline_end="2026-12-31",
+            ),
+            {"FUND_B"},
+        )
+
+    def test_multiple_same_day_splits_same_day_trade_and_terminal_sale_after_last_quote(self):
+        records = [
+            {
+                "id": "1",
+                "cuenta_id": "a1",
+                "isin": "STK",
+                "fecha_operacion": "2026-01-01",
+                "tipo_operacion": "Compra",
+                "titulos": "10",
+                "importe_neto": "100",
+            },
+            # Same-day trade on split date must NOT be multiplied by the same-day splits
+            {
+                "id": "2",
+                "cuenta_id": "a1",
+                "isin": "STK",
+                "fecha_operacion": "2026-01-10",
+                "tipo_operacion": "Compra",
+                "titulos": "5",
+                "importe_neto": "25",
+            },
+            # Terminal full sale after the last market quote (10 * 2 * 3 + 5 = 65 shares)
+            {
+                "id": "3",
+                "cuenta_id": "a1",
+                "isin": "STK",
+                "fecha_operacion": "2026-01-20",
+                "tipo_operacion": "Venta",
+                "titulos": "65",
+                "importe_neto": "325",
+            },
+        ]
+        splits = [
+            {"isin": "STK", "fecha": "2026-01-10", "ratio": "2"},
+            {"isin": "STK", "fecha": "2026-01-10", "ratio": "3"},
+            {"isin": "STK", "fecha": "2026-01-10", "ratio": "NaN"},
+            {"isin": "STK", "fecha": "2026-01-10", "ratio": "Infinity"},
+        ]
+        histories = {"STK": {"2026-01-01": 10, "2026-01-10": 5, "2026-01-15": 6}}
+
+        result = calculate_investment_performance(
+            records,
+            histories,
+            kind="stock",
+            splits=splits,
+            timeline_start="2026-01-01",
+            timeline_end="2026-01-31",
+        )
+        # 2026-01-10: 65 shares * 5 = 325; 2026-01-15: 65 * 6 = 390; 2026-01-20: 0 shares, +200 PnL
+        self.assertEqual(
+            [(p["fecha"], p["valor"], p["pnl"]) for p in result],
+            [
+                ("2026-01-01", 100.0, 0.0),
+                ("2026-01-10", 325.0, 200.0),
+                ("2026-01-15", 390.0, 265.0),
+                ("2026-01-20", 0.0, 200.0),
+            ],
+        )
 
 
 if __name__ == "__main__":

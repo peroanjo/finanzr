@@ -32,6 +32,10 @@ from apps.market_data.fx import (
     rate_to_base,
     rates_to_base,
 )
+from apps.market_data.history import (
+    get_instrument_chart,
+    invalidate_instrument_chart_freshness,
+)
 from apps.market_data.models import (
     Instrument,
     MarketPrice,
@@ -197,20 +201,23 @@ def market_chart(request: Request, kind: str, instrument_id: UUID) -> Response:
     try:
         ticker = yahoo_ticker(instrument)
         interval = request.query_params.get("interval", "1d")
-        meta, points = yahoo_chart(
+        meta, points = get_instrument_chart(
+            instrument,
             ticker,
             range_name=request.query_params.get("range", "1y"),
             interval=interval if interval in SUPPORTED_MARKET_CHART_INTERVALS else "1d",
             start=request.query_params.get("start"),
             end=request.query_params.get("end"),
+            fetch_chart=yahoo_chart,
         )
         currency = normalize_currency(meta.get("currency") or "EUR")
         base_currency = normalize_currency(workspace(request).base_currency)
+        point_dates = [_market_point_date(row["fecha"]) for row in points]
         try:
             conversions = rates_to_base(
                 currency,
                 base_currency,
-                [_market_point_date(row["fecha"]) for row in points],
+                point_dates,
                 workspace=market_scope(request, instrument.pk),
             )
         except CurrencyConversionError as exc:
@@ -220,12 +227,11 @@ def market_chart(request: Request, kind: str, instrument_id: UUID) -> Response:
                 {
                     "date": row["fecha"],
                     "close": round(
-                        float(row["precio"])
-                        * float(conversions[_market_point_date(row["fecha"])].rate),
+                        float(row["precio"]) * float(conversions[point_date].rate),
                         6,
                     ),
                 }
-                for row in points
+                for row, point_date in zip(points, point_dates, strict=True)
             ]
         else:
             data = [
@@ -233,14 +239,13 @@ def market_chart(request: Request, kind: str, instrument_id: UUID) -> Response:
                     "date": row["fecha"],
                     **{
                         key: round(
-                            float(row[key])
-                            * float(conversions[_market_point_date(row["fecha"])].rate),
+                            float(row[key]) * float(conversions[point_date].rate),
                             6,
                         )
                         for key in ("open", "high", "low", "close")
                     },
                 }
-                for row in points
+                for row, point_date in zip(points, point_dates, strict=True)
             ]
         return Response(
             {
@@ -274,9 +279,10 @@ def crypto_chart(request: Request, instrument_id: UUID) -> Response:
 def fetch_prices(request: Request, kind: str) -> Response:
     if denied := forbidden_if_readonly(request):
         return denied
-    instruments_qs = workspace_instruments(request, kind)
+    instruments_qs = list(workspace_instruments(request, kind))
     base_currency = normalize_currency(workspace(request).base_currency)
     results = []
+    refreshed_ids: list[UUID] = []
     for instrument in instruments_qs:
         result: dict[str, Any] = {
             "instrument_id": str(instrument.id),
@@ -312,6 +318,7 @@ def fetch_prices(request: Request, kind: str) -> Response:
                 currency=currency,
                 source="yahoo",
             )
+            refreshed_ids.append(instrument.pk)
             result.update(
                 ticker=ticker,
                 base_close=number(round(price_base, 6)),
@@ -321,6 +328,7 @@ def fetch_prices(request: Request, kind: str) -> Response:
         except (MarketDataError, CurrencyConversionError) as exc:
             result["error"] = str(exc)
         results.append(result)
+    invalidate_instrument_chart_freshness(refreshed_ids)
     return Response({"results": results})
 
 

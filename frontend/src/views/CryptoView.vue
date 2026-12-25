@@ -2,6 +2,12 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api } from "../api/client";
+import {
+  fetchChartWithCache,
+  getCachedChart,
+  invalidateChartCache,
+  prefetchChart,
+} from "../api/chartCache";
 import AssetEditorDialog from "../components/AssetEditorDialog.vue";
 import CryptoPositionsPanel, {
   type CryptoPerformanceRange,
@@ -498,14 +504,34 @@ function performanceQuery() {
   return params.toString();
 }
 
+const CRYPTO_CHART_CACHE_PREFIXES = [
+  "/investment-performance/crypto",
+  "/crypto-chart/",
+] as const;
+
+function invalidateCryptoCharts() {
+  invalidateChartCache(CRYPTO_CHART_CACHE_PREFIXES);
+}
+
+async function reloadAfterMutation(
+  showLoading = true,
+  loadSelectedChart = true,
+) {
+  invalidateCryptoCharts();
+  return loadDashboard(showLoading, loadSelectedChart);
+}
+
 async function loadDashboard(showLoading = true, loadSelectedChart = true) {
   const isDashboardCurrent = dashboardGuard.start();
-  performance.value = null;
-  chart.value = null;
+  if (showLoading || performance.value !== null) {
+    performanceLoading.value = false;
+  }
+  chartLoading.value = false;
   performanceError.value = "";
   chartError.value = "";
   if (showLoading) loading.value = true;
   error.value = "";
+  let parallelPerformance: Promise<void> | null = null;
   try {
     const nextAccounts = await api<CryptoAccount[]>("/crypto-accounts");
     if (!isDashboardCurrent()) return;
@@ -518,6 +544,9 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
       syncAccountUrl(selectedAccount.value);
     }
     const query = accountQuery();
+    if (selectedAccount.value === "all") {
+      parallelPerformance = loadPerformance(isDashboardCurrent);
+    }
     const [nextPositions, nextOrders, nextInstruments, nextPrices] =
       await Promise.all([
         api<CryptoPosition[]>(`/crypto-analysis${query}`),
@@ -538,35 +567,62 @@ async function loadDashboard(showLoading = true, loadSelectedChart = true) {
       selectedInstrumentId.value = "";
   } catch (reason) {
     if (!isDashboardCurrent()) return;
+    performanceLoading.value = false;
     error.value =
       reason instanceof Error ? reason.message : t("crypto.errors.load");
   } finally {
     if (showLoading && isDashboardCurrent()) loading.value = false;
   }
   if (isDashboardCurrent() && !error.value) {
-    await loadPerformance(isDashboardCurrent);
-    if (loadSelectedChart && selectedInstrumentId.value)
-      await loadChart(isDashboardCurrent);
+    const chartRequest =
+      loadSelectedChart && selectedInstrumentId.value
+        ? loadChart(isDashboardCurrent)
+        : Promise.resolve();
+    await Promise.all([
+      parallelPerformance ?? loadPerformance(isDashboardCurrent),
+      chartRequest,
+    ]);
     return isDashboardCurrent;
   }
 }
 
-async function loadPerformance(isDashboardCurrent = dashboardGuard.capture()) {
+async function loadPerformance(
+  isDashboardCurrent = dashboardGuard.capture(),
+  bypassCache = false,
+) {
   if (!isDashboardCurrent()) return;
   const isCurrent = performanceGuard.start(isDashboardCurrent);
+  const path = `/investment-performance/crypto?${performanceQuery()}`;
+  const cached = bypassCache
+    ? null
+    : getCachedChart<InvestmentPerformanceResponse>(path);
+  if (cached) {
+    performance.value = cached.data;
+    performanceError.value = "";
+    if (cached.fresh) {
+      performanceLoading.value = false;
+      return;
+    }
+  }
   performanceLoading.value = true;
   performanceError.value = "";
   try {
-    const result = await api<InvestmentPerformanceResponse>(
-      `/investment-performance/crypto?${performanceQuery()}`,
+    const result = await fetchChartWithCache(
+      path,
+      () => api<InvestmentPerformanceResponse>(path),
+      { bypassCache },
     );
     if (!isCurrent()) return;
     performance.value = result;
   } catch (reason) {
     if (!isCurrent()) return;
-    performance.value = null;
-    performanceError.value =
-      reason instanceof Error ? reason.message : t("crypto.errors.performance");
+    if (!cached) {
+      performance.value = null;
+      performanceError.value =
+        reason instanceof Error
+          ? reason.message
+          : t("crypto.errors.performance");
+    }
   } finally {
     if (isCurrent()) performanceLoading.value = false;
   }
@@ -574,6 +630,8 @@ async function loadPerformance(isDashboardCurrent = dashboardGuard.capture()) {
 
 async function changeAccount(account: string) {
   selectedAccount.value = account;
+  performance.value = null;
+  performanceLoading.value = true;
   movementPanel.value?.resetForAccount(true);
   closePosition();
   syncAccountUrl(selectedAccount.value);
@@ -593,7 +651,16 @@ function chartQuery() {
   return `range=${chartRange.value}&interval=${resolvedCandleInterval.value}`;
 }
 
-async function loadChart(isDashboardCurrent = dashboardGuard.capture()) {
+function prefetchPositionChart(instrumentId: string) {
+  if (!instrumentId || selectedInstrumentId.value === instrumentId) return;
+  const path = `/crypto-chart/${encodeURIComponent(instrumentId)}?${chartQuery()}`;
+  prefetchChart(path, () => api<CryptoChartResponse>(path));
+}
+
+async function loadChart(
+  isDashboardCurrent = dashboardGuard.capture(),
+  bypassCache = false,
+) {
   if (!isDashboardCurrent() || !selectedInstrumentId.value) return;
   const isCurrent = chartGuard.start(isDashboardCurrent);
   const instrumentId = selectedInstrumentId.value;
@@ -603,19 +670,36 @@ async function loadChart(isDashboardCurrent = dashboardGuard.capture()) {
     chartError.value = t("crypto.errors.chart");
     return;
   }
+  if (chart.value?.instrument_id !== instrumentId) {
+    chart.value = null;
+  }
+  const path = `/crypto-chart/${encodeURIComponent(instrumentId)}?${chartQuery()}`;
+  const cached = bypassCache ? null : getCachedChart<CryptoChartResponse>(path);
+  if (cached) {
+    chart.value = cached.data;
+    chartError.value = "";
+    if (cached.fresh) {
+      chartLoading.value = false;
+      return;
+    }
+  }
   chartLoading.value = true;
   chartError.value = "";
   try {
-    const result = await api<CryptoChartResponse>(
-      `/crypto-chart/${encodeURIComponent(instrumentId)}?${chartQuery()}`,
+    const result = await fetchChartWithCache(
+      path,
+      () => api<CryptoChartResponse>(path),
+      { bypassCache },
     );
     if (!isCurrent()) return;
     chart.value = result;
   } catch (reason) {
     if (!isCurrent()) return;
-    chart.value = null;
-    chartError.value =
-      reason instanceof Error ? reason.message : t("crypto.errors.chart");
+    if (!cached) {
+      chart.value = null;
+      chartError.value =
+        reason instanceof Error ? reason.message : t("crypto.errors.chart");
+    }
   } finally {
     if (isCurrent()) chartLoading.value = false;
   }
@@ -792,7 +876,7 @@ async function refreshPrices() {
           },
         )
       : t("crypto.prices.updated");
-    await loadDashboard(false);
+    await reloadAfterMutation(false);
   } catch (reason) {
     priceMessage.value =
       reason instanceof Error
@@ -806,7 +890,7 @@ async function refreshPrices() {
 async function handleAssetSaved(asset: EditableAsset) {
   const targetInstrumentId = asset.id;
   if (targetInstrumentId) selectedInstrumentId.value = targetInstrumentId;
-  const isDashboardCurrent = await loadDashboard(true, false);
+  const isDashboardCurrent = await reloadAfterMutation(true, false);
   if (!isDashboardCurrent?.() || !targetInstrumentId) return;
   selectedInstrumentId.value = targetInstrumentId;
   await loadChart();
@@ -870,7 +954,7 @@ onMounted(loadView);
         @open-account-editor="
           selectedAccountRow && accountDialog?.open(selectedAccountRow)
         "
-        @imported="loadDashboard"
+        @imported="reloadAfterMutation()"
         @retry-importers="loadImporterCatalog"
       />
 
@@ -902,7 +986,7 @@ onMounted(loadView);
         :format-signed-money="signedMoney"
         @update:mode="selectPerformanceMode"
         @select-range="selectRange"
-        @retry="loadPerformance()"
+        @retry="loadPerformance(dashboardGuard.capture(), true)"
         @refresh="refreshPrices"
       >
         <template #chart>
@@ -990,9 +1074,10 @@ onMounted(loadView);
               :position-sort-aria="sortAria"
               :detail-id="detailId"
               @toggle-position="togglePosition"
+              @prefetch-position="prefetchPositionChart"
               @select-chart-range="selectChartRange"
               @select-candle-interval="selectCandleInterval"
-              @retry-chart="loadChart"
+              @retry-chart="loadChart(dashboardGuard.capture(), true)"
               @edit-position="
                 (position) =>
                   assetEditor?.openEdit(
@@ -1032,7 +1117,7 @@ onMounted(loadView);
         :accounts="accounts"
         :assets="movementAssets"
         :selected-account="selectedAccount"
-        @saved="loadDashboard"
+        @saved="reloadAfterMutation()"
       />
       <AssetEditorDialog
         ref="assetEditor"
@@ -1043,7 +1128,7 @@ onMounted(loadView);
       <MovementDeleteDialog
         ref="movementDelete"
         kind="crypto"
-        @deleted="loadDashboard"
+        @deleted="reloadAfterMutation()"
       />
 
       <dialog
@@ -1134,7 +1219,7 @@ onMounted(loadView);
       :importers="compatibleImporters"
       :catalog-loading="importerCatalogLoading"
       :catalog-error="importerCatalogError"
-      :reload="loadDashboard"
+      :reload="reloadAfterMutation"
       @account-changed="applyAccountMutation"
       @retry-importers="loadImporterCatalog"
     />

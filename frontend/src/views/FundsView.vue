@@ -2,6 +2,12 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, json } from "../api/client";
+import {
+  fetchChartWithCache,
+  getCachedChart,
+  invalidateChartCache,
+  prefetchChart,
+} from "../api/chartCache";
 import FundPerformanceChart from "../components/FundPerformanceChart.vue";
 import InvestmentPerformanceDateFields from "../components/investments/InvestmentPerformanceDateFields.vue";
 import type {
@@ -421,14 +427,31 @@ function performanceQuery() {
   return `${account}&range=${range.value}`;
 }
 
+const FUND_CHART_CACHE_PREFIXES = [
+  "/investment-performance/fund",
+  "/fund-chart/",
+] as const;
+
+function invalidateFundCharts() {
+  invalidateChartCache(FUND_CHART_CACHE_PREFIXES);
+}
+
+async function reloadAfterMutation(showLoading = true) {
+  invalidateFundCharts();
+  await loadDashboard(showLoading);
+}
+
 async function loadDashboard(showLoading = true) {
   const isDashboardCurrent = dashboardGuard.start();
-  performanceLoading.value = false;
+  if (showLoading || performance.value !== null) {
+    performanceLoading.value = false;
+  }
   fundChartLoading.value = false;
   performanceError.value = "";
   fundChartError.value = "";
   if (showLoading) loading.value = true;
   error.value = "";
+  let parallelPerformance: Promise<void> | null = null;
   try {
     const nextAccounts = await api<FundAccount[]>("/fund-accounts");
     if (!isDashboardCurrent()) return;
@@ -441,6 +464,9 @@ async function loadDashboard(showLoading = true) {
       syncAccountUrl(selectedAccount.value);
     }
     const query = accountQuery();
+    if (selectedAccount.value === "all") {
+      parallelPerformance = loadPerformance(isDashboardCurrent);
+    }
     const [nextAnalysis, nextOrders, nextInstruments, nextPrices] =
       await Promise.all([
         api<FundAnalysisResponse>(`/fund-analysis${query}`),
@@ -459,6 +485,7 @@ async function loadDashboard(showLoading = true) {
       closeFundDetail();
   } catch (reason) {
     if (!isDashboardCurrent()) return;
+    performanceLoading.value = false;
     error.value =
       reason instanceof Error ? reason.message : t("funds.errors.load");
   } finally {
@@ -468,25 +495,49 @@ async function loadDashboard(showLoading = true) {
   const chartRequest = selectedFund.value
     ? loadFundChart(isDashboardCurrent)
     : Promise.resolve();
-  await Promise.all([loadPerformance(isDashboardCurrent), chartRequest]);
+  await Promise.all([
+    parallelPerformance ?? loadPerformance(isDashboardCurrent),
+    chartRequest,
+  ]);
 }
 
-async function loadPerformance(isDashboardCurrent = dashboardGuard.capture()) {
+async function loadPerformance(
+  isDashboardCurrent = dashboardGuard.capture(),
+  bypassCache = false,
+) {
   if (!isDashboardCurrent()) return;
   const isCurrent = performanceGuard.start(isDashboardCurrent);
+  const path = `/investment-performance/fund?${performanceQuery()}`;
+  const cached = bypassCache
+    ? null
+    : getCachedChart<InvestmentPerformanceResponse>(path);
+  if (cached) {
+    performance.value = cached.data;
+    performanceError.value = "";
+    if (cached.fresh) {
+      performanceLoading.value = false;
+      return;
+    }
+  }
   performanceLoading.value = true;
   performanceError.value = "";
   try {
-    const nextPerformance = await api<InvestmentPerformanceResponse>(
-      `/investment-performance/fund?${performanceQuery()}`,
+    const nextPerformance = await fetchChartWithCache(
+      path,
+      () => api<InvestmentPerformanceResponse>(path),
+      { bypassCache },
     );
     if (!isCurrent()) return;
     performance.value = nextPerformance;
   } catch (reason) {
     if (!isCurrent()) return;
-    performance.value = null;
-    performanceError.value =
-      reason instanceof Error ? reason.message : t("funds.errors.performance");
+    if (!cached) {
+      performance.value = null;
+      performanceError.value =
+        reason instanceof Error
+          ? reason.message
+          : t("funds.errors.performance");
+    }
   } finally {
     if (isCurrent()) performanceLoading.value = false;
   }
@@ -500,7 +551,16 @@ function fundChartQuery() {
   return `range=${fundRange.value}&interval=${interval}`;
 }
 
-async function loadFundChart(isDashboardCurrent = dashboardGuard.capture()) {
+function prefetchFundChart(instrumentId: string) {
+  if (!instrumentId || selectedFund.value === instrumentId) return;
+  const path = `/fund-chart/${encodeURIComponent(instrumentId)}?${fundChartQuery()}`;
+  prefetchChart(path, () => api<FundChartResponse>(path));
+}
+
+async function loadFundChart(
+  isDashboardCurrent = dashboardGuard.capture(),
+  bypassCache = false,
+) {
   if (!isDashboardCurrent()) return;
   const isCurrent = chartGuard.start(isDashboardCurrent);
   if (!selectedFund.value) {
@@ -516,20 +576,36 @@ async function loadFundChart(isDashboardCurrent = dashboardGuard.capture()) {
     fundChartError.value = t("funds.errors.chart");
     return;
   }
-  fundChart.value = null;
+  if (fundChart.value?.instrument_id !== instrumentId) {
+    fundChart.value = null;
+  }
+  const path = `/fund-chart/${encodeURIComponent(instrumentId)}?${fundChartQuery()}`;
+  const cached = bypassCache ? null : getCachedChart<FundChartResponse>(path);
+  if (cached) {
+    fundChart.value = cached.data;
+    fundChartError.value = "";
+    if (cached.fresh) {
+      fundChartLoading.value = false;
+      return;
+    }
+  }
   fundChartLoading.value = true;
   fundChartError.value = "";
   try {
-    const nextFundChart = await api<FundChartResponse>(
-      `/fund-chart/${encodeURIComponent(instrumentId)}?${fundChartQuery()}`,
+    const nextFundChart = await fetchChartWithCache(
+      path,
+      () => api<FundChartResponse>(path),
+      { bypassCache },
     );
     if (!isCurrent()) return;
     fundChart.value = nextFundChart;
   } catch (reason) {
     if (!isCurrent()) return;
-    fundChart.value = null;
-    fundChartError.value =
-      reason instanceof Error ? reason.message : t("funds.errors.chart");
+    if (!cached) {
+      fundChart.value = null;
+      fundChartError.value =
+        reason instanceof Error ? reason.message : t("funds.errors.chart");
+    }
   } finally {
     if (isCurrent()) fundChartLoading.value = false;
   }
@@ -594,6 +670,8 @@ async function applyFundCustomRange() {
 
 async function changeAccount(account: string) {
   selectedAccount.value = account;
+  performance.value = null;
+  performanceLoading.value = true;
   closeFundDetail();
   syncAccountUrl(selectedAccount.value);
   await loadDashboard(false);
@@ -642,7 +720,7 @@ async function refreshFundPrices() {
           failed: failures,
         })
       : t("funds.prices.updated", { count: response.results.length });
-    await loadDashboard(false);
+    await reloadAfterMutation(false);
   } catch (reason) {
     priceMessage.value =
       reason instanceof Error
@@ -716,6 +794,7 @@ async function saveFundEditor() {
         subtype: editFundSubtype.value.trim() || null,
       }),
     );
+    invalidateFundCharts();
     if (editFundPrice.value !== "") {
       await api(
         "/fund-prices/" + editingFund.value.id,
@@ -726,7 +805,7 @@ async function saveFundEditor() {
       );
     }
     fundEditDialog.value?.close();
-    await loadDashboard();
+    await reloadAfterMutation();
   } catch (reason) {
     fundEditError.value =
       reason instanceof Error ? reason.message : t("funds.errors.saveFund");
@@ -813,7 +892,7 @@ onMounted(loadView);
         @open-account-editor="
           selectedAccountRow && accountDialog?.open(selectedAccountRow)
         "
-        @imported="loadDashboard"
+        @imported="reloadAfterMutation()"
         @retry-importers="loadImporterCatalog"
       />
 
@@ -845,7 +924,7 @@ onMounted(loadView);
         :format-signed-money="signedMoney"
         @update:mode="mode = $event"
         @select-range="selectRange"
-        @retry="loadPerformance()"
+        @retry="loadPerformance(dashboardGuard.capture(), true)"
         @refresh="refreshFundPrices"
       >
         <template #chart>
@@ -920,8 +999,9 @@ onMounted(loadView);
               :position-sort-aria="positionSortAria"
               :fund-detail-id="fundDetailId"
               @toggle-fund="toggleFund"
+              @prefetch-fund="prefetchFundChart"
               @select-range="selectFundRange"
-              @retry-chart="loadFundChart()"
+              @retry-chart="loadFundChart(dashboardGuard.capture(), true)"
               @edit-fund="openFundEditor"
               @sort="sortPositions"
             >
@@ -978,12 +1058,12 @@ onMounted(loadView);
       :accounts="accounts"
       :assets="movementAssets"
       :selected-account="selectedAccount"
-      @saved="loadDashboard"
+      @saved="reloadAfterMutation()"
     />
     <MovementDeleteDialog
       ref="movementDelete"
       kind="fund"
-      @deleted="loadDashboard"
+      @deleted="reloadAfterMutation()"
     />
 
     <template v-if="!loading && !error">
@@ -1146,7 +1226,7 @@ onMounted(loadView);
       :importers="compatibleImporters"
       :catalog-loading="importerCatalogLoading"
       :catalog-error="importerCatalogError"
-      :reload="loadDashboard"
+      :reload="reloadAfterMutation"
       @account-changed="applyAccountMutation"
       @retry-importers="loadImporterCatalog"
     />
