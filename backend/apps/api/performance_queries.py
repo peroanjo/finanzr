@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 from uuid import UUID
@@ -68,15 +68,17 @@ class PerformancePeriod:
 class PerformanceDependencies:
     transaction_calculation_rows: Callable[
         [Workspace, str, Account | None], list[dict[str, Any]]
-    ] = transaction_calculation_rows_for_workspace
-    workspace_instrument: Callable[[Workspace, str, str], Instrument] = (
-        workspace_instrument_for_workspace
+    ] = field(default=transaction_calculation_rows_for_workspace)
+    workspace_instrument: Callable[[Workspace, str, str], Instrument] = field(
+        default=workspace_instrument_for_workspace
     )
-    yahoo_ticker: Callable[[Instrument], str] = yahoo_ticker
-    yahoo_chart: Callable[..., tuple[dict[str, Any], list[dict[str, Any]]]] = yahoo_chart
-    rates_to_base: Callable[..., dict[date, FxConversion]] = rates_to_base
-    calculate_investment_performance: Callable[..., list[dict[str, Any]]] = (
-        calculate_investment_performance
+    yahoo_ticker: Callable[[Instrument], str] = field(default=yahoo_ticker)
+    yahoo_chart: Callable[..., tuple[dict[str, Any], list[dict[str, Any]]]] = field(
+        default=yahoo_chart
+    )
+    rates_to_base: Callable[..., dict[date, FxConversion]] = field(default=rates_to_base)
+    calculate_investment_performance: Callable[..., list[dict[str, Any]]] = field(
+        default=calculate_investment_performance
     )
 
 

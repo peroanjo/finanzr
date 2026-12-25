@@ -21,6 +21,10 @@ class InputKind(str, Enum):  # noqa: UP042 - keep the importer API compatible wi
 class ImporterError(ValueError):
     """Input error that can be shown to the user without a traceback."""
 
+    def __init__(self, message: object) -> None:
+        self.public_message = str(message)
+        super().__init__(self.public_message)
+
 
 @dataclass(frozen=True)
 class ImporterFormat:

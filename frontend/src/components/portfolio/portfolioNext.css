@@ -451,10 +451,9 @@
 
 .pf-table-head {
   display: grid;
-  grid-template-columns: minmax(210px, 2.2fr) minmax(130px, 1.2fr) minmax(
-      140px,
-      1.3fr
-    ) minmax(110px, 1fr) minmax(110px, 0.9fr) 92px;
+  grid-template-columns:
+    minmax(210px, 2.2fr) minmax(130px, 1.2fr) minmax(140px, 1.3fr)
+    minmax(110px, 1fr) minmax(110px, 0.9fr) 92px;
   align-items: center;
   gap: 12px;
   padding: 0 10px 10px;
@@ -470,10 +469,9 @@
 
 .pf-position-row {
   display: grid;
-  grid-template-columns: minmax(210px, 2.2fr) minmax(130px, 1.2fr) minmax(
-      140px,
-      1.3fr
-    ) minmax(110px, 1fr) minmax(110px, 0.9fr) 92px;
+  grid-template-columns:
+    minmax(210px, 2.2fr) minmax(130px, 1.2fr) minmax(140px, 1.3fr)
+    minmax(110px, 1fr) minmax(110px, 0.9fr) 92px;
   align-items: center;
   gap: 12px;
   padding: 13px 10px;
@@ -823,10 +821,9 @@
   }
   .pf-table-head,
   .pf-position-row {
-    grid-template-columns: minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(
-        110px,
-        1.1fr
-      ) minmax(95px, 1fr) 82px;
+    grid-template-columns:
+      minmax(180px, 2fr) minmax(110px, 1.1fr) minmax(110px, 1.1fr)
+      minmax(95px, 1fr) 82px;
   }
   .pf-table-head > :nth-child(5),
   .pf-position-row > :nth-child(5) {

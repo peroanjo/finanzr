@@ -77,7 +77,7 @@ def save_manual_transaction(
             kind=kind, account=account, instrument=instrument, data=data, item=item
         )
     except services.ManualTransactionError as exc:
-        return Response({"error": str(exc)}, status=400)
+        return Response({"error": exc.public_message}, status=400)
     return Response(transaction_row(saved), status=201 if item is None else 200)
 
 

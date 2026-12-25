@@ -24,6 +24,10 @@ from apps.workspaces.models import Workspace
 class CatalogWriteError(ValueError):
     """A catalog write violates an identifier or workspace rule."""
 
+    def __init__(self, message: object) -> None:
+        self.public_message = str(message)
+        super().__init__(self.public_message)
+
 
 class SharedCatalogConflict(CatalogWriteError):
     """The operation would modify an asset used by another workspace."""

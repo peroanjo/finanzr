@@ -81,7 +81,7 @@ def upload(
             instrument_kind=instrument_kind,
         )
     except ImportServiceError as exc:
-        return Response({"error": str(exc)}, status=400)
+        return Response({"error": exc.public_message}, status=400)
     return _upload_response(result)
 
 

@@ -89,7 +89,7 @@ def prepare_import(
     try:
         decoded = importer.decode(content, extension)
     except ImporterError as exc:
-        raise ImportDecodeError(str(exc)) from exc
+        raise ImportDecodeError(exc.public_message) from exc
     return PreparedImport(importer, extension, content, decoded)
 
 
@@ -209,7 +209,7 @@ def persist_record(
             fee=abs(fee),
         )
     except CurrencyConversionError as exc:
-        raise ImportPersistenceError(str(exc)) from exc
+        raise ImportPersistenceError(exc.public_message) from exc
     _, created = Transaction.objects.update_or_create(
         account=account,
         external_id=str(record["operacion_id"]),
@@ -286,7 +286,7 @@ def import_prepared_file(
     try:
         parsed = _parse_decoded_source(source.importer, source.decoded, str(account.pk))
     except ImporterError as exc:
-        raise ImportParseError(str(exc)) from exc
+        raise ImportParseError(exc.public_message) from exc
     with transaction.atomic():
         batch = ImportBatch.objects.create(
             workspace=account.workspace,

@@ -123,7 +123,7 @@ class FxRateResponseSerializer(serializers.Serializer[dict[str, Any]]):
 
 
 class FxExposureSourceSerializer(serializers.Serializer[dict[str, Any]]):
-    source = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]
     value = serializers.FloatField()
     count = serializers.IntegerField()
 
@@ -135,7 +135,7 @@ class FxExposureCurrencySerializer(serializers.Serializer[dict[str, Any]]):
     is_base = serializers.BooleanField()
     impact_5pct = serializers.FloatField()
     position_count = serializers.IntegerField()
-    sources = FxExposureSourceSerializer(many=True)  # type: ignore[assignment]
+    sources = FxExposureSourceSerializer(many=True)
 
 
 class FxExposureResponseSerializer(serializers.Serializer[dict[str, Any]]):
@@ -143,4 +143,4 @@ class FxExposureResponseSerializer(serializers.Serializer[dict[str, Any]]):
     total_value = serializers.FloatField()
     foreign_value = serializers.FloatField()
     foreign_share = serializers.FloatField()
-    currencies = FxExposureCurrencySerializer(many=True)  # type: ignore[assignment]
+    currencies = FxExposureCurrencySerializer(many=True)
