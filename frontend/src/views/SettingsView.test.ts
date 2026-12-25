@@ -146,7 +146,27 @@ describe("SettingsView", () => {
       "2 campos · 2 obligatorios",
     );
 
+    expect(wrapper.find(".importer-guide").exists()).toBe(false);
+    expect(wrapper.get(".importer-guide-trigger").text()).toBe(
+      "¿Cómo añadir un importador?",
+    );
+
+    await wrapper.get(".importer-guide-trigger").trigger("click");
+    expect(wrapper.find(".importer-document").exists()).toBe(false);
+    expect(wrapper.get(".importer-guide-trigger").classes()).toContain(
+      "active",
+    );
+    const guide = wrapper.get("article.importer-guide");
+    expect(guide.get("h3").text()).toBe("¿Cómo añadir un importador?");
+    expect(guide.findAll(".step-row")).toHaveLength(4);
+    expect(guide.findAll(".target-grid > div")).toHaveLength(3);
+    expect(guide.text()).toContain("Animamos a la comunidad");
+    expect(guide.get("a").attributes("href")).toBe(
+      "https://github.com/peroanjo/finanzr/blob/main/docs/create-importer.md",
+    );
+
     await wrapper.findAll(".importer-group > button")[0].trigger("click");
+    expect(wrapper.find(".importer-guide").exists()).toBe(false);
     expect(wrapper.get(".document-header h3").text()).toBe(
       "Trade Republic Transactions",
     );
@@ -158,6 +178,10 @@ describe("SettingsView", () => {
       wrapper.get<HTMLSelectElement>(".settings-secondary select").element
         .value,
     ).toBe("trade_republic");
+    await wrapper.get(".settings-secondary select").setValue("__guide__");
+    expect(wrapper.get("article.importer-guide h3").text()).toBe(
+      "¿Cómo añadir un importador?",
+    );
     await wrapper.get(".settings-secondary select").setValue("kraken_spot");
     expect(wrapper.get(".document-header h3").text()).toBe(
       "KrakenPro Spot Trades",
@@ -166,10 +190,42 @@ describe("SettingsView", () => {
     expect(wrapper.get(".settings-primary button.active").text()).toBe(
       "Interfaz",
     );
+    expect(wrapper.find(".importer-guide").exists()).toBe(false);
 
     await wrapper.get(".settings-modal-header button").trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
   });
+
+  it.each([200, 503])(
+    "shows the importer guide when the catalogue has no entries (HTTP %s)",
+    async (status) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({
+          ok: status === 200,
+          status,
+          json: async () => (status === 200 ? [] : {}),
+        })),
+      );
+
+      const wrapper = mount(SettingsView);
+      await flushPromises();
+
+      const guide = wrapper.get("article.importer-guide");
+      expect(guide.get("h3").text()).toBe("¿Cómo añadir un importador?");
+      expect(guide.text()).toContain("Animamos a la comunidad");
+      expect(guide.get("a").attributes("href")).toBe(
+        "https://github.com/peroanjo/finanzr/blob/main/docs/create-importer.md",
+      );
+      expect(wrapper.get(".importer-guide-trigger").classes()).toContain(
+        "active",
+      );
+      expect(wrapper.find(".importer-document").exists()).toBe(false);
+      expect(wrapper.find(".settings-error").exists()).toBe(status === 503);
+
+      wrapper.unmount();
+    },
+  );
 
   it("shows Account to admins and users, but not to Demo", async () => {
     vi.stubGlobal(

@@ -61,6 +61,70 @@ export const settingsMessages = defineMessageCatalog(
       expectedContent: "Expected content",
       example: "Example",
       importerRules: "Importer rules",
+      importerGuide: {
+        eyebrow: "Importer catalogue · Open source",
+        groupLabel: "Guide",
+        title: "How do I add an importer?",
+        intro:
+          "Importers convert statements from banks, brokers, or exchanges into normalized records that Finanzr validates and loads into your accounts. Every importer shares the same Python contract and runs independently from the database and web layer.",
+        stepsTitle: "How to build an importer",
+        stepsSummary: "4 steps",
+        steps: {
+          reference: {
+            title: "Start from an existing importer",
+            description:
+              "Create a Python module inside finanzr/importers/ inheriting from BaseImporter and declare its metadata: slug, display_name, target, accepted formats, fields, and rules.",
+          },
+          parse: {
+            title: "Implement parsing and normalization",
+            description:
+              "Use InputKind.RECORDS for tabular CSV exports or InputKind.TEXT for text and HTML files. Always return an ImportResult with normalized records and ImportIssue entries for skipped rows.",
+          },
+          register: {
+            title: "Register it in the catalogue",
+            description:
+              "Register the instance in finanzr/importers/__init__.py with importers.register(...). Both the upload flow and this Settings catalogue discover it automatically without frontend changes.",
+          },
+          test: {
+            title: "Test with synthetic files",
+            description:
+              "Add unit tests in tests/test_importers.py using completely fictitious data covering valid rows, invalid rows, fees, buy/sell signs, and catalogue registration.",
+          },
+        },
+        targetsTitle: "Supported targets",
+        targets: {
+          funds: {
+            label: "Funds",
+            description:
+              "Investment fund operations (ISIN, shares, net price, trade and settlement dates).",
+          },
+          stocks: {
+            label: "Stocks & ETFs",
+            description:
+              "Buy and sell equity orders (ISIN, quantity, net amount, fees, and order side).",
+          },
+          crypto: {
+            label: "Crypto",
+            description:
+              "Spot cryptocurrency trades (asset symbol, quantity, price, net amount, and fees).",
+          },
+        },
+        rulesTitle: "Pull request guidelines",
+        rules: {
+          stateless:
+            "Parse and normalize only: do not write to the database, deduplicate persisted rows, or return HTTP responses.",
+          noDependencies:
+            "Avoid pandas, web-framework dependencies, or direct filesystem reads inside the importer.",
+          encoding:
+            "Keep uploaded byte decoding strict UTF-8 unless a format explicitly requires a custom decode() hook.",
+          syntheticData:
+            "Never include real financial statements, credentials, or personal data in fixtures, tests, or error messages.",
+        },
+        contributeTitle: "Share it with the community",
+        contribute:
+          "We encourage the community to add new importers. Share yours by opening a pull request in the Finanzr repository.",
+        link: "Read the technical guide to importers",
+      },
       languageTitle: "Interface language",
       languageHelp: "Choose the language you want to use for your account.",
       interface: "Interface",
@@ -252,6 +316,70 @@ export const settingsMessages = defineMessageCatalog(
       expectedContent: "Contenido esperado",
       example: "Ejemplo",
       importerRules: "Reglas del importador",
+      importerGuide: {
+        eyebrow: "Catálogo de importadores · Código abierto",
+        groupLabel: "Guía",
+        title: "¿Cómo añadir un importador?",
+        intro:
+          "Los importadores convierten los extractos de bancos, brókeres o exchanges en registros normalizados que Finanzr valida e incorpora a tus cuentas. Todos comparten el mismo contrato en Python y funcionan sin depender de la base de datos ni de la capa web.",
+        stepsTitle: "Cómo crear un importador",
+        stepsSummary: "4 pasos",
+        steps: {
+          reference: {
+            title: "Toma un importador existente como referencia",
+            description:
+              "Crea un módulo Python en finanzr/importers/ heredando de BaseImporter y declara sus metadatos: slug, display_name, target, formatos admitidos, campos y reglas.",
+          },
+          parse: {
+            title: "Implementa el análisis y la normalización",
+            description:
+              "Usa InputKind.RECORDS para archivos CSV tabulares o InputKind.TEXT para texto y HTML. Devuelve siempre un ImportResult con los registros normalizados e incidencias ImportIssue para las filas omitidas.",
+          },
+          register: {
+            title: "Regístralo en el catálogo",
+            description:
+              "Registra la instancia en finanzr/importers/__init__.py con importers.register(...). Tanto la importación como esta sección de Configuración lo descubrirán automáticamente sin cambios en el frontend.",
+          },
+          test: {
+            title: "Pruébalo con archivos ficticios",
+            description:
+              "Añade pruebas unitarias en tests/test_importers.py con datos completamente sintéticos cubriendo filas válidas, errores, comisiones, signos de compra/venta y el registro en el catálogo.",
+          },
+        },
+        targetsTitle: "Destinos admitidos",
+        targets: {
+          funds: {
+            label: "Fondos",
+            description:
+              "Operaciones de fondos de inversión (ISIN, participaciones, precio neto, fechas de operación y liquidación).",
+          },
+          stocks: {
+            label: "Acciones y ETF",
+            description:
+              "Compras y ventas de renta variable (ISIN, títulos, importe neto, comisiones y tipo de operación).",
+          },
+          crypto: {
+            label: "Crypto",
+            description:
+              "Operaciones spot de criptomonedas (símbolo del activo, cantidad, precio, importe neto y comisiones).",
+          },
+        },
+        rulesTitle: "Requisitos antes de abrir una pull request",
+        rules: {
+          stateless:
+            "Analiza y normaliza únicamente: no escribas en la base de datos, no deduplices registros persistidos ni devuelvas respuestas HTTP.",
+          noDependencies:
+            "Evita dependencias de pandas, del framework web o lecturas directas de archivos en disco dentro del importador.",
+          encoding:
+            "Mantén la decodificación en UTF-8 estricto salvo que el formato requiera explícitamente un hook decode() propio.",
+          syntheticData:
+            "Nunca incluyas extractos financieros reales, credenciales ni datos personales en pruebas, fixtures o mensajes de error.",
+        },
+        contributeTitle: "Compártelo con la comunidad",
+        contribute:
+          "Animamos a la comunidad a añadir nuevos importadores. Comparte el tuyo abriendo una pull request en el repositorio de Finanzr.",
+        link: "Consultar la guía técnica de importadores",
+      },
       languageTitle: "Idioma de la interfaz",
       languageHelp: "Elige el idioma que quieres utilizar en tu cuenta.",
       interface: "Interfaz",
