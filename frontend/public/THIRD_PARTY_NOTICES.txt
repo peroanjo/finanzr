@@ -484,8 +484,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-@jridgewell/sourcemap-codec@1.5.5
-Source: https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.5.5.tgz
+@jridgewell/sourcemap-codec@1.6.0
+Source: https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.6.0.tgz
 ------------------------------------------------------------------------------
 Copyright 2024 Justin Ridgewell <justin@ridgewell.name>
 

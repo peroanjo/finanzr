@@ -20,6 +20,7 @@ from apps.api.market_queries import price_rows
 from apps.api.overview_queries import _overview_calculation
 from apps.api.portfolio_projection import manual_asset_row
 from apps.api.real_estate_queries import real_estate_records
+from apps.api.request_data import payload
 from apps.api.savings_projection import savings_account_row, savings_snapshot_row
 from apps.api.session_projection import user_payload
 from apps.api.sharing import visible_accounts, visible_resources
@@ -154,7 +155,7 @@ def export_account(request: Request) -> Response:
 @api_view(["DELETE"])
 def delete_account(request: Request) -> Response:
     user = cast(User, request.user)
-    if not user.check_password(str(request.data.get("password", ""))):
+    if not user.check_password(str(payload(request).get("password", ""))):
         return Response({"error": _("Incorrect password")}, status=400)
     memberships = list(WorkspaceMembership.objects.filter(user=user))
     if any(
