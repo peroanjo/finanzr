@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import cast
 from uuid import UUID
 
@@ -50,9 +51,10 @@ def upload(
     if denied := forbidden_if_readonly(request):
         return denied
     uploaded = request.FILES.get("file")
-    if "cuenta_id" in request.data:
+    request_data = request.data if isinstance(request.data, Mapping) else {}
+    if "cuenta_id" in request_data:
         return Response({"error": _("Use account_id for account selection")}, status=400)
-    if not uploaded or (account is None and not request.data.get("account_id")):
+    if not uploaded or (account is None and not request_data.get("account_id")):
         return Response({"error": _("A file and an account are required")}, status=400)
     serializer_class = (
         UploadRequestSerializer if account is not None else AccountUploadRequestSerializer

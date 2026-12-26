@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.db.models import Case, F, IntegerField, Q, QuerySet, Value, When
 from django.utils.translation import gettext_lazy as _
 
 from .models import FxRate, WorkspaceFxOverride
@@ -327,7 +327,7 @@ def _stored_conversions_batch(
                 | Q(quote_currency=base_pair, base_currency=quote_pair)
             )
         )
-        .order_by("-rate_date", "source_priority", "source", "created_at", "pk")
+        .order_by("-rate_date", F("source_priority"), "source", "created_at", "pk")
         .values_list("quote_currency", "base_currency", "rate_date", "rate", "source")
     )
     for row_quote, row_base, rate_date, rate, row_source in provider_rows:
