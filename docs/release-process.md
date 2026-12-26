@@ -16,7 +16,9 @@ candidate commit.
 5. Open a pull request. Changes to calculations, conversion, importers,
    authentication, permissions, backups, restoration or deployment require an
    independent reviewer familiar with that area.
-6. Wait for every required CI and Security check on the final commit. Require
+6. Wait for every required CI check and every advisory Security check
+   (`Python dependency audit`, `npm dependency audit`, `CodeQL (python)`,
+   `CodeQL (javascript-typescript)`) to succeed on the final commit. Require
    the branch to be up to date before merge.
 
 Open dependency-update pull requests are not implicitly part of a candidate.

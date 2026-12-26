@@ -11,17 +11,21 @@ review from the relevant maintainer when a change affects financial
 calculations, currency conversion, imports, authentication, permissions,
 backups, restoration, or deployment.
 
-Require these status checks after the first successful run has established
-their exact GitHub check names:
+Require these status checks on `main`:
 
 - `Backend tests`
 - `Domain compatibility tests`
 - `Backend quality`
 - `Frontend`
 - `Production container builds`
+- `Secret scan`
+
+These Security workflow checks still run on every pull request and on the weekly
+schedule, and must pass before tagging a release (see `docs/release-process.md`),
+without blocking ordinary pull requests on newly published advisories:
+
 - `Python dependency audit`
 - `npm dependency audit`
-- `Secret scan`
 - `CodeQL (python)`
 - `CodeQL (javascript-typescript)`
 
