@@ -1,31 +1,9 @@
+# Python (uv hashed lockfiles) and npm (bundled THIRD_PARTY_NOTICES.txt) are
+# updated deliberately during release/security maintenance because Dependabot
+# cannot regenerate those artifacts. GitHub Dependabot Security Alerts still
+# monitor Python and npm advisories continuously.
 version: 2
 updates:
-  - package-ecosystem: pip
-    directory: "/backend"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      python-minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-
-  - package-ecosystem: npm
-    directory: "/frontend"
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    groups:
-      npm-minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - minor
-          - patch
-
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
