@@ -50,8 +50,10 @@ export const portfolioMessages = defineMessageCatalog(
       sources: {
         fund: "Funds",
         stock: "Stocks & ETFs",
+        etf: "ETFs",
         crypto: "Crypto",
         realEstate: "Crowdfunding",
+        balanceAccount: "Balance accounts",
         manual: "Manual",
       },
       groupings: {
@@ -100,6 +102,7 @@ export const portfolioMessages = defineMessageCatalog(
       },
       actions: {
         manualPosition: "Manual position",
+        configureSections: "Configure sections",
         clearFilters: "Clear filters",
         savePosition: "Save position",
       },
@@ -176,8 +179,10 @@ export const portfolioMessages = defineMessageCatalog(
       sources: {
         fund: "Fondos",
         stock: "Acciones y ETF",
+        etf: "ETF",
         crypto: "Crypto",
         realEstate: "Crowdfunding",
+        balanceAccount: "Cuentas de saldo",
         manual: "Manual",
       },
       groupings: {
@@ -226,6 +231,7 @@ export const portfolioMessages = defineMessageCatalog(
       },
       actions: {
         manualPosition: "Posición manual",
+        configureSections: "Configurar secciones",
         clearFilters: "Limpiar filtros",
         savePosition: "Guardar posición",
       },

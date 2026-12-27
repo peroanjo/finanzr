@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Callable
+from typing import Any, cast
+from uuid import UUID
 
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.password_validation import validate_password
@@ -22,6 +24,7 @@ from rest_framework.response import Response
 
 from apps.api.context import active_membership
 from apps.api.request_data import payload, percentage_rate
+from apps.api.schemas.auth import InstallationPreferencesRequestSerializer
 from apps.api.session_projection import user_payload
 from apps.common.i18n import (
     activate_request_language,
@@ -30,10 +33,18 @@ from apps.common.i18n import (
     normalize_language,
 )
 from apps.common.models import InstallationSettings
+from apps.common.section_preferences import (
+    EffectiveSectionPreference,
+    effective_overview_sections,
+    effective_portfolio_sections,
+    save_overview_section_preference,
+    save_portfolio_section_preference,
+)
 from apps.common.summary_preferences import normalize_summary_sources
 from apps.users.models import User
 from apps.workspaces import services
-from apps.workspaces.models import WorkspaceMembership
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.section_templates import STARTER_KITS
 
 
 @api_view(["GET"])
@@ -72,12 +83,59 @@ def me(request: Request) -> Response:
     return Response(user_payload(cast(User, request.user), request))
 
 
+def _update_section_preferences(
+    user: User,
+    workspace: Workspace,
+    data: dict[str, Any],
+    prefix: str,
+    effective: Callable[[User, Workspace], EffectiveSectionPreference],
+    save: Callable[[User, Workspace, tuple[UUID, ...] | None, bool], None],
+) -> None:
+    ids_key = f"{prefix}_section_ids"
+    manual_key = f"{prefix}_include_manual_assets"
+    if ids_key not in data and manual_key not in data:
+        return
+    current = effective(user, workspace)
+    include_manual = data.get(manual_key, current.include_manual_assets)
+    if not isinstance(include_manual, bool):
+        raise ValidationError(_("Include manual assets must be a boolean"))
+    ids = current.included_section_ids
+    if ids_key in data:
+        requested = data[ids_key]
+        if requested is None:
+            save(user, workspace, None, include_manual)
+            return
+        if not isinstance(requested, list) or not all(isinstance(item, str) for item in requested):
+            raise ValidationError(_("Section IDs must be a list of UUIDs"))
+        try:
+            ids = tuple(UUID(item) for item in requested)
+        except ValueError as exc:
+            raise ValidationError(_("Section IDs must be a list of UUIDs")) from exc
+        valid_ids = set(
+            workspace.sections.filter(pk__in=ids, archived_at__isnull=True).values_list(
+                "pk", flat=True
+            )
+        )
+        if valid_ids != set(ids):
+            raise ValidationError(_("Select active sections from the current workspace"))
+    save(user, workspace, ids, include_manual)
+
+
 @api_view(["PATCH"])
 def update_preferences(request: Request) -> Response:
     user = cast(User, request.user)
     data = payload(request)
-    if "language" not in data and "summary_sources" not in data:
+    section_fields = {
+        "overview_section_ids",
+        "overview_include_manual_assets",
+        "portfolio_section_ids",
+        "portfolio_include_manual_assets",
+    }
+    has_section_changes = bool(section_fields & data.keys())
+    if not has_section_changes and "language" not in data and "summary_sources" not in data:
         return Response({"error": _("You must provide a preference")}, status=400)
+    if user.role == User.Role.DEMO and (has_section_changes or "summary_sources" in data):
+        return Response({"error": _("The demo account is read-only")}, status=403)
     language: str | None = None
     if "language" in data:
         raw_language = data.get("language")
@@ -88,8 +146,6 @@ def update_preferences(request: Request) -> Response:
             return Response({"error": _("The language is not valid")}, status=400)
     summary_sources: list[str] | None = None
     if "summary_sources" in data:
-        if user.role == User.Role.DEMO:
-            return Response({"error": _("The demo account is read-only")}, status=403)
         raw_sources = data.get("summary_sources")
         if raw_sources is not None:
             try:
@@ -103,10 +159,40 @@ def update_preferences(request: Request) -> Response:
                     },
                     status=400,
                 )
-    workspace = active_membership(request).workspace if "summary_sources" in data else None
-    services.update_preferences(
-        user=user, language=language, workspace=workspace, summary_sources=summary_sources
+    current = (
+        active_membership(request).workspace
+        if has_section_changes or "summary_sources" in data
+        else None
     )
+    try:
+        with transaction.atomic():
+            if has_section_changes and current is not None:
+                current = Workspace.objects.select_for_update().get(pk=current.pk)
+            services.update_preferences(
+                user=user,
+                language=language,
+                workspace=current if "summary_sources" in data else None,
+                summary_sources=summary_sources,
+            )
+            if has_section_changes and current is not None:
+                _update_section_preferences(
+                    user,
+                    current,
+                    data,
+                    "overview",
+                    effective_overview_sections,
+                    save_overview_section_preference,
+                )
+                _update_section_preferences(
+                    user,
+                    current,
+                    data,
+                    "portfolio",
+                    effective_portfolio_sections,
+                    save_portfolio_section_preference,
+                )
+    except ValidationError as exc:
+        return Response({"error": exc.messages[0]}, status=400)
     if language is not None:
         activate_request_language(request, effective_language(user, request))
     return Response(user_payload(user, request))
@@ -130,6 +216,11 @@ def update_installation_preferences(request: Request) -> Response:
             status=403,
         )
     data = payload(request)
+    if (
+        not isinstance(request.data, dict)
+        or data.keys() - InstallationPreferencesRequestSerializer().fields.keys()
+    ):
+        return Response({"error": _("Invalid installation preference")}, status=400)
     fields_to_update = ["updated_at"]
     if "default_language" in data:
         language = normalize_language(data.get("default_language"))
@@ -161,11 +252,22 @@ def update_installation_preferences(request: Request) -> Response:
                 status=400,
             )
         fields_to_update.append("default_summary_sources")
+    if "default_starter_kit" in data:
+        kit = data["default_starter_kit"]
+        if not isinstance(kit, str) or kit not in STARTER_KITS:
+            return Response({"error": _("The starter kit is not valid")}, status=400)
+        installation.default_starter_kit = kit
+        fields_to_update.append("default_starter_kit")
     with transaction.atomic():
         installation.save(update_fields=fields_to_update)
     return Response(
         {
             "default_language": installation.default_language,
+            **(
+                {"default_starter_kit": installation.default_starter_kit}
+                if "default_starter_kit" in data
+                else {}
+            ),
             "default_crowdfunding_tax_rate": float(installation.default_crowdfunding_tax_rate),
             "language": request.LANGUAGE_CODE,
         }

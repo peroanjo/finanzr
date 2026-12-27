@@ -21,27 +21,45 @@ import SettingsImporterDocument from "../components/settings/SettingsImporterDoc
 import SettingsImporterGuide from "../components/settings/SettingsImporterGuide.vue";
 import SettingsInstallationPreferencesPanel from "../components/settings/SettingsInstallationPreferencesPanel.vue";
 import SettingsLanguagePanel from "../components/settings/SettingsLanguagePanel.vue";
+import SettingsPortfolioSourcesPanel from "../components/settings/SettingsPortfolioSourcesPanel.vue";
+import SettingsSectionsPanel from "../components/settings/SettingsSectionsPanel.vue";
 import SettingsSummarySourcesPanel from "../components/settings/SettingsSummarySourcesPanel.vue";
 import { useSessionStore } from "../stores/session";
 import { useLocalePreference, registerMessages } from "../i18n";
 import { overviewSourcesMessages } from "../i18n/overviewSourcesMessages";
+import { sectionsMessages } from "../i18n/sectionsMessages";
 import { settingsMessages } from "../i18n/settingsMessages";
 import { versionMessages } from "../i18n/versionMessages";
 
 registerMessages(settingsMessages);
+registerMessages(sectionsMessages);
 registerMessages(overviewSourcesMessages);
 registerMessages(versionMessages);
 registerMessages(workspaceMessages);
 
+const props = defineProps<{
+  initialArea?:
+    | "importers"
+    | "sections"
+    | "interface"
+    | "account"
+    | "workspace"
+    | "administration"
+    | "version";
+  initialTab?: string;
+}>();
 const emit = defineEmits<{ close: [] }>();
 const settingsPanelPlaceholder = defineComponent({
   name: "SettingsPanelPlaceholder",
   emits: [
     "update",
     "save",
+    "save-sections",
+    "reset-sections",
+    "reset",
     "save-language",
     "save-installation-language",
-    "save-crowdfunding-tax",
+    "save-starter-kit",
     "save-identity",
     "save-password",
   ],
@@ -52,6 +70,10 @@ const settingsPanelPlaceholder = defineComponent({
 const session = useSessionStore();
 const { t } = useI18n();
 const { locale, supportedLocales } = useLocalePreference();
+const canManageAccount = computed(() =>
+  Boolean(session.user && session.user.role !== "demo"),
+);
+const canAdminister = computed(() => session.user?.role === "admin");
 const settingsAreas = computed(() =>
   (
     [
@@ -81,10 +103,35 @@ const settingsAreas = computed(() =>
     ] as const
   ).filter((area) => area.visible),
 );
-const activeSection =
-  ref<(typeof settingsAreas.value)[number]["key"]>("importers");
+const activeSection = ref<(typeof settingsAreas.value)[number]["key"]>(
+  props.initialArea ?? "importers",
+);
 const content = ref<HTMLElement>();
-const activeProductSection = ref<"summary" | "crowdfunding">("summary");
+type SectionsSubTab = "manage" | "summary" | "portfolio" | "crowdfunding";
+function normalizeSectionsTab(tab?: string): SectionsSubTab {
+  if (tab === "summary") return "summary";
+  if (tab === "portfolio") return "portfolio";
+  if (tab === "crowdfunding" || tab === "installation") return "crowdfunding";
+  return "manage";
+}
+const activeProductSection = ref<SectionsSubTab>(
+  normalizeSectionsTab(props.initialTab),
+);
+
+watch(
+  [() => props.initialArea, () => props.initialTab],
+  ([area, tab]) => {
+    if (area && settingsAreas.value.some((item) => item.key === area)) {
+      activeSection.value = area;
+    }
+    if (tab) {
+      activeProductSection.value = normalizeSectionsTab(tab);
+    } else if (area === "sections") {
+      activeProductSection.value = "manage";
+    }
+  },
+  { immediate: true },
+);
 const IMPORTER_GUIDE_SLUG = "__guide__";
 const importers = ref<ImporterCatalogItem[]>([]);
 const selectedSlug = ref("");
@@ -130,9 +177,12 @@ const activeImporterLabel = computed(() =>
 );
 const activeSettingsPanel = computed(() => {
   if (activeSection.value === "sections") {
-    return activeProductSection.value === "summary"
-      ? SettingsSummarySourcesPanel
-      : SettingsInstallationPreferencesPanel;
+    if (activeProductSection.value === "manage") return SettingsSectionsPanel;
+    if (activeProductSection.value === "summary")
+      return SettingsSummarySourcesPanel;
+    if (activeProductSection.value === "portfolio")
+      return SettingsPortfolioSourcesPanel;
+    return SettingsInstallationPreferencesPanel;
   }
   if (activeSection.value === "workspace" && canManageAccount.value)
     return SettingsWorkspacePanel;
@@ -147,11 +197,30 @@ const activeSettingsPanelProps = computed(() => {
     return {
       summarySources: summarySources.value,
       summarySourceKeys,
+      sections: session.activeSections,
+      includedSectionIds: session.user?.overview_section_ids ?? [],
+      includeManualAssets:
+        session.user?.overview_include_manual_assets ?? false,
+      preferenceScope:
+        session.user?.overview_preference_scope ?? "workspace_default",
       scopeLabel: summaryScopeLabel.value,
       canManage: canManageAccount.value,
       busy: summarySourcesBusy.value,
       error: summarySourcesError.value,
       success: summarySourcesSuccess.value,
+    };
+  }
+  if (activeSettingsPanel.value === SettingsPortfolioSourcesPanel) {
+    return {
+      sections: session.activeSections,
+      includedSectionIds: session.user?.portfolio_section_ids ?? [],
+      includeManualAssets:
+        session.user?.portfolio_include_manual_assets ?? true,
+      scope: session.user?.portfolio_preference_scope ?? "workspace_default",
+      canManage: canManageAccount.value,
+      busy: portfolioSourcesBusy.value,
+      error: portfolioSourcesError.value,
+      success: portfolioSourcesSuccess.value,
     };
   }
   if (activeSettingsPanel.value === SettingsLanguagePanel) {
@@ -176,10 +245,10 @@ const activeSettingsPanelProps = computed(() => {
     return {
       mode: "crowdfunding" as const,
       canAdminister: canAdminister.value,
-      defaultCrowdfundingTaxRate: sessionDefaultCrowdfundingTaxRate.value ?? 19,
-      crowdfundingBusy: crowdfundingTaxBusy.value,
-      crowdfundingError: crowdfundingTaxError.value,
-      crowdfundingSuccess: crowdfundingTaxSuccess.value,
+      defaultStarterKit: session.user?.default_starter_kit ?? "classic",
+      starterKitBusy: starterKitBusy.value,
+      starterKitError: starterKitError.value,
+      starterKitSuccess: starterKitSuccess.value,
     };
   }
   if (activeSettingsPanel.value === SettingsAccountPanel) {
@@ -197,10 +266,6 @@ const activeSettingsPanelProps = computed(() => {
   }
   return {};
 });
-const canManageAccount = computed(() =>
-  Boolean(session.user && session.user.role !== "demo"),
-);
-const canAdminister = computed(() => session.user?.role === "admin");
 const accountRoleLabel = computed(() =>
   session.user?.role === "admin"
     ? t("settings.administrator")
@@ -218,13 +283,16 @@ const languageSuccess = ref("");
 const installationLanguageBusy = ref(false);
 const installationLanguageError = ref("");
 const installationLanguageSuccess = ref("");
-const crowdfundingTaxBusy = ref(false);
-const crowdfundingTaxError = ref("");
-const crowdfundingTaxSuccess = ref("");
+const starterKitBusy = ref(false);
+const starterKitError = ref("");
+const starterKitSuccess = ref("");
 const summarySources = ref<SummarySourceKey[]>([]);
 const summarySourcesBusy = ref(false);
 const summarySourcesError = ref("");
 const summarySourcesSuccess = ref("");
+const portfolioSourcesBusy = ref(false);
+const portfolioSourcesError = ref("");
+const portfolioSourcesSuccess = ref("");
 const summarySourceKeys: SummarySourceKey[] = [
   "savings",
   "manual_investments",
@@ -248,14 +316,6 @@ const sessionDefaultLanguage = computed(
         default_language?: "es-ES" | "en";
       }
     )?.default_language,
-);
-const sessionDefaultCrowdfundingTaxRate = computed(
-  () =>
-    (
-      session.user as typeof session.user & {
-        default_crowdfunding_tax_rate?: number;
-      }
-    )?.default_crowdfunding_tax_rate,
 );
 const effectiveLanguage = computed(
   () => session.user?.language ?? locale.value,
@@ -363,6 +423,7 @@ async function savePassword(payload: {
 }
 
 async function saveInstallationLanguage(language: "es-ES" | "en") {
+  if (!canAdminister.value || installationLanguageBusy.value) return;
   installationLanguageError.value = "";
   installationLanguageSuccess.value = "";
   installationLanguageBusy.value = true;
@@ -394,33 +455,32 @@ async function saveInstallationLanguage(language: "es-ES" | "en") {
   }
 }
 
-async function saveCrowdfundingTax(rate: number) {
-  crowdfundingTaxError.value = "";
-  crowdfundingTaxSuccess.value = "";
-  crowdfundingTaxBusy.value = true;
+async function saveStarterKit(starterKit: string) {
+  if (!canAdminister.value || starterKitBusy.value) return;
+  starterKitError.value = "";
+  starterKitSuccess.value = "";
+  starterKitBusy.value = true;
   try {
     const result = await api<{
+      default_starter_kit: string;
       default_crowdfunding_tax_rate: number;
       default_language: "es-ES" | "en";
       language: "es-ES" | "en";
     }>(
       "/installation/preferences",
       json("PATCH", {
-        default_crowdfunding_tax_rate: Number(rate),
+        default_starter_kit: starterKit,
       }),
     );
     if (session.user) {
-      session.user.default_crowdfunding_tax_rate =
-        result.default_crowdfunding_tax_rate;
+      session.user.default_starter_kit = result.default_starter_kit;
     }
-    crowdfundingTaxSuccess.value = t("settings.crowdfundingTaxSaved");
+    starterKitSuccess.value = t("settings.starterKitSaved");
   } catch (reason) {
-    crowdfundingTaxError.value =
-      reason instanceof Error
-        ? reason.message
-        : t("settings.crowdfundingTaxError");
+    starterKitError.value =
+      reason instanceof Error ? reason.message : t("settings.starterKitError");
   } finally {
-    crowdfundingTaxBusy.value = false;
+    starterKitBusy.value = false;
   }
 }
 
@@ -456,6 +516,95 @@ async function saveSummarySources(nextSources = summarySources.value) {
   } finally {
     summarySourcesBusy.value = false;
   }
+}
+
+async function saveOverviewSections(
+  sectionIds: string[],
+  includeManualAssets: boolean,
+) {
+  if (summarySourcesBusy.value || !canManageAccount.value) return;
+  summarySourcesBusy.value = true;
+  summarySourcesError.value = "";
+  summarySourcesSuccess.value = "";
+  try {
+    await session.updateOverviewPreferences(sectionIds, includeManualAssets);
+    summarySourcesSuccess.value = t("settings.summarySourcesSaved");
+  } catch (reason) {
+    summarySourcesError.value =
+      reason instanceof Error
+        ? reason.message
+        : t("settings.summarySourcesError");
+  } finally {
+    summarySourcesBusy.value = false;
+  }
+}
+
+async function resetOverviewSections() {
+  if (summarySourcesBusy.value || !canManageAccount.value) return;
+  summarySourcesBusy.value = true;
+  summarySourcesError.value = "";
+  summarySourcesSuccess.value = "";
+  try {
+    await session.updateOverviewPreferences(null);
+    summarySourcesSuccess.value = t("settings.summarySectionsResetSaved");
+  } catch (reason) {
+    summarySourcesError.value =
+      reason instanceof Error
+        ? reason.message
+        : t("settings.summarySourcesError");
+  } finally {
+    summarySourcesBusy.value = false;
+  }
+}
+
+async function savePortfolioSections(
+  sectionIds: string[],
+  includeManualAssets: boolean,
+) {
+  if (portfolioSourcesBusy.value || !canManageAccount.value) return;
+  portfolioSourcesBusy.value = true;
+  portfolioSourcesError.value = "";
+  portfolioSourcesSuccess.value = "";
+  try {
+    await session.updatePortfolioPreferences(sectionIds, includeManualAssets);
+    portfolioSourcesSuccess.value = t("settings.portfolioSourcesSaved");
+  } catch (reason) {
+    portfolioSourcesError.value =
+      reason instanceof Error
+        ? reason.message
+        : t("settings.portfolioSourcesError");
+  } finally {
+    portfolioSourcesBusy.value = false;
+  }
+}
+
+async function resetPortfolioSections() {
+  if (portfolioSourcesBusy.value || !canManageAccount.value) return;
+  portfolioSourcesBusy.value = true;
+  portfolioSourcesError.value = "";
+  portfolioSourcesSuccess.value = "";
+  try {
+    await session.updatePortfolioPreferences(null);
+    portfolioSourcesSuccess.value = t("settings.portfolioSourcesResetSaved");
+  } catch (reason) {
+    portfolioSourcesError.value =
+      reason instanceof Error
+        ? reason.message
+        : t("settings.portfolioSourcesError");
+  } finally {
+    portfolioSourcesBusy.value = false;
+  }
+}
+
+function handlePanelSave(
+  first: SummarySourceKey[] | string[],
+  second?: boolean,
+) {
+  if (activeSettingsPanel.value === SettingsPortfolioSourcesPanel) {
+    void savePortfolioSections(first as string[], Boolean(second));
+    return;
+  }
+  void saveSummarySources(first as SummarySourceKey[]);
 }
 
 function updateSummarySources(nextSources: SummarySourceKey[]) {
@@ -613,6 +762,19 @@ onBeforeUnmount(() => {
         >
           <button
             type="button"
+            :class="{ active: activeProductSection === 'manage' }"
+            :aria-current="
+              activeProductSection === 'manage' ? 'page' : undefined
+            "
+            @click="activeProductSection = 'manage'"
+          >
+            <p>
+              <strong>{{ t("settings.sectionsManageTab") }}</strong
+              ><small>{{ t("settings.sectionsManageSubtitle") }}</small>
+            </p>
+          </button>
+          <button
+            type="button"
             :class="{ active: activeProductSection === 'summary' }"
             :aria-current="
               activeProductSection === 'summary' ? 'page' : undefined
@@ -626,6 +788,19 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
+            :class="{ active: activeProductSection === 'portfolio' }"
+            :aria-current="
+              activeProductSection === 'portfolio' ? 'page' : undefined
+            "
+            @click="activeProductSection = 'portfolio'"
+          >
+            <p>
+              <strong>{{ t("settings.portfolioSection") }}</strong
+              ><small>{{ t("settings.portfolioSources") }}</small>
+            </p>
+          </button>
+          <button
+            type="button"
             :class="{ active: activeProductSection === 'crowdfunding' }"
             :aria-current="
               activeProductSection === 'crowdfunding' ? 'page' : undefined
@@ -633,8 +808,8 @@ onBeforeUnmount(() => {
             @click="activeProductSection = 'crowdfunding'"
           >
             <p>
-              <strong>{{ t("settings.crowdfunding") }}</strong
-              ><small>{{ t("settings.crowdfundingTaxTitle") }}</small>
+              <strong>{{ t("settings.installationSection") }}</strong
+              ><small>{{ t("settings.installationDefaultsSubtitle") }}</small>
             </p>
           </button>
         </nav>
@@ -645,10 +820,13 @@ onBeforeUnmount(() => {
               :is="activeSettingsPanel ?? settingsPanelPlaceholder"
               v-bind="activeSettingsPanelProps"
               @update="updateSummarySources"
-              @save="saveSummarySources"
+              @save="handlePanelSave"
+              @save-sections="saveOverviewSections"
+              @reset-sections="resetOverviewSections"
+              @reset="resetPortfolioSections"
               @save-language="saveLanguage"
               @save-installation-language="saveInstallationLanguage"
-              @save-crowdfunding-tax="saveCrowdfundingTax"
+              @save-starter-kit="saveStarterKit"
               @save-identity="saveIdentity"
               @save-password="savePassword"
             />
@@ -965,7 +1143,8 @@ nav select {
   }
   .account-secondary {
     flex-direction: row;
-    gap: 22px;
+    flex-wrap: wrap;
+    gap: 16px;
   }
   .account-secondary button {
     width: auto;

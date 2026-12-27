@@ -1,10 +1,17 @@
+from typing import Any
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils.translation import gettext_lazy as _
 
+from apps.common.model_updates import placement_for_update
 from apps.common.models import TimeStampedModel, UUIDModel
+from apps.workspaces.models import WorkspaceSection
+from apps.workspaces.section_compatibility import validate_traded_account
+from apps.workspaces.section_templates import SectionEngine
 
 
 class FinancialProvider(UUIDModel):
@@ -90,8 +97,19 @@ class Account(TimeStampedModel):
         STOCKS = "stocks", _("Stocks")
         CRYPTO = "crypto", _("Crypto")
 
+    class TrackingMode(models.TextChoices):
+        BALANCE = "balance", _("Balance")
+        TRADED = "traded", _("Traded")
+
     workspace = models.ForeignKey(
         "workspaces.Workspace", on_delete=models.CASCADE, related_name="accounts"
+    )
+    section = models.ForeignKey(
+        "workspaces.WorkspaceSection",
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="accounts",
     )
     provider = models.ForeignKey(
         FinancialProvider,
@@ -110,6 +128,9 @@ class Account(TimeStampedModel):
     )
     name = models.CharField(max_length=160)
     kind = models.CharField(max_length=24, choices=Kind.choices)
+    tracking_mode = models.CharField(
+        max_length=16, choices=TrackingMode.choices, default=TrackingMode.BALANCE
+    )
     subtype = models.CharField(max_length=80, blank=True)
     importer_slug = models.CharField(max_length=80, blank=True)
     currency = models.CharField(max_length=3, default="EUR")
@@ -129,6 +150,85 @@ class Account(TimeStampedModel):
 
     def __str__(self) -> str:
         return self.name
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._tracking_mode_supplied = "tracking_mode" in kwargs
+        super().__init__(*args, **kwargs)
+
+    @property
+    def section_engine(self) -> SectionEngine:
+        if self.tracking_mode == self.TrackingMode.TRADED:
+            return SectionEngine.TRADED_PORTFOLIO
+        return SectionEngine.BALANCE_ACCOUNTS
+
+    def clean(self) -> None:
+        super().clean()
+        legacy_mode = (
+            self.TrackingMode.TRADED
+            if self.kind in (self.Kind.FUNDS, self.Kind.STOCKS, self.Kind.CRYPTO)
+            else self.TrackingMode.BALANCE
+        )
+        if self.section_id is None:
+            self.tracking_mode = legacy_mode
+        else:
+            try:
+                section = WorkspaceSection.objects.using(self._state.db).get(pk=self.section_id)
+            except WorkspaceSection.DoesNotExist as exc:
+                raise ValidationError(_("Section does not exist")) from exc
+            self._clean_section(section, legacy_mode)
+        if not self._state.adding:
+            targets = WorkspaceSection.objects.using(self._state.db).filter(
+                incoming_shares__account_id=self.pk
+            )
+            for target in targets:
+                if target.engine != self.section_engine:
+                    raise ValidationError(_("Section engine must match the account tracking mode"))
+                if target.engine == SectionEngine.TRADED_PORTFOLIO:
+                    validate_traded_account(self, target.config)
+
+    def _clean_section(self, section: WorkspaceSection, legacy_mode: TrackingMode) -> None:
+        if section.workspace_id != self.workspace_id:
+            raise ValidationError(_("Section must belong to the account workspace"))
+        if (
+            self._state.adding
+            and not self._tracking_mode_supplied
+            and self.tracking_mode == self.TrackingMode.BALANCE
+        ):
+            # Legacy callers omit tracking mode. Their account kind still indicates the engine.
+            self.tracking_mode = (
+                self.TrackingMode.TRADED
+                if not self.kind and section.engine == SectionEngine.TRADED_PORTFOLIO
+                else legacy_mode
+            )
+        if self.tracking_mode not in self.TrackingMode.values:
+            raise ValidationError(_("Invalid account tracking mode"))
+        if section.engine != self.section_engine:
+            raise ValidationError(_("Section engine must match the account tracking mode"))
+        if section.engine == SectionEngine.TRADED_PORTFOLIO:
+            validate_traded_account(self, section.config)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        fields = kwargs.get("update_fields")
+        if fields is not None:
+            fields = set(fields)
+        placement = placement_for_update(
+            self,
+            kwargs.get("using"),
+            fields,
+            "workspace",
+            "section",
+            "kind",
+            "tracking_mode",
+            "importer_slug",
+        )
+        placement.clean()
+        if fields is not None:
+            if placement.section_id is None and "kind" in fields:
+                fields.add("tracking_mode")
+            if "tracking_mode" in fields:
+                self.tracking_mode = placement.tracking_mode
+            kwargs["update_fields"] = fields
+        super().save(*args, **kwargs)
 
 
 class AccountSnapshot(TimeStampedModel):

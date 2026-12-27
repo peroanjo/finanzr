@@ -32,39 +32,47 @@ production-oriented process boundaries.
 - `finanzr/importers/` contains deterministic parsers and their public metadata
   contracts.
 
+## Workspace sections
+
+Every workspace owns an ordered list of `WorkspaceSection` records. Owners
+choose names, templates, ordering and defaults for Overview and Portfolio.
+Workspace members share the same structure and keep their usual financial
+permissions. Empty workspaces can start from a starter kit.
+
+| Engine | Financial records | Section API |
+| --- | --- | --- |
+| `balance_accounts` | Accounts and monthly balance snapshots | `/accounts`, `/history` |
+| `traded_portfolio` | Accounts, transactions and holdings in funds, stocks, ETFs and crypto | `/accounts`, `/transactions`, `/instruments`, `/analysis`, `/performance`, `/prices`, `/splits`, `/chart/<instrument_id>`, `/importers`, `/imports/<account_id>` |
+| `cashflow_projects` | Projects and dated cash flows | `/projects` |
+
+Vue opens sections at `/s/<slug>`. The REST API addresses sections by UUID at
+`/api/sections/<section_id>` and uses the suffixes in the table. Bookmarks to
+former browser paths resolve to their matching sections when available.
+Overview, Portfolio, Budget and FX are workspace-wide. Manual assets are
+managed in Portfolio. Overview and Portfolio each support per-user
+section and manual-asset inclusion preferences with workspace defaults.
+
 ## API module ownership
 
-`backend/apps/api/urls.py` imports endpoint functions directly from their owning
-modules. There is no aggregate `views.py` or compatibility export facade.
+`backend/apps/api/urls.py` imports endpoint functions from their owning modules.
 
-- `context.py` resolves the session workspace; `permissions.py` owns write-role
-  checks and the separate demo-account restriction. `request_data.py` contains
-  shared request parsing, and `session_projection.py` owns the shared session
-  payload (`user_payload`) consumed by `auth.py`, `workspace_views.py` and
-  `privacy.py`.
-- `backend/apps/api/schemas/` holds domain-owned DRF request/response serializers
-  (`accounts`, `auth`, `budget`, `common`, `imports`, `instruments`, `market`,
-  `overview`, `portfolio`, `real_estate`, `transactions`) with direct imports and
-  no aggregate re-export barrel.
-- `account_views.py`, `transaction_views.py`, `instrument_views.py`, `uploads.py`
-  and `auth.py` act as HTTP adapters that validate inputs and permissions and
-  delegate transactional workflows to owning Django app services:
-  `apps/accounts/services.py`, `apps/transactions/services.py`,
-  `apps/market_data/services.py`, `apps/imports/services.py` and
-  `apps/workspaces/services.py`.
-- `analysis_views.py`, `performance_views.py` and `overview_views.py` delegate
-  workspace-scoped reporting to `analysis_queries.py`, `performance_queries.py`
-  and `overview_queries.py` (which run without requiring a DRF `Request`).
-  The overview screen reads `GET /api/overview` for `summary` and `history`
-  from one calculation. The separate `/api/summary` and `/api/net-worth-history`
-  contracts remain available. Projects load independently through `/api/real-estate`.
-  Manual portfolio, real estate and budget routes have their own view modules.
-- Domain query modules provide data shared by endpoints and exports. They do not
-  import view modules. Projection modules translate between stored records,
-  private calculation inputs and public response fields.
-- `privacy.py` builds the v4 export from those readers and projections rather
-  than invoking decorated HTTP endpoints or `auth.py`. Its archival rules and
-  per-section errors remain part of the existing export contract.
+- `context.py` resolves the session workspace. `permissions.py` handles write
+  roles and the demo-account restriction. `session_projection.py` builds the
+  shared session payload.
+- `backend/apps/api/schemas/` holds domain-owned DRF request and response
+  serializers, including the contracts for the three section engines.
+- `section_views.py` owns the section lifecycle and starter kits.
+  `section_balance_views.py`, `section_traded_views.py`,
+  `section_traded_market_views.py` and `section_cashflow_views.py` authorize
+  section-scoped operations and delegate financial workflows to the owning
+  Django apps.
+- `overview_views.py` serves summary and history together at `/api/overview`.
+  Clients can also use `/api/summary` and `/api/net-worth-history` independently.
+  Portfolio CRUD, Portfolio analysis, Budget and FX have their own view modules.
+- Query and projection modules share financial readers between the API and
+  exports. Projections translate stored records into private calculation inputs
+  and public response fields. `privacy.py` assembles the workspace export from
+  those readers and projections.
 
 Backend API tests follow these domains. Shared fixtures provide a session and
 only the financial records needed by each domain; the full seed remains for
@@ -75,8 +83,8 @@ cross-domain integration and export cases. Pure financial rules remain in
 
 Every financial row is owned by one canonical workspace. Explicit `AssetShare`
 grants can expose an individual account or asset to another shared workspace
-without copying its rows. Django resolves the active
-workspace from the authenticated session and applies role checks at the API
+without copying its rows. Account and project grants specify a compatible
+target section in the receiving workspace. Django resolves the active workspace from the authenticated session and applies role checks at the API
 boundary; clients must not select another user's workspace by posting an ID.
 The roles are `owner`, `editor` and `viewer`. Market metadata may be shared,
 but transactions, balances, imports, audit events and settings remain scoped to
@@ -85,9 +93,7 @@ grants. Credentials and workspace settings are never included in those grants.
 
 Administrative user creation provisions a new, empty personal workspace and an
 `owner` membership for that user. It must not grant access to the administrator's
-active workspace. The membership model remains the extension point for future
-shared workspaces; sharing must be an explicit operation rather than a side
-effect of creating an account.
+active workspace. Invitations and resource grants are explicit operations.
 
 PostgreSQL is the operational store for the Django path. Migrations are the
 schema contract. Backups are encrypted by management commands and must be
@@ -108,29 +114,19 @@ or a deployment secret store, never through fixtures or source control.
 6. Vue renders the result and localizes user-facing messages using the selected
    language, with English as the technical fallback.
 
-The workspace export is currently `finanzr-workspace-v4`. This document-level
-version records native UUID/English account, instrument, and market-price projections for
-savings, manual investments, funds, stocks, and crypto, including
-legacy-origin rows and archived history for complete exports. Instrument
-identities are represented by their typed `identifiers` list; legacy IDs and
-raw metadata are not exported. Traded orders use the same strict
-English transaction DTO as the HTTP API; provider `external_id`, import batch
-links, and raw metadata remain private import storage. Pure position and
-performance calculations consume separate private Spanish-shaped projections
-so importer records and financial formulas remain unchanged. The three analysis
-routes convert the private position result at the HTTP boundary to a native
-DTO keyed by the workspace-visible instrument UUID. The investment-performance
-route likewise converts the private calculation rows once at the HTTP boundary
-to the shared native envelope `range`, `account_id`, `base_currency`, and
-`data` points with `date`, `value`, `invested`, `pnl`, and `pnl_percent`. Its
-`kind` is supplied by the route and is not duplicated in the response. The
-common fields are
-`instrument_id`, `kind`, `name`, `quantity`, `cost`, `current_price`,
-`current_value`, `unrealized_pnl`, `realized_pnl`, `currency`, and
-`base_currency`; funds additionally expose `asset_class`, `subtype`,
-`average_price`, and `return_percent`. Canonical ISIN/symbol values remain
-private identity inputs and are not public position aliases. There is no
-parallel HTTP compatibility route.
+Workspace exports use `finanzr-workspace-v5`. The export includes the workspace
+section definitions, including archived sections, `section_id` links on
+section-scoped resources, and effective Overview and Portfolio preferences.
+For shared resources, the exported section ID identifies their placement in the
+exported workspace. The export retains archived financial history and uses
+native UUIDs and English field names. Instruments expose typed identifiers.
+Provider external IDs, raw import metadata and import batch links stay private.
+
+The traded section's analysis returns positions with instrument UUIDs and
+realized P&L totals by instrument kind. Its performance endpoint combines
+cash flows and valuations across the section's instrument kinds in the
+workspace reporting currency. Each data point includes `date`, `value`,
+`invested`, `pnl` and `pnl_percent`.
 
 ## Deployment shape
 
@@ -151,6 +147,7 @@ projection are recorded in:
 - [`adr/0004-personal-workspace-provisioning.md`](adr/0004-personal-workspace-provisioning.md)
 - [`adr/0005-shared-workspaces-and-resource-grants.md`](adr/0005-shared-workspaces-and-resource-grants.md)
 - [`adr/0006-canonical-resource-counting.md`](adr/0006-canonical-resource-counting.md)
+- [`adr/0007-custom-workspace-sections.md`](adr/0007-custom-workspace-sections.md)
 
 Changes that alter data ownership, authentication, import semantics, currency
 conversion or backup/restore should add or update an ADR and focused tests.

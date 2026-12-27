@@ -80,7 +80,12 @@ class ApiSecurityMiddleware:
         return response
 
     def _limited(self, request: HttpRequest) -> bool:
-        sensitive = request.path.startswith("/api/auth/") or "upload" in request.path
+        path = request.path
+        sensitive = (
+            path.startswith("/api/auth/")
+            or "upload" in path
+            or (path.startswith("/api/sections/") and "/imports/" in path)
+        )
         limit = settings.API_SENSITIVE_RATE_LIMIT if sensitive else settings.API_RATE_LIMIT
         window = 60.0
         key = f"{client_ip(request)}:{request.path}:{request.method}"

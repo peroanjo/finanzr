@@ -3,14 +3,17 @@ from pathlib import Path
 
 import pytest
 from apps.accounts.credentials import CredentialCipher
+from apps.accounts.models import Account
 from apps.common.backups import decrypt_backup, encrypt_backup
 from apps.common.models import InstallationSettings, SummaryPreference
 from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.section_services import create_section
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management import call_command
 from django.test import override_settings
+from rest_framework.test import APIClient
 
 
 def test_encrypted_backup_roundtrip_and_wrong_key_rejected() -> None:
@@ -68,3 +71,21 @@ def test_backup_restore_includes_installation_and_summary_preferences(tmp_path: 
     call_command("restore_database", destination, "--confirm-empty-database")
     assert InstallationSettings.load().default_summary_sources == ["savings"]
     assert SummaryPreference.objects.filter(pk=preference_id).exists()
+
+
+@pytest.mark.django_db
+@override_settings(API_SENSITIVE_RATE_LIMIT=20, API_RATE_LIMIT=300)
+def test_section_imports_apply_sensitive_upload_quota(
+    api_session: tuple[APIClient, User],
+) -> None:
+    client, user = api_session
+    membership = user.memberships.get()
+    section = create_section(membership, template_key="funds")
+    account = Account.objects.create(
+        workspace=membership.workspace, section=section, name="Synthetic account", kind="funds"
+    )
+    url = f"/api/sections/{section.pk}/imports/{account.pk}"
+
+    for _ in range(20):
+        assert client.post(url, {}, format="multipart").status_code == 400
+    assert client.post(url, {}, format="multipart").status_code == 429

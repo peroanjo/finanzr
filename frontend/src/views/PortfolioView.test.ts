@@ -1,5 +1,5 @@
 import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { applyLocale, registerMessages } from "../i18n";
 import { viewMessagesA } from "../i18n/viewMessagesA";
@@ -9,6 +9,7 @@ registerMessages(viewMessagesA);
 
 vi.mock("../api/client", () => ({
   api: vi.fn(),
+  isWorkspaceContextChangedError: () => false,
   json: (method: string, body: unknown) => ({
     method,
     body: JSON.stringify(body),
@@ -85,13 +86,22 @@ function normalizeSpace(value: string) {
   return value.replaceAll("\u00a0", " ").replace(/\s+/g, " ").trim();
 }
 
+const mountedWrappers: Array<{ unmount: () => void }> = [];
+
 function mountPortfolio() {
-  return mount(PortfolioView, {
+  const wrapper = mount(PortfolioView, {
     global: { stubs: { Teleport: true, RouterLink: RouterLinkStub } },
   });
+  mountedWrappers.push(wrapper);
+  return wrapper;
 }
 
 describe("PortfolioView", () => {
+  afterEach(() => {
+    while (mountedWrappers.length) {
+      mountedWrappers.pop()?.unmount();
+    }
+  });
   beforeEach(() => {
     applyLocale("es-ES");
     HTMLDialogElement.prototype.showModal = vi.fn(function (
@@ -291,5 +301,88 @@ describe("PortfolioView", () => {
           path === `/portfolio/${manualId}` && options?.method === "DELETE",
       ),
     ).toBe(true);
+  });
+
+  it("renders balance_account items with section links, reloads on preference events, and opens portfolio section settings", async () => {
+    let calls = 0;
+    apiMock.mockImplementation(async (path) => {
+      if (path === "/portfolio-analysis") {
+        calls += 1;
+        return {
+          total: 2500,
+          portfolio_section_ids: ["sec-bal"],
+          portfolio_include_manual_assets: true,
+          portfolio_preference_scope: "personal",
+          section_breakdown: [
+            {
+              section_id: "sec-bal",
+              slug: "cuentas-remuneradas",
+              name: "Cuentas remuneradas",
+              engine: "balance_accounts",
+              patrimony_bucket: "liquid",
+              icon: "wallet",
+              color: "",
+              value: 2500,
+              included: true,
+            },
+          ],
+          items: [
+            {
+              id: "balance:acc-1",
+              nombre: "Cuenta Remunerada",
+              identificador: "",
+              clase: "Cuentas remuneradas",
+              subtipo: "Cuenta ahorro",
+              cuenta: "Cuenta Remunerada",
+              cuenta_id: "balance:acc-1",
+              plataforma: "Synthetic Bank",
+              valor: 2500,
+              peso: 1,
+              origen: "balance_account" as const,
+              section_id: "sec-bal",
+              section_name: "Cuentas remuneradas",
+            },
+          ],
+        };
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const wrapper = mountPortfolio();
+    await flushPromises();
+
+    expect(wrapper.get(".pf-position-row").text()).toContain(
+      "Cuentas de saldo · Cuentas remuneradas",
+    );
+    expect(wrapper.getComponent(RouterLinkStub).props("to")).toBe(
+      "/s/cuentas-remuneradas",
+    );
+
+    const openSettingsSpy = vi.fn();
+    window.addEventListener("finanzr:open-settings", openSettingsSpy);
+    await wrapper.get(".pf-configure-action").trigger("click");
+    expect(openSettingsSpy).toHaveBeenCalledTimes(1);
+    expect((openSettingsSpy.mock.calls[0][0] as CustomEvent).detail).toEqual({
+      area: "sections",
+      tab: "portfolio",
+    });
+    window.removeEventListener("finanzr:open-settings", openSettingsSpy);
+
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+    window.dispatchEvent(
+      new CustomEvent("finanzr:portfolio-preferences-updated"),
+    );
+    await flushPromises();
+    expect(calls).toBe(3);
+
+    applyLocale("en");
+    await flushPromises();
+    expect(wrapper.get(".pf-position-row").text()).toContain(
+      "Balance accounts · Cuentas remuneradas",
+    );
+    expect(wrapper.get(".pf-configure-action").text()).toBe(
+      "Configure sections",
+    );
+    wrapper.unmount();
   });
 });

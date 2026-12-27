@@ -30,6 +30,7 @@ export interface InvestmentOverviewLabels {
     openAssets: string;
     unrealizedPnl: string;
     versusCost: string;
+    pending?: string;
     realizedPnl: string;
     recordedSales: string;
     totalPnl: string;
@@ -45,24 +46,29 @@ const emit = defineEmits<{
   refresh: [];
 }>();
 
-const props = defineProps<{
-  topPositions: InvestmentOverviewPosition[];
-  openPositionsCount: number;
-  totalValue: number;
-  unrealizedPnl: number;
-  openReturn: number;
-  realizedPnl: number;
-  totalPnl: number;
-  latestUpdate: string;
-  priceMessage: string;
-  refreshingPrices: boolean;
-  currencyLabel: string;
-  assetReturnMode: AssetReturnMode;
-  labels: InvestmentOverviewLabels;
-  formatMoney: Formatter;
-  formatPercentage: Formatter;
-  formatSignedMoney: Formatter;
-}>();
+const props = withDefaults(
+  defineProps<{
+    topPositions: InvestmentOverviewPosition[];
+    openPositionsCount: number;
+    totalValue: number | null;
+    unrealizedPnl: number | null;
+    openReturn: number | null;
+    realizedPnl: number;
+    totalPnl: number | null;
+    coverageNotice?: string;
+    latestUpdate: string;
+    priceMessage: string;
+    refreshingPrices: boolean;
+    canRefresh?: boolean;
+    currencyLabel: string;
+    assetReturnMode: AssetReturnMode;
+    labels: InvestmentOverviewLabels;
+    formatMoney: Formatter;
+    formatPercentage: Formatter;
+    formatSignedMoney: Formatter;
+  }>(),
+  { canRefresh: true, coverageNotice: "" },
+);
 
 const assetReturnMode = computed({
   get: () => props.assetReturnMode,
@@ -175,7 +181,9 @@ function positionReturn(position: InvestmentOverviewPosition) {
       <div class="fund-kpi-grid">
         <article class="fund-kpi primary">
           <small>{{ labels.kpis.portfolioValue }}</small>
-          <strong>{{ formatMoney(totalValue) }}</strong>
+          <strong>{{
+            totalValue == null ? "—" : formatMoney(totalValue)
+          }}</strong>
           <span>{{
             (openPositionsCount === 1
               ? labels.kpis.openAsset
@@ -187,16 +195,20 @@ function positionReturn(position: InvestmentOverviewPosition) {
           <small>{{ labels.kpis.unrealizedPnl }}</small>
           <strong
             :class="{
-              positive: unrealizedPnl >= 0,
-              negative: unrealizedPnl < 0,
+              positive: unrealizedPnl != null && unrealizedPnl >= 0,
+              negative: unrealizedPnl != null && unrealizedPnl < 0,
             }"
-            >{{ formatSignedMoney(unrealizedPnl) }}</strong
+            >{{
+              unrealizedPnl == null ? "—" : formatSignedMoney(unrealizedPnl)
+            }}</strong
           >
           <span>{{
-            labels.kpis.versusCost.replace(
-              "{return}",
-              formatPercentage(openReturn),
-            )
+            openReturn == null
+              ? (labels.kpis.pending ?? "—")
+              : labels.kpis.versusCost.replace(
+                  "{return}",
+                  formatPercentage(openReturn),
+                )
           }}</span>
         </article>
         <article class="fund-kpi">
@@ -210,12 +222,18 @@ function positionReturn(position: InvestmentOverviewPosition) {
         <article class="fund-kpi">
           <small>{{ labels.kpis.totalPnl }}</small>
           <strong
-            :class="{ positive: totalPnl >= 0, negative: totalPnl < 0 }"
-            >{{ formatSignedMoney(totalPnl) }}</strong
+            :class="{
+              positive: totalPnl != null && totalPnl >= 0,
+              negative: totalPnl != null && totalPnl < 0,
+            }"
+            >{{ totalPnl == null ? "—" : formatSignedMoney(totalPnl) }}</strong
           >
           <span>{{ labels.kpis.realizedAndOpen }}</span>
         </article>
       </div>
+      <p v-if="coverageNotice" class="fund-kpi-notice" role="status">
+        {{ coverageNotice }}
+      </p>
 
       <div class="fund-utility">
         <div>
@@ -224,6 +242,7 @@ function positionReturn(position: InvestmentOverviewPosition) {
           <span v-if="priceMessage">{{ priceMessage }}</span>
         </div>
         <button
+          v-if="canRefresh !== false"
           class="fund-action-button"
           type="button"
           :disabled="refreshingPrices"
@@ -407,6 +426,11 @@ function positionReturn(position: InvestmentOverviewPosition) {
 }
 .fund-kpi.primary strong {
   font-size: 27px;
+}
+.fund-kpi-notice {
+  margin: 10px 0 0;
+  color: var(--fz-muted);
+  font-size: 11px;
 }
 .fund-utility {
   margin-top: 17px;

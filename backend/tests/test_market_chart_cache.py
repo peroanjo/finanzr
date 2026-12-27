@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from apps.accounts.models import Account
-from apps.api import market_views, performance_views
+from apps.api import market_views, performance_queries, performance_views
 from apps.market_data import fx, history, yahoo
 from apps.market_data.models import (
     FxRate,
@@ -31,6 +31,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
+
+from tests.section_helpers import section_for, section_url
 
 pytestmark = pytest.mark.django_db
 
@@ -277,7 +279,8 @@ def test_market_chart_persists_daily_candles_and_serves_warm_and_subrange_from_d
     monkeypatch.setattr(market_views, "yahoo_chart", fake_chart)
 
     # 1. Cold 1y request hits Yahoo once and persists DAY rows
-    cold = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    section = section_for(ws, "stocks_etfs")
+    cold = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert cold.status_code == 200
     assert len(calls) == 1
     assert MarketPrice.objects.filter(
@@ -285,20 +288,20 @@ def test_market_chart_persists_daily_candles_and_serves_warm_and_subrange_from_d
     ).count() == len(days_1y)
 
     # 2. Warm 1y request makes 0 Yahoo calls and returns identical payload
-    warm = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    warm = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert warm.status_code == 200
     assert len(calls) == 1
     assert warm.json() == cold.json()
 
     # 3. Cross-worker simulation (empty in-memory coverage): DB updated_at still yields a HIT
     history.clear_memory_caches()
-    cross_worker = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    cross_worker = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert cross_worker.status_code == 200
     assert len(calls) == 1
     assert cross_worker.json() == cold.json()
 
     # 4. Shorter range 6m after 1y makes 0 Yahoo calls and returns the 6m slice
-    subrange = client.get(f"/api/stock-chart/{stock.pk}?range=6m&interval=1d")
+    subrange = client.get(section_url(section, f"chart/{stock.pk}?range=6m&interval=1d"))
     assert subrange.status_code == 200
     assert len(calls) == 1
     assert 0 < len(subrange.json()["data"]) < len(cold.json()["data"])
@@ -341,7 +344,8 @@ def test_market_chart_incremental_topup_and_graceful_fallback_on_provider_error(
         "yahoo_chart",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(MarketDataError("provider down")),
     )
-    degraded = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    section = section_for(ws, "stocks_etfs")
+    degraded = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert degraded.status_code == 200
     assert len(degraded.json()["data"]) >= 200
 
@@ -365,7 +369,7 @@ def test_market_chart_incremental_topup_and_graceful_fallback_on_provider_error(
         )
 
     monkeypatch.setattr(market_views, "yahoo_chart", topup_chart)
-    refreshed = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    refreshed = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert refreshed.status_code == 200
     assert len(topup_calls) == 1
     assert topup_calls[0]["start"] is not None
@@ -424,10 +428,17 @@ def test_disjoint_custom_ranges_do_not_falsely_cover_unfetched_middle_gap(
 
     monkeypatch.setattr(market_views, "yahoo_chart", fake_chart)
 
-    r1 = client.get(f"/api/stock-chart/{stock.pk}?start=2024-01-02&end=2024-02-02&interval=1d")
-    r2 = client.get(f"/api/stock-chart/{stock.pk}?start=2026-01-02&end=2026-02-02&interval=1d")
+    section = section_for(ws, "stocks_etfs")
+    r1 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2024-01-02&end=2024-02-02&interval=1d")
+    )
+    r2 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2026-01-02&end=2026-02-02&interval=1d")
+    )
     # Middle unfetched range MUST miss and fetch from Yahoo
-    r3 = client.get(f"/api/stock-chart/{stock.pk}?start=2025-01-02&end=2025-02-02&interval=1d")
+    r3 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2025-01-02&end=2025-02-02&interval=1d")
+    )
 
     assert r1.status_code == r2.status_code == r3.status_code == 200
     assert len(calls) == 3
@@ -465,16 +476,17 @@ def test_ticker_update_and_spot_refresh_invalidate_cached_chart(
 
     monkeypatch.setattr(market_views, "yahoo_chart", fake_chart)
 
-    first = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    section = section_for(ws, "stocks_etfs")
+    first = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert first.status_code == 200
     assert first.json()["data"][-1]["close"] == 100.0
     assert calls == ["OLD.DE"]
 
     # Manual price refresh marks freshness invalidated -> next chart call checks Yahoo
     monkeypatch.setattr(market_views, "quote_price", lambda _ticker: (101.0, "EUR"))
-    refresh_resp = client.post("/api/stock-prices/fetch")
+    refresh_resp = client.post(section_url(section, "prices/fetch"))
     assert refresh_resp.status_code == 200
-    after_refresh = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    after_refresh = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert after_refresh.status_code == 200
     assert len(calls) == 2
 
@@ -497,7 +509,7 @@ def test_ticker_update_and_spot_refresh_invalidate_cached_chart(
         ).count()
         == 0
     )
-    after_rename = client.get(f"/api/stock-chart/{stock.pk}?range=1y&interval=1d")
+    after_rename = client.get(section_url(section, f"chart/{stock.pk}?range=1y&interval=1d"))
     assert after_rename.status_code == 200
     assert after_rename.json()["ticker"] == "NEW.DE"
     assert after_rename.json()["data"][-1]["close"] == 200.0
@@ -567,7 +579,8 @@ def test_intraday_chart_uses_short_ttl_cache_and_coalesces_concurrent_requests(
 
     # Subsequent HTTP call hits intraday memory cache (still 0 extra calls)
     monkeypatch.setattr(market_views, "yahoo_chart", slow_chart)
-    resp = client.get(f"/api/crypto-chart/{crypto.pk}?range=1m&interval=1h")
+    section = section_for(ws, "crypto")
+    resp = client.get(section_url(section, f"chart/{crypto.pk}?range=1m&interval=1h"))
     assert resp.status_code == 200
     assert resp.json()["data"][0]["close"] == 2500.0
     assert calls["count"] == 1
@@ -648,7 +661,8 @@ def test_performance_deduplicates_fx_and_serves_warm_from_db_with_shared_owner_f
     monkeypatch.setattr(performance_views, "yahoo_chart", fake_chart)
     monkeypatch.setattr(performance_views, "rates_to_base", tracked_rates)
 
-    cold = client.get("/api/investment-performance/stock?account_id=all&range=1y")
+    section = section_for(shared, "stocks_etfs")
+    cold = client.get(section_url(section, "performance?account_id=all&range=1y"))
     assert cold.status_code == 200
     assert chart_calls["count"] == 3
     # 3 USD instruments share 1 deduplicated FX call!
@@ -656,7 +670,7 @@ def test_performance_deduplicates_fx_and_serves_warm_from_db_with_shared_owner_f
     # 3 stocks * 100 USD * 0.80 (owner override) = 240.0 EUR
     assert cold.json()["data"][-1]["value"] == 240.0
 
-    warm = client.get("/api/investment-performance/stock?account_id=all&range=1y")
+    warm = client.get(section_url(section, "performance?account_id=all&range=1y"))
     assert warm.status_code == 200
     assert chart_calls["count"] == 3  # 0 new Yahoo calls!
     assert warm.json() == cold.json()
@@ -788,10 +802,15 @@ def test_spanning_disjoint_ranges_and_preset_after_disjoint_slices_must_miss(
     monkeypatch.setattr(market_views, "yahoo_chart", fake_chart)
 
     # Repro 1: two disjoint custom ranges, then a spanning range across both
-    r1 = client.get(f"/api/stock-chart/{stock.pk}?start=2024-01-02&end=2024-02-02&interval=1d")
-    r2 = client.get(f"/api/stock-chart/{stock.pk}?start=2026-01-02&end=2026-02-02&interval=1d")
+    section = section_for(ws, "stocks_etfs")
+    r1 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2024-01-02&end=2024-02-02&interval=1d")
+    )
+    r2 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2026-01-02&end=2026-02-02&interval=1d")
+    )
     spanning = client.get(
-        f"/api/stock-chart/{stock.pk}?start=2024-01-02&end=2026-02-02&interval=1d"
+        section_url(section, f"chart/{stock.pk}?start=2024-01-02&end=2026-02-02&interval=1d")
     )
     assert r1.status_code == r2.status_code == spanning.status_code == 200
     assert len(calls) == 3
@@ -807,11 +826,13 @@ def test_spanning_disjoint_ranges_and_preset_after_disjoint_slices_must_miss(
     old_end = one_year_ago + timedelta(days=20)
     calls.clear()
     a1 = client.get(
-        f"/api/stock-chart/{stock2.pk}"
-        f"?start={one_year_ago.isoformat()}&end={old_end.isoformat()}&interval=1d"
+        section_url(
+            section,
+            f"chart/{stock2.pk}?start={one_year_ago.isoformat()}&end={old_end.isoformat()}&interval=1d",
+        )
     )
-    a2 = client.get(f"/api/stock-chart/{stock2.pk}?range=1m&interval=1d")
-    a3 = client.get(f"/api/stock-chart/{stock2.pk}?range=1y&interval=1d")
+    a2 = client.get(section_url(section, f"chart/{stock2.pk}?range=1m&interval=1d"))
+    a3 = client.get(section_url(section, f"chart/{stock2.pk}?range=1y&interval=1d"))
     assert a1.status_code == a2.status_code == a3.status_code == 200
     assert len(calls) == 3
     assert len(a3.json()["data"]) > 200
@@ -857,8 +878,13 @@ def test_short_adjacent_custom_range_and_future_end_do_not_produce_false_hits(
     monkeypatch.setattr(market_views, "yahoo_chart", fake_chart)
 
     # 1. Seed Jan 2..Jan 10, then request adjacent short range Jan 12..Jan 16 (<=10d)
-    r1 = client.get(f"/api/stock-chart/{stock.pk}?start=2025-01-02&end=2025-01-10&interval=1d")
-    r2 = client.get(f"/api/stock-chart/{stock.pk}?start=2025-01-12&end=2025-01-16&interval=1d")
+    section = section_for(ws, "stocks_etfs")
+    r1 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2025-01-02&end=2025-01-10&interval=1d")
+    )
+    r2 = client.get(
+        section_url(section, f"chart/{stock.pk}?start=2025-01-12&end=2025-01-16&interval=1d")
+    )
     assert r1.status_code == r2.status_code == 200
     assert len(calls) == 2
     assert len(r2.json()["data"]) >= 4
@@ -870,14 +896,18 @@ def test_short_adjacent_custom_range_and_future_end_do_not_produce_false_hits(
     calls.clear()
     monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 7, 1))
     monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 7, 1, 12, 0, tzinfo=UTC))
-    f1 = client.get(f"/api/stock-chart/{stock2.pk}?start=2026-06-01&end=2026-12-31&interval=1d")
+    f1 = client.get(
+        section_url(section, f"chart/{stock2.pk}?start=2026-06-01&end=2026-12-31&interval=1d")
+    )
     assert f1.status_code == 200
     assert len(calls) == 1
 
     # Advance "today" to 2026-07-31 and request 2026-06-01..2026-07-30 -> must NOT return stale data
     monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 7, 31))
     monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 7, 31, 12, 0, tzinfo=UTC))
-    f2 = client.get(f"/api/stock-chart/{stock2.pk}?start=2026-06-01&end=2026-07-30&interval=1d")
+    f2 = client.get(
+        section_url(section, f"chart/{stock2.pk}?start=2026-06-01&end=2026-07-30&interval=1d")
+    )
     assert f2.status_code == 200
     assert len(calls) == 2
     assert f2.json()["data"][-1]["date"] == "2026-07-30"
@@ -987,10 +1017,22 @@ def test_performance_fx_group_fallback_isolates_single_asset_conversion_error(
     monkeypatch.setattr(performance_views, "yahoo_chart", fake_chart)
     monkeypatch.setattr(performance_views, "rates_to_base", selective_rates)
 
-    resp = client.get("/api/investment-performance/stock?start=2026-06-01&end=2026-06-05")
+    section = section_for(ws, "stocks_etfs")
+    resp = client.get(section_url(section, "performance?start=2026-06-01&end=2026-06-05"))
     assert resp.status_code == 200
     # GOOD.US must still be valued even though BAD.US failed FX conversion
     assert resp.json()["data"] == [
+        {"date": "2026-06-01", "value": 90.0, "invested": 90.0, "pnl": 0.0, "pnl_percent": 0.0}
+    ]
+
+    # The reference report counts both cash flows when only one asset can be valued.
+    reference = performance_queries.investment_performance_report(
+        ws,
+        "stock",
+        period=performance_queries.PerformancePeriod("custom", date(2026, 6, 1), date(2026, 6, 5)),
+        dependencies=performance_views.performance_dependencies(),
+    )
+    assert reference["data"] == [
         {
             "date": "2026-06-01",
             "value": 90.0,
@@ -1071,7 +1113,7 @@ def test_yahoo_get_handles_invalid_json_and_truncated_gzip_without_leaking_or_co
 # ---------------------------------------------------------------------------
 
 
-def test_performance_skips_yahoo_for_pre_window_closed_assets_while_preserving_realized_pnl(
+def test_performance_skips_yahoo_for_pre_window_closed_assets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     history.clear_memory_caches()
@@ -1136,13 +1178,26 @@ def test_performance_skips_yahoo_for_pre_window_closed_assets_while_preserving_r
 
     monkeypatch.setattr(performance_views, "yahoo_chart", fake_chart)
 
-    resp = client.get("/api/investment-performance/stock?start=2026-01-01&end=2026-06-30")
+    section = section_for(ws, "stocks_etfs")
+    resp = client.get(section_url(section, "performance?start=2026-01-01&end=2026-06-30"))
     assert resp.status_code == 200
     # Only ACT.DE is fetched; pre-window closed OLD.DE is skipped!
     assert fetched_tickers == ["ACT.DE"]
+    assert resp.json()["data"] == [
+        {"date": "2026-06-01", "value": 220.0, "invested": 200.0, "pnl": 20.0, "pnl_percent": 10.0}
+    ]
+
+    # The reference report retains realized P&L on positions closed before coverage.
+    reference = performance_queries.investment_performance_report(
+        ws,
+        "stock",
+        period=performance_queries.PerformancePeriod("custom", date(2026, 1, 1), date(2026, 6, 30)),
+        dependencies=performance_views.performance_dependencies(),
+    )
+    assert fetched_tickers == ["ACT.DE"]
     # Value = 2 * 110 = 220; Contributions = 300; Withdrawals = 140
     # Invested = max(0, 300 - 140) = 160; PnL = 220 + 140 - 300 = +60 (20 unrealized + 40 realized)
-    assert resp.json()["data"] == [
+    assert reference["data"] == [
         {
             "date": "2026-06-01",
             "value": 220.0,
@@ -1198,7 +1253,8 @@ def test_performance_falls_back_to_closed_assets_when_portfolio_is_fully_liquida
         ),
     )
 
-    resp = client.get("/api/investment-performance/stock?start=2026-01-01&end=2026-06-30")
+    section = section_for(ws, "stocks_etfs")
+    resp = client.get(section_url(section, "performance?start=2026-01-01&end=2026-06-30"))
     assert resp.status_code == 200
     assert resp.json()["data"] == [
         {
@@ -1284,7 +1340,8 @@ def test_performance_falls_back_to_closed_assets_when_active_assets_fail_or_lack
     monkeypatch.setattr(performance_views, "yahoo_chart", chart_with_active_failure)
 
     # Case A: active asset has a ticker, but Yahoo fails -> falls back to closed asset
-    resp_a = client.get("/api/investment-performance/stock?start=2026-01-01&end=2026-06-30")
+    section = section_for(ws, "stocks_etfs")
+    resp_a = client.get(section_url(section, "performance?start=2026-01-01&end=2026-06-30"))
     assert resp_a.status_code == 200
     assert fetched == ["ACTFAIL.DE", "CLSFB.DE"]
     # Contributions = 150, Withdrawals = 150, Value = 0 (active unpriced, closed 0 qty) -> PnL = 0
@@ -1307,7 +1364,7 @@ def test_performance_falls_back_to_closed_assets_when_active_assets_fail_or_lack
     fetched.clear()
     history.clear_memory_caches()
     MarketPrice.objects.filter(instrument=closed_stock).delete()
-    resp_b = client.get("/api/investment-performance/stock?start=2026-01-01&end=2026-06-30")
+    resp_b = client.get(section_url(section, "performance?start=2026-01-01&end=2026-06-30"))
     assert resp_b.status_code == 200
     assert fetched == ["CLSFB.DE"]
     assert len(resp_b.json()["data"]) == 1

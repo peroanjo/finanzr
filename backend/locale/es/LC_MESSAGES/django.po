@@ -1062,3 +1062,199 @@ msgstr "Puede editar"
 
 msgid "Read only"
 msgstr "Solo lectura"
+
+msgid "Balance accounts"
+msgstr "Cuentas con saldo"
+
+msgid "Traded portfolio"
+msgstr "Cartera de valores"
+
+msgid "Cash-flow projects"
+msgstr "Proyectos con flujos de caja"
+
+msgid "Liquid"
+msgstr "Líquido"
+
+msgid "Invested"
+msgstr "Invertido"
+
+msgid "Balance"
+msgstr "Saldo"
+
+msgid "Traded"
+msgstr "Con operaciones"
+
+msgid "Unknown section engine"
+msgstr "El motor de la sección no es válido"
+
+msgid "Section configuration must be an object"
+msgstr "La configuración de la sección debe ser un objeto"
+
+msgid "Unknown section configuration key"
+msgstr "La configuración de la sección contiene una clave desconocida"
+
+msgid "Invalid terminology preset"
+msgstr "La terminología seleccionada no es válida"
+
+#, python-format
+msgid "Invalid value type for %(key)s"
+msgstr "El tipo de valor para %(key)s no es válido"
+
+msgid "Select at least one valid instrument kind"
+msgstr "Selecciona al menos un tipo de instrumento válido"
+
+msgid "Default tax rate must be a decimal from 0 to 100"
+msgstr "El tipo impositivo predeterminado debe ser un decimal entre 0 y 100"
+
+msgid "Section slug must contain letters or numbers"
+msgstr "El identificador de la sección debe contener letras o números"
+
+msgid "The section engine cannot be changed"
+msgstr "No se puede cambiar el motor de la sección"
+
+msgid "The section workspace cannot be changed"
+msgstr "No se puede cambiar el espacio de trabajo de la sección"
+
+msgid "Section does not exist"
+msgstr "La sección no existe"
+
+msgid "Account does not exist"
+msgstr "La cuenta no existe"
+
+msgid "Section must belong to the target workspace"
+msgstr "La sección debe pertenecer al espacio de trabajo de destino"
+
+msgid "Manual assets cannot target a section"
+msgstr "Los activos manuales no se pueden asignar a una sección"
+
+msgid "Section engine must match the shared resource"
+msgstr "El motor de la sección debe ser compatible con el elemento compartido"
+
+msgid "Section must belong to the account workspace"
+msgstr "La sección debe pertenecer al espacio de trabajo de la cuenta"
+
+msgid "Invalid account tracking mode"
+msgstr "El modo de seguimiento de la cuenta no es válido"
+
+msgid "Section engine must match the account tracking mode"
+msgstr "El motor de la sección debe ser compatible con el modo de seguimiento de la cuenta"
+
+msgid "Section must belong to the project workspace"
+msgstr "La sección debe pertenecer al espacio de trabajo del proyecto"
+
+msgid "Projects require a cash-flow section"
+msgstr "Los proyectos requieren una sección de flujos de caja"
+
+msgid "The section does not allow every instrument in the account"
+msgstr "La sección no admite todos los instrumentos de la cuenta"
+
+msgid "The account importer is unavailable"
+msgstr "El importador de la cuenta no está disponible"
+
+msgid "The account importer is incompatible with the section"
+msgstr "El importador de la cuenta no es compatible con la sección"
+
+msgid "Included sections must be a list of UUID strings"
+msgstr "Las secciones incluidas deben ser una lista de UUID en formato de texto"
+
+msgid "The section still contains resources"
+msgstr "La sección todavía contiene recursos"
+
+msgid "The section is archived"
+msgstr "La sección está archivada"
+
+msgid "The engine must match the section template"
+msgstr "El motor debe coincidir con el de la plantilla de sección"
+
+msgid "Section order cannot contain duplicate IDs"
+msgstr "El orden de las secciones no puede contener identificadores duplicados"
+
+msgid "The account cannot be moved to this section"
+msgstr "La cuenta no se puede mover a esta sección"
+
+msgid "The project cannot be moved to this section"
+msgstr "El proyecto no se puede mover a esta sección"
+
+msgid "Include manual assets must be a boolean"
+msgstr "La opción de incluir activos manuales debe ser verdadera o falsa"
+
+msgid "Section IDs must be a list of UUIDs"
+msgstr "Los identificadores de sección deben ser una lista de UUID"
+
+msgid "Select active sections from the current workspace"
+msgstr "Selecciona secciones activas del espacio de trabajo actual"
+
+msgid "The starter kit is not valid"
+msgstr "El conjunto inicial no es válido"
+
+msgid "Select a target section"
+msgstr "Selecciona una sección de destino"
+
+msgid "Invalid section ID"
+msgstr "El identificador de sección no es válido"
+
+msgid "Select an active section in the target workspace"
+msgstr "Selecciona una sección activa del espacio de trabajo de destino"
+
+msgid "Invalid share access"
+msgstr "El permiso del recurso compartido no es válido"
+
+msgid "Provide a share preference"
+msgstr "Indica qué quieres cambiar del recurso compartido"
+
+msgid "The section does not track balance accounts"
+msgstr "La sección no registra cuentas de saldo"
+
+msgid "The currency code is invalid"
+msgstr "El código de divisa no es válido"
+
+msgid "A balance is already recorded for that month. Edit the existing close."
+msgstr "Ya hay un saldo registrado para ese mes. Edita el cierre existente."
+
+msgid "The account's owning section is archived"
+msgstr "La sección propietaria de la cuenta está archivada"
+
+msgid "Contributions are disabled for this account in this section"
+msgstr "Las aportaciones están desactivadas para esta cuenta en esta sección"
+
+msgid "Currency conversion is unavailable for this date"
+msgstr "La conversión de divisas no está disponible para esta fecha"
+
+msgid "The balance or its conversion exceeds the supported range"
+msgstr "El saldo o su conversión supera el intervalo admitido"
+
+msgid "A valid date was expected"
+msgstr "Se esperaba una fecha válida"
+
+msgid "The section does not track traded holdings"
+msgstr "La sección no registra posiciones negociadas"
+
+msgid "The section does not track accounts"
+msgstr "La sección no registra cuentas"
+
+msgid "The visible accounts changed. Try again."
+msgstr "Las cuentas visibles han cambiado. Vuelve a intentarlo."
+
+msgid "The instrument has transactions in this workspace"
+msgstr "El instrumento tiene operaciones en este espacio de trabajo"
+
+msgid "Only funds support settlement dates"
+msgstr "Solo los fondos admiten fechas de liquidación"
+
+msgid "Transfers are disabled for this account in this section"
+msgstr "Los traspasos están desactivados para esta cuenta en esta sección"
+
+msgid "Savebacks are disabled for this account in this section"
+msgstr "Los Savebacks están desactivados para esta cuenta en esta sección"
+
+msgid "Use at most eight decimal places for this instrument"
+msgstr "Usa un máximo de ocho decimales para este instrumento"
+
+msgid "Stock splits are disabled for this section"
+msgstr "Los desdoblamientos de acciones están desactivados en esta sección"
+
+msgid "The conversion exceeds the supported range"
+msgstr "La conversión supera el intervalo admitido"
+
+msgid "A valid account ID was expected"
+msgstr "Se esperaba un identificador de cuenta válido"

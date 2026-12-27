@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any
 
 from .money import ZERO, as_float, cents, decimal
@@ -99,6 +99,7 @@ def calculate_positions(
     *,
     asset_key: str,
     name_field: str = "nombre_activo",
+    include_exact_quantity: bool = False,
 ) -> list[dict[str, Any]]:
     """Calculate open positions and P&L using proportional average cost."""
     grouped: dict[str, list[Record]] = {}
@@ -111,8 +112,12 @@ def calculate_positions(
         asset_orders = grouped[asset_id]
         ordered = sorted(asset_orders, key=lambda row: str(row.get("fecha_operacion", "")))
         accumulator = PositionAccumulator()
-        for order in ordered:
-            accumulator.apply(order)
+        with localcontext() as context:
+            if include_exact_quantity:
+                # Preserve the full stored quantity through additions and sales.
+                context.prec = max(context.prec, 48)
+            for order in ordered:
+                accumulator.apply(order)
 
         position = accumulator.snapshot(
             asset_id=asset_id,
@@ -120,6 +125,8 @@ def calculate_positions(
             price=prices.get(asset_id),
         )
         row = position.as_legacy_dict(asset_key)
+        if include_exact_quantity:
+            row["quantity_exact"] = format(position.quantity, "f")
         row["moneda"] = str(ordered[0].get("moneda") or "EUR")
         results.append(row)
     return results

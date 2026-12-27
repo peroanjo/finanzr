@@ -35,6 +35,21 @@
   color: #0d1511;
 }
 
+.pf-topbar-actions button.pf-configure-action {
+  border: 1px solid var(--fz-line);
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+}
+
+.app-shell[data-theme="dark"] .pf-topbar-actions button.pf-configure-action {
+  color: var(--fz-ink);
+}
+
+.pf-topbar-actions button.pf-configure-action:hover {
+  border-color: var(--fz-accent);
+  background: var(--fz-surface-soft);
+}
+
 .pf-topbar-actions button:hover {
   background: color-mix(in srgb, var(--fz-accent) 88%, var(--fz-ink));
 }
@@ -508,11 +523,17 @@
 .pf-source-dot.stock {
   background: #c6822c;
 }
+.pf-source-dot.etf {
+  background: #3b679e;
+}
 .pf-source-dot.crypto {
   background: #7a66b8;
 }
 .pf-source-dot.real_estate {
   background: #b96b54;
+}
+.pf-source-dot.balance_account {
+  background: #148a62;
 }
 .pf-source-dot.manual {
   background: #687882;
@@ -524,11 +545,17 @@
 .app-shell[data-theme="dark"] .pf-source-dot.stock {
   background: #e5ad5e;
 }
+.app-shell[data-theme="dark"] .pf-source-dot.etf {
+  background: #78a6df;
+}
 .app-shell[data-theme="dark"] .pf-source-dot.crypto {
   background: #a793e5;
 }
 .app-shell[data-theme="dark"] .pf-source-dot.real_estate {
   background: #e3947d;
+}
+.app-shell[data-theme="dark"] .pf-source-dot.balance_account {
+  background: #4bd2a0;
 }
 .app-shell[data-theme="dark"] .pf-source-dot.manual {
   background: #99a9b3;

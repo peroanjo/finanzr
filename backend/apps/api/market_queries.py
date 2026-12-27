@@ -1,24 +1,26 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
+from uuid import UUID
 
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, QuerySet, Subquery
 from django.utils.translation import gettext as _
-from rest_framework.request import Request
 
-from apps.api.context import workspace
+from apps.accounts.models import Account
 from apps.api.instrument_queries import workspace_instruments_for_workspace
 from apps.api.market_data_projection import (
     price_calculation_row,
     price_row,
 )
 from apps.api.projection import select_identifier
-from apps.api.sharing import market_scope_for_workspace, visible_market_rows_for_workspace
-from apps.market_data.fx import (
-    normalize_currency,
-    rate_to_base,
+from apps.api.report_fx import ReportFx
+from apps.api.sharing import (
+    market_scopes_for_workspace,
+    scoped_market_rows,
 )
+from apps.market_data.fx import normalize_currency
 from apps.market_data.locking import instrument_identifier_lock_keys, lock_logical_keys
 from apps.market_data.models import (
     Instrument,
@@ -33,10 +35,34 @@ from apps.market_data.yahoo import (
 from apps.workspaces.models import Workspace
 
 
-def _selected_market_prices(
-    current_workspace: Workspace, kind: str
+def market_price_scopes(
+    current_workspace: Workspace, kind: str, accounts: QuerySet[Account] | None
+) -> dict[UUID, Workspace]:
+    instruments = (
+        workspace_instruments_for_workspace(current_workspace, kind)
+        if accounts is None
+        else Instrument.objects.filter(kind=kind, transactions__account__in=accounts).distinct()
+    )
+    return market_scopes_for_workspace(
+        current_workspace, instruments.order_by().values_list("pk", flat=True), accounts=accounts
+    )
+
+
+def selected_prices_in_scopes(
+    scopes: dict[UUID, Workspace],
 ) -> list[MarketPrice | WorkspaceMarketPriceOverride]:
-    instruments = workspace_instruments_for_workspace(current_workspace, kind)
+    selected = _provider_market_prices(scopes)
+    overrides = (
+        scoped_market_rows(WorkspaceMarketPriceOverride, scopes)
+        .select_related("instrument")
+        .prefetch_related("instrument__identifiers")
+    )
+    return _apply_market_overrides(selected, overrides)
+
+
+def _provider_market_prices(
+    instrument_ids: Iterable[UUID],
+) -> dict[UUID, MarketPrice | WorkspaceMarketPriceOverride]:
     latest_provider_price_id = Subquery(
         MarketPrice.objects.filter(
             instrument_id=OuterRef("pk"),
@@ -45,9 +71,8 @@ def _selected_market_prices(
         .order_by("-quoted_at", "-created_at")
         .values("pk")[:1]
     )
-    visible_instrument_ids = instruments.order_by().values("pk")
     latest_provider_price_ids = (
-        Instrument.objects.filter(pk__in=visible_instrument_ids)
+        Instrument.objects.filter(pk__in=instrument_ids)
         .order_by()
         .annotate(latest_price_id=latest_provider_price_id)
         .values("latest_price_id")
@@ -58,17 +83,13 @@ def _selected_market_prices(
         .filter(pk__in=latest_provider_price_ids)
         .order_by("instrument_id")
     )
-    selected: dict[Any, MarketPrice | WorkspaceMarketPriceOverride] = {
-        provider_price.instrument_id: provider_price for provider_price in queryset
-    }
-    overrides = (
-        visible_market_rows_for_workspace(current_workspace, WorkspaceMarketPriceOverride)
-        .select_related("instrument")
-        .prefetch_related("instrument__identifiers")
-        .filter(
-            instrument__in=instruments,
-        )
-    )
+    return {provider_price.instrument_id: provider_price for provider_price in queryset}
+
+
+def _apply_market_overrides(
+    selected: dict[UUID, MarketPrice | WorkspaceMarketPriceOverride],
+    overrides: Iterable[WorkspaceMarketPriceOverride],
+) -> list[MarketPrice | WorkspaceMarketPriceOverride]:
     for override in overrides:
         existing = selected.get(override.instrument_id)
         if existing is None or override.quoted_at >= existing.quoted_at:
@@ -76,18 +97,19 @@ def _selected_market_prices(
     return list(selected.values())
 
 
-def price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
-    current_workspace = workspace(request)
-    selected_prices = _selected_market_prices(current_workspace, kind)
+def price_rows_in_scopes(
+    current_workspace: Workspace, scopes: dict[UUID, Workspace]
+) -> list[dict[str, Any]]:
+    selected_prices = selected_prices_in_scopes(scopes)
+    fx = ReportFx(persist=True)
     base_currency = normalize_currency(current_workspace.base_currency)
 
     rows = []
     for selected_price in selected_prices:
-        conversion = rate_to_base(
+        conversion = fx.conversion(
+            scopes[selected_price.instrument_id],
             selected_price.currency,
-            base_currency,
             selected_price.quoted_at.date(),
-            workspace=market_scope_for_workspace(current_workspace, selected_price.instrument_id),
         )
         rows.append(
             price_row(
@@ -102,23 +124,26 @@ def price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
     return rows
 
 
-def calculation_price_rows(request: Request, kind: str) -> list[dict[str, Any]]:
-    return calculation_price_rows_for_workspace(workspace(request), kind)
-
-
 def calculation_price_rows_for_workspace(
-    current_workspace: Workspace, kind: str
+    current_workspace: Workspace,
+    kind: str,
+    *,
+    scopes: dict[UUID, Workspace] | None = None,
+    fx: ReportFx | None = None,
 ) -> list[dict[str, Any]]:
     """Return the private transitional price shape used by domain calculators."""
-    selected_prices = _selected_market_prices(current_workspace, kind)
+    if scopes is None:
+        scopes = market_price_scopes(current_workspace, kind, None)
+    selected_prices = selected_prices_in_scopes(scopes)
+    if fx is None:
+        fx = ReportFx(persist=True)
     base_currency = normalize_currency(current_workspace.base_currency)
     rows = []
     for selected_price in selected_prices:
-        conversion = rate_to_base(
+        conversion = fx.conversion(
+            scopes[selected_price.instrument_id],
             selected_price.currency,
-            base_currency,
             selected_price.quoted_at.date(),
-            workspace=market_scope_for_workspace(current_workspace, selected_price.instrument_id),
         )
         rows.append(
             price_calculation_row(

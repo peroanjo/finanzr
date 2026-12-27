@@ -28,7 +28,10 @@ treating this document as a pending implementation proposal.
 erDiagram
     USER ||--o{ WORKSPACE_MEMBERSHIP : belongs_to
     WORKSPACE ||--o{ WORKSPACE_MEMBERSHIP : contains
+    WORKSPACE ||--o{ WORKSPACE_SECTION : configures
     WORKSPACE ||--o{ ACCOUNT : owns
+    WORKSPACE_SECTION o|--o{ ACCOUNT : groups
+    WORKSPACE_SECTION o|--o{ REAL_ESTATE_INVESTMENT : groups
     WORKSPACE ||--o{ MANUAL_ASSET : owns
     WORKSPACE ||--o{ REAL_ESTATE_INVESTMENT : owns
     WORKSPACE ||--o{ BUDGET_LINE : configures
@@ -91,6 +94,17 @@ Ownership and isolation unit.
 manual assets, real estate, or a budget exist, it cannot be changed directly:
 doing so would mix historical amounts expressed in different bases. A future
 change requires an explicit, transactional rebase process.
+
+### `WorkspaceSection`
+
+Workspace-owned navigation and configuration for one financial engine.
+Sections have a UUID, name, workspace-unique slug, display order,
+optional template key and archive timestamp. The engine is one of
+`balance_accounts`, `traded_portfolio` or `cashflow_projects`. The section
+also stores its patrimony bucket, default inclusion in Overview and Portfolio,
+and engine-specific configuration. Traded sections specify allowed instrument
+kinds. An `AssetShare` for an account or project uses `target_section_id` to
+place the canonical resource in a compatible section of the receiving workspace.
 
 ### `WorkspaceMembership`
 
@@ -166,7 +180,9 @@ Single model for current accounts.
 | `provider_label` | varchar(160) nullable | private name when it does not match the catalogue |
 | `connection_id` | FK ProviderConnection nullable | SET_NULL |
 | `name` | varchar(160) | required |
-| `kind` | enum | see list below |
+| `section_id` | FK WorkspaceSection nullable | compatible section in the owning workspace |
+| `tracking_mode` | enum | `balance` or `traded` |
+| `kind` | enum | legacy account classification retained in storage |
 | `subtype` | varchar(80) | legacy type or free category |
 | `currency` | char(3) | default `EUR` |
 | `external_id` | varchar nullable | provider identifier |
@@ -208,7 +224,7 @@ Unifies `savings_history.csv` and `investment_history.csv`.
 Constraints:
 
 - Unique `(account_id, date)`.
-- The account must be `savings` or `manual_investment`; service validation.
+- The account must use `balance` tracking and belong to a `balance_accounts` section for section API writes.
 - Index `(account_id, date DESC)`.
 - Values may be negative when an account permits it; contributions and earnings are not artificially restricted to positive values.
 
@@ -254,13 +270,13 @@ The public instrument projection is a strict English DTO with `id` (UUID),
 appropriate to the instrument kind, and detail writes address the UUID within
 the active workspace. Legacy Spanish keys, `legacy_id`, and raw metadata are
 not accepted or returned. Price collections use the native effective-price
-projection below and manual fund/stock price writes address the instrument
-UUID. Chart endpoints use native UUID instrument URLs and a strict English
+projection below. Manual price writes provide the instrument UUID in the
+request body. Section chart endpoints address the instrument UUID and use a strict English
 envelope `{instrument_id, ticker, currency, base_currency, range, data}`.
-Fund data contains `{date, close}`, while stock and crypto data contain
-`{date, open, high, low, close}`; values are converted to `base_currency` per
-date. Transaction payloads continue to identify instruments by canonical
-ISIN/symbol; private calculation projections are unchanged. Stock-split
+Line charts contain `{date, close}`. When candlesticks are enabled and available,
+points also include `open`, `high` and `low`. Values are converted to
+`base_currency` per date. Transaction requests identify instruments by
+`instrument_id` (UUID). Stock-split
 collection writes and deletes use native instrument/split UUIDs.
 
 ### `MarketPrice`
@@ -268,8 +284,8 @@ collection writes and deletes use native instrument/split UUIDs.
 The public spot-price response is an English DTO containing `id` (the provider
 price or workspace override UUID), `instrument_id`, `quoted_at`, native
 `close`/`currency`, converted `base_close`/`base_currency`, `fx_rate_to_base`,
-`fx_rate_date`, `fx_source`, and `source`. Manual price writes accept only
-`close` and optional `currency`; fetch results contain `instrument_id`,
+`fx_rate_date`, `fx_source`, and `source`. Manual price writes accept
+`instrument_id`, `close` and optional `currency`. Fetch results contain `instrument_id`,
 nullable native and base closes/currency, `ticker`, and `error`.
 
 | Field | Type | Rules |
@@ -363,11 +379,11 @@ Constraints and indexes:
 - Index `(account_id, trade_date DESC)`.
 - Index `(instrument_id, trade_date DESC)`.
 - Index `(import_batch_id)`.
-- The account type must be compatible with the instrument; service validation.
+- The owning section and any receiving section must allow the instrument kind.
 - No aggregated position is stored: it is derived from transactions and prices.
 
-The analysis endpoints expose this calculated result as a native position
-projection rather than persisting another model. Every fund, stock, and crypto
+Section analysis exposes this calculated result as a native position
+projection. Every fund, stock, ETF and crypto
 row carries its visible instrument UUID, kind, name, quantity, cost, nullable
 current price/value and unrealized P&L, nullable realized P&L, quote currency,
 and workspace base currency. Fund rows also carry asset class, subtype,
@@ -385,6 +401,7 @@ are unchanged.
 |---|---|---|
 | `id` | UUID | PK |
 | `workspace_id` | FK Workspace | CASCADE on purge |
+| `section_id` | FK WorkspaceSection nullable | cash-flow project section in the owning workspace |
 | `provider_id` | FK FinancialProvider nullable | PROTECT |
 | `provider_label` | varchar(160) nullable | uncatalogued platform |
 | `name` | varchar(200) | required |
@@ -581,10 +598,10 @@ query/service that combines:
 3. Live real-estate capital.
 4. `ManualAsset`.
 
-This structurally eliminates the possibility of counting the same real-estate
-project twice. The projection excludes a manual asset only when its name and
-current value match a canonical real-estate project (and its provider also
-matches when both are present); otherwise the manual asset remains visible.
+Canonical identity determines counting. Two independent records can have
+identical names and values and both count, while multiple grants to the same
+resource count it once. Section and manual-asset inclusion follow the user’s
+effective Portfolio preferences.
 
 ## Recommended Implementation Order
 

@@ -12,6 +12,7 @@ import MonthlyPulseChart, {
 import WealthTrajectoryChart, {
   type TrajectorySeries,
 } from "../components/overview/WealthTrajectoryChart.vue";
+import StarterKitOnboarding from "../components/sections/StarterKitOnboarding.vue";
 import {
   formatMonthLong,
   formatMonthShort,
@@ -19,13 +20,15 @@ import {
   OVERVIEW_SOURCE_META,
   splitCurrencyParts,
 } from "../components/overview/overviewPalette";
+import { sectionAccentColor } from "../domain/sections";
 import { registerMessages, reportingCurrency } from "../i18n";
 import { balanceChartMessages } from "../i18n/balanceChartMessages";
 import { overviewMessages } from "../i18n/overviewMessages";
+import { useOptionalSessionStore } from "../stores/session";
 import type {
+  CashflowProject,
   NetWorthPoint,
   OverviewResponse,
-  RealEstateInvestment,
   Summary,
   SummarySourceKey,
 } from "../types/api";
@@ -37,18 +40,34 @@ type Period = "6m" | "1y" | "2y" | "all";
 type ChartMode = "total" | "composition";
 type MonthlyComponentKey = "savings" | "interest" | "pnl";
 
+type MaturityProject = Pick<
+  CashflowProject,
+  | "name"
+  | "platform"
+  | "status"
+  | "initial_capital"
+  | "returned_capital"
+  | "maturity_date"
+> & { sectionSlug?: string };
+
 const { t, n, d, locale } = useI18n();
-const summarySourcesUpdatedEvent = "finanzr:summary-sources-updated";
+const session = useOptionalSessionStore();
+const refreshEvents = [
+  "finanzr:summary-sources-updated",
+  "finanzr:overview-preferences-updated",
+  "finanzr:sections-updated",
+] as const;
 
 const summary = ref<Summary | null>(null);
 const history = ref<NetWorthPoint[]>([]);
-const crowdfundingProjects = ref<RealEstateInvestment[]>([]);
+const crowdfundingProjects = ref<MaturityProject[]>([]);
 const loading = ref(true);
 const error = ref("");
 const sourcePopoverOpen = ref(false);
 const period = ref<Period>("2y");
 const chartMode = ref<ChartMode>("total");
 const hoveredTrajectoryIndex = ref<number | null>(null);
+const highlightedSeriesKey = ref<string | null>(null);
 const monthlyVisibility = ref<Record<MonthlyComponentKey, boolean>>({
   savings: true,
   interest: true,
@@ -117,6 +136,25 @@ const chartLabels = computed(() =>
   ),
 );
 
+const hasSectionBreakdown = computed(
+  () =>
+    Array.isArray(summary.value?.section_breakdown) &&
+    summary.value.section_breakdown.length > 0,
+);
+
+const showStarterKitOnboarding = computed(() => {
+  if (typeof session?.user?.needs_onboarding === "boolean") {
+    return session.user.needs_onboarding;
+  }
+  const sections = session?.user?.sections;
+  if (!Array.isArray(sections) || sections.length > 0) return false;
+  if (history.value.length > 0) return false;
+  return (
+    (summary.value?.net_worth ?? 0) === 0 &&
+    (summary.value?.manual_assets_value ?? 0) === 0
+  );
+});
+
 const activeSourceKeys = computed<SummarySourceKey[]>(() => {
   const breakdown = summary.value?.source_breakdown;
   if (breakdown?.length) {
@@ -131,7 +169,43 @@ const activeSourceKeys = computed<SummarySourceKey[]>(() => {
   );
 });
 
+const activeToolbarSources = computed<
+  Array<{ key: string; label: string; color: string }>
+>(() => {
+  if (hasSectionBreakdown.value && summary.value?.section_breakdown) {
+    const items = summary.value.section_breakdown
+      .filter((item) => item.included)
+      .map((item, index) => ({
+        key: item.section_id,
+        label: item.name,
+        color: sectionAccentColor(item, index),
+      }));
+    if (summary.value.overview_include_manual_assets) {
+      items.push({
+        key: "manual_assets",
+        label: t("overview.sources.manual_assets"),
+        color: OVERVIEW_SOURCE_META.manual_assets.colorVar,
+      });
+    }
+    return items;
+  }
+  return activeSourceKeys.value.map((key) => ({
+    key,
+    label: t(`overview.sources.${key}`),
+    color: OVERVIEW_SOURCE_META[key].colorVar,
+  }));
+});
+
 const netWorthSourceCopy = computed(() => {
+  if (hasSectionBreakdown.value) {
+    if (activeToolbarSources.value.length === 0) {
+      return t("overview.netWorthSourceEmpty");
+    }
+    const labels = activeToolbarSources.value
+      .map((item) => item.label)
+      .join(", ");
+    return t("overview.netWorthSourceDynamic", { sources: labels });
+  }
   const keys = activeSourceKeys.value;
   if (keys.length === 0) return t("overview.netWorthSourceEmpty");
   const legacy: SummarySourceKey[] = [
@@ -239,6 +313,41 @@ const trendSeries = computed<TrajectorySeries[]>(() =>
 
 const capitalRows = computed<CapitalSourceRow[]>(() => {
   if (!summary.value) return [];
+
+  if (hasSectionBreakdown.value && summary.value.section_breakdown) {
+    const visibleSections = summary.value.section_breakdown
+      .filter((item) => item.included)
+      .map((item, index) => ({
+        key: item.section_id,
+        label: item.name,
+        route: `/s/${item.slug}`,
+        color: sectionAccentColor(item, index),
+        value: item.value,
+        bucket: item.patrimony_bucket,
+      }));
+    if (summary.value.overview_include_manual_assets) {
+      visibleSections.push({
+        key: "manual_assets",
+        label: t("overview.sources.manual_assets"),
+        route: OVERVIEW_SOURCE_META.manual_assets.route,
+        color: OVERVIEW_SOURCE_META.manual_assets.colorVar,
+        value: summary.value.manual_assets_value ?? 0,
+        bucket: "invested",
+      });
+    }
+    const sorted = visibleSections.sort((a, b) => b.value - a.value);
+    const positiveTotal = sorted.reduce(
+      (sum, item) => sum + Math.max(item.value, 0),
+      0,
+    );
+    return sorted.map((item) => ({
+      ...item,
+      share: positiveTotal > 0 ? Math.max(item.value, 0) / positiveTotal : 0,
+      periodDelta: null,
+      periodDeltaPercent: null,
+    }));
+  }
+
   const rawItems: Array<{
     key: SummarySourceKey;
     label: string;
@@ -306,9 +415,12 @@ const capitalRows = computed<CapitalSourceRow[]>(() => {
   });
 });
 
-const includesCrowdfunding = computed(() =>
-  activeSourceKeys.value.includes("crowdfunding"),
-);
+const includesCrowdfunding = computed(() => {
+  if (summary.value?.has_cashflow_sections !== undefined) {
+    return summary.value.has_cashflow_sections;
+  }
+  return activeSourceKeys.value.includes("crowdfunding");
+});
 
 const upcomingMaturity = computed<UpcomingMaturitySummary | null>(() => {
   if (!includesCrowdfunding.value) return null;
@@ -343,6 +455,7 @@ const upcomingMaturity = computed<UpcomingMaturitySummary | null>(() => {
       next.item.initial_capital - next.item.returned_capital,
     ),
     extraCount: matches.length - 1,
+    route: next.item.sectionSlug ? `/s/${next.item.sectionSlug}` : undefined,
   };
 });
 
@@ -515,19 +628,45 @@ const signedPercent = (value: number) =>
 
 let activeLoadId = 0;
 
+async function loadCashflowSectionProjects(
+  overview: OverviewResponse,
+): Promise<MaturityProject[]> {
+  if (!overview.summary.has_cashflow_sections) return [];
+  const breakdownCashflow = (overview.summary.section_breakdown ?? []).filter(
+    (item) => item.included && item.engine === "cashflow_projects",
+  );
+  const targets = breakdownCashflow.length
+    ? breakdownCashflow.map((item) => ({
+        id: item.section_id,
+        slug: item.slug,
+      }))
+    : (session?.activeSections ?? [])
+        .filter((item) => item.engine === "cashflow_projects")
+        .map((item) => ({ id: item.id, slug: item.slug }));
+  if (!targets.length) return [];
+  const lists = await Promise.all(
+    targets.map(async ({ id, slug }) => {
+      const items = await api<CashflowProject[]>(
+        `/sections/${id}/projects`,
+      ).catch((reason) => {
+        if (isWorkspaceContextChangedError(reason)) throw reason;
+        return [];
+      });
+      return items.map((project) => ({ ...project, sectionSlug: slug }));
+    }),
+  );
+  return lists.flat();
+}
+
 async function load() {
   const loadId = ++activeLoadId;
   loading.value = true;
   error.value = "";
   let supersededByContextChange = false;
   try {
-    const [overview, projects] = await Promise.all([
-      api<OverviewResponse>("/overview"),
-      api<RealEstateInvestment[]>("/real-estate").catch((reason) => {
-        if (isWorkspaceContextChangedError(reason)) throw reason;
-        return [];
-      }),
-    ]);
+    const overview = await api<OverviewResponse>("/overview");
+    if (loadId !== activeLoadId) return;
+    const projects = await loadCashflowSectionProjects(overview);
     if (loadId !== activeLoadId) return;
     summary.value = overview.summary;
     history.value = overview.history;
@@ -554,19 +693,17 @@ function refreshAfterSummarySourcesChange() {
 }
 
 onMounted(() => {
-  window.addEventListener(
-    summarySourcesUpdatedEvent,
-    refreshAfterSummarySourcesChange,
-  );
+  for (const eventName of refreshEvents) {
+    window.addEventListener(eventName, refreshAfterSummarySourcesChange);
+  }
   void load();
 });
 
 onBeforeUnmount(() => {
   activeLoadId += 1;
-  window.removeEventListener(
-    summarySourcesUpdatedEvent,
-    refreshAfterSummarySourcesChange,
-  );
+  for (const eventName of refreshEvents) {
+    window.removeEventListener(eventName, refreshAfterSummarySourcesChange);
+  }
 });
 </script>
 
@@ -591,6 +728,9 @@ onBeforeUnmount(() => {
       <button type="button" @click="load">{{ t("common.retry") }}</button>
     </div>
 
+    <!-- Empty workspace Starter Kit onboarding -->
+    <StarterKitOnboarding v-else-if="showStarterKitOnboarding" />
+
     <!-- Loaded Overview -->
     <template v-else-if="summary">
       <!-- Top command bar: active sources disclosure + global period lens -->
@@ -612,18 +752,18 @@ onBeforeUnmount(() => {
             @click="sourcePopoverOpen = !sourcePopoverOpen"
           >
             <span
-              v-if="activeSourceKeys.length"
+              v-if="activeToolbarSources.length"
               class="ov-sources-dots"
               aria-hidden="true"
             >
               <i
-                v-for="key in activeSourceKeys.slice(0, 5)"
-                :key="key"
-                :style="{ background: OVERVIEW_SOURCE_META[key].colorVar }"
+                v-for="item in activeToolbarSources.slice(0, 5)"
+                :key="item.key"
+                :style="{ background: item.color }"
               />
             </span>
             <span>{{
-              t("overview.activeSourcesBadge", activeSourceKeys.length)
+              t("overview.activeSourcesBadge", activeToolbarSources.length)
             }}</span>
           </button>
           <div
@@ -762,6 +902,7 @@ onBeforeUnmount(() => {
             :values="visibleHistory.map((item) => item.total)"
             :series="trendSeries"
             :mode="chartMode"
+            :highlighted-key="highlightedSeriesKey"
             :total-label="t('overview.totalNetWorth')"
             :chart-label="t('overview.compositionHistoryAria')"
             @hover="hoveredTrajectoryIndex = $event"
@@ -771,15 +912,36 @@ onBeforeUnmount(() => {
             <p>{{ t("overview.noHistory.description") }}</p>
           </div>
 
-          <ul
-            v-if="chartMode === 'composition' && trendSeries.length"
-            class="ov-composition-legend"
+          <div
+            v-if="visibleHistory.length && trendSeries.length"
+            class="ov-chart-legend-slot"
           >
-            <li v-for="series in trendSeries" :key="series.key">
-              <i :style="{ background: series.color }" aria-hidden="true" />
-              <span>{{ series.label }}</span>
-            </li>
-          </ul>
+            <ul
+              v-if="chartMode === 'composition'"
+              key="composition"
+              class="ov-composition-legend"
+            >
+              <li v-for="series in trendSeries" :key="series.key">
+                <button
+                  type="button"
+                  class="ov-legend-btn"
+                  :class="{
+                    'is-active': highlightedSeriesKey === series.key,
+                    'is-dimmed':
+                      highlightedSeriesKey !== null &&
+                      highlightedSeriesKey !== series.key,
+                  }"
+                  @mouseenter="highlightedSeriesKey = series.key"
+                  @mouseleave="highlightedSeriesKey = null"
+                  @focus="highlightedSeriesKey = series.key"
+                  @blur="highlightedSeriesKey = null"
+                >
+                  <i :style="{ background: series.color }" aria-hidden="true" />
+                  <span>{{ series.label }}</span>
+                </button>
+              </li>
+            </ul>
+          </div>
         </div>
 
         <!-- Integrated Growth Attribution Rail -->
@@ -858,6 +1020,8 @@ onBeforeUnmount(() => {
           :total-net-worth="summary.net_worth"
           :period-label="periodLabel"
           :upcoming-maturity="upcomingMaturity"
+          :total-liquid="summary.total_liquid"
+          :total-invested="summary.total_invested"
         />
 
         <article class="ov-pulse-card" aria-labelledby="ov-monthly-pulse-title">

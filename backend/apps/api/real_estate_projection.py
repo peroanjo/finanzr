@@ -4,10 +4,20 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from rest_framework.request import Request
+
 from apps.accounts.models import FinancialProvider
+from apps.api.account_projection import workspace_display_names
+from apps.api.context import active_membership
 from apps.common.models import InstallationSettings
 from apps.real_estate.models import RealEstateCashFlow, RealEstateInvestment
-from apps.real_estate.withholding import effective_withholding_rate, net_profit
+from apps.real_estate.withholding import (
+    effective_default_withholding_rate,
+    effective_withholding_rate,
+    net_profit,
+)
+from apps.users.models import User
+from apps.workspaces.models import AssetShare, WorkspaceMembership, WorkspaceSection
 
 
 def _number(value: Any) -> float:
@@ -38,12 +48,12 @@ def real_estate_row(
     reinvestment = _amount(item, RealEstateCashFlow.FlowType.REINVESTMENT)
     returned = _amount(item, RealEstateCashFlow.FlowType.CAPITAL_RETURN)
     profit = _amount(item, RealEstateCashFlow.FlowType.PROFIT)
-    effective_rate = effective_withholding_rate(
-        item,
+    fallback_rate = (
         default_tax_rate
         if default_tax_rate is not None
-        else InstallationSettings.load().default_crowdfunding_tax_rate,
+        else InstallationSettings.load().default_crowdfunding_tax_rate
     )
+    effective_rate = effective_withholding_rate(item, fallback_rate)
     dated_flows = sorted(
         (
             flow
@@ -124,3 +134,52 @@ def real_estate_row(
         "tax_rate": _number(item.tax_rate) if item.tax_rate is not None else None,
         "currency": item.currency,
     }
+
+
+def section_project_rows(
+    request: Request,
+    section: WorkspaceSection,
+    items: list[RealEstateInvestment],
+) -> list[dict[str, Any]]:
+    actor = active_membership(request)
+    writable = (
+        actor.role != WorkspaceMembership.Role.VIEWER
+        and actor.user.role != User.Role.DEMO
+        and section.archived_at is None
+    )
+    shared_ids = [item.pk for item in items if item.workspace_id != section.workspace_id]
+    editable_shares = (
+        set(
+            AssetShare.objects.filter(
+                target_section=section,
+                real_estate_id__in=shared_ids,
+                access=AssetShare.Access.EDIT,
+            ).values_list("real_estate_id", flat=True)
+        )
+        if writable and shared_ids
+        else set()
+    )
+    default_tax_rate = InstallationSettings.load().default_crowdfunding_tax_rate
+    names = workspace_display_names(item.workspace for item in items)
+
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        shared = item.workspace_id != section.workspace_id
+        owner_active = item.section is None or item.section.archived_at is None
+        rows.append(
+            {
+                **real_estate_row(item, default_tax_rate=default_tax_rate),
+                "section_id": str(section.pk),
+                "effective_default_tax_rate": _number(
+                    effective_default_withholding_rate(item, default_tax_rate)
+                ),
+                "workspace_id": str(item.workspace_id),
+                "workspace_name": names.get(item.workspace_id, ""),
+                "is_shared": shared,
+                "can_edit": writable
+                and owner_active
+                and (not shared or item.pk in editable_shares),
+                "can_delete": writable and owner_active and not shared,
+            }
+        )
+    return rows

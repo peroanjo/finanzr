@@ -148,7 +148,9 @@ def test_portfolio_native_contract_resolves_and_clears_providers(
     exported = client.get("/api/account/export")
     assert exported.status_code == 200
     assert (
-        next(row for row in exported.json()["portfolio"] if row["id"] == str(asset.id))["platform"]
+        next(row for row in exported.json()["manual_assets"] if row["id"] == str(asset.id))[
+            "platform"
+        ]
         == ""
     )
 

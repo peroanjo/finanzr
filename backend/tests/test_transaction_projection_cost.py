@@ -28,6 +28,8 @@ from django.utils import timezone
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
 
+from tests.section_helpers import section_for, section_url
+
 pytestmark = pytest.mark.django_db
 
 _TRADED_SOURCES = ["funds", "stocks", "crypto"]
@@ -36,7 +38,7 @@ _TRADED_SOURCES = ["funds", "stocks", "crypto"]
 @pytest.fixture(autouse=True)
 def _forbid_network(monkeypatch: pytest.MonkeyPatch) -> None:
     def fail(*args: Any, **kwargs: Any) -> Any:
-        pytest.fail(f"Unexpected market-data network call: {args!r}, {kwargs!r}")
+        pytest.fail(f"Unexpected market-data network call: args={args!r}, kwargs={kwargs!r}")
 
     monkeypatch.setattr(fx, "yahoo_chart", fail)
     monkeypatch.setattr(performance_views, "yahoo_chart", fail)
@@ -68,29 +70,40 @@ def _get_counted_json(
 
 
 @pytest.mark.parametrize(
-    ("endpoint", "value_path", "expected_value"),
+    ("target", "value_path", "expected_value"),
     [
-        ("/api/overview", ("summary", "net_worth"), 330),
-        ("/api/portfolio-analysis", ("total",), 330),
-        ("/api/fund-analysis", ("positions", 0, "current_value"), 110),
-        ("/api/stock-analysis", (0, "current_value"), 110),
-        ("/api/crypto-analysis", (0, "current_value"), 110),
-        ("/api/investment-performance/fund?account_id=all&range=1y", ("data", -1, "value"), 110),
+        ("overview", ("summary", "net_worth"), 330),
+        ("portfolio", ("total",), 330),
+        ("funds:analysis", ("positions", 0, "current_value"), 110),
+        ("stocks_etfs:analysis", ("positions", 0, "current_value"), 110),
+        ("crypto:analysis", ("positions", 0, "current_value"), 110),
+        ("funds:performance", ("data", -1, "value"), 110),
     ],
 )
 def test_calculation_endpoints_do_not_instantiate_transactions(
     traded_context: tuple[APIClient, User],
     monkeypatch: pytest.MonkeyPatch,
-    endpoint: str,
+    target: str,
     value_path: tuple[str | int, ...],
     expected_value: int,
 ) -> None:
     client, user = traded_context
     workspace = user.memberships.get().workspace
-    SummaryPreference.objects.create(
-        user=user, workspace=workspace, included_sources=_TRADED_SOURCES
-    )
-    if endpoint.startswith("/api/investment-performance/"):
+    funds = section_for(workspace, "funds", include_in_net_worth=True)
+    stocks = section_for(workspace, "stocks_etfs", include_in_net_worth=True)
+    crypto = section_for(workspace, "crypto", include_in_net_worth=True)
+    sections = {"funds": funds, "stocks_etfs": stocks, "crypto": crypto}
+    if target == "overview":
+        endpoint = "/api/overview"
+    elif target == "portfolio":
+        endpoint = "/api/portfolio-analysis"
+    else:
+        template_key, suffix = target.split(":", 1)
+        endpoint = section_url(
+            sections[template_key],
+            "performance?account_id=all&range=1y" if suffix == "performance" else suffix,
+        )
+    if target.endswith(":performance"):
         monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 1, 31))
         monkeypatch.setattr(
             performance_views,
@@ -110,9 +123,9 @@ def test_projected_splits_savebacks_transfers_and_names(
 ) -> None:
     client, user = traded_context
     workspace = user.memberships.get().workspace
-    SummaryPreference.objects.create(
-        user=user, workspace=workspace, included_sources=_TRADED_SOURCES
-    )
+    funds_section = section_for(workspace, "funds", include_in_net_worth=True)
+    stocks_section = section_for(workspace, "stocks_etfs", include_in_net_worth=True)
+    section_for(workspace, "crypto", include_in_net_worth=True)
     stock = Transaction.objects.get(external_id="SYNTH-STOCK-BUY-001")
     fund = Transaction.objects.get(external_id="SYNTH-FUND-BUY-001")
     StockSplit.objects.filter(instrument=stock.instrument).update(effective_date=date(2026, 1, 20))
@@ -166,13 +179,13 @@ def test_projected_splits_savebacks_transfers_and_names(
         )
 
     # Two purchased shares split into four, plus one saveback share, at EUR 55 each.
-    (stock_position,) = _get_json(client, "/api/stock-analysis")
+    (stock_position,) = _get_json(client, section_url(stocks_section, "analysis"))["positions"]
     assert stock_position["name"] == stock.instrument.name
     assert stock_position["quantity"] == 5
     assert stock_position["current_value"] == 275
 
     # Six source units at EUR 11 and two target units at EUR 30.
-    fund_payload = _get_json(client, "/api/fund-analysis")
+    fund_payload = _get_json(client, section_url(funds_section, "analysis"))
     assert {
         row["instrument_id"]: (row["quantity"], row["cost"], row["current_value"])
         for row in fund_payload["positions"]
@@ -258,7 +271,8 @@ def test_shared_overview_uses_account_owners_fx_rate_for_missing_base_amount(
 def test_same_day_mixed_trades_follow_deterministic_order(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    stocks_section = section_for(user.memberships.get().workspace, "stocks_etfs")
     stock = Transaction.objects.get(external_id="SYNTH-STOCK-BUY-001")
     Transaction.objects.filter(instrument=stock.instrument).delete()
     StockSplit.objects.filter(instrument=stock.instrument).delete()
@@ -313,7 +327,7 @@ def test_same_day_mixed_trades_follow_deterministic_order(
     Transaction.objects.filter(pk=t3.pk).update(created_at=datetime(2026, 1, 20, 11, 0, tzinfo=UTC))
 
     # Buy 10@10 -> sell 5@20 (cost 50, realized +50) -> buy 5@30 (remaining cost 50 + 150 = 200).
-    (position,) = _get_json(client, "/api/stock-analysis")
+    (position,) = _get_json(client, section_url(stocks_section, "analysis"))["positions"]
     assert position["quantity"] == 10
     assert position["cost"] == 200
     assert position["realized_pnl"] == 50
@@ -364,7 +378,7 @@ def test_calculation_rows_match_legacy_fields_and_query_budget(
         base_currency="EUR",
     )
 
-    request = Request(APIRequestFactory().get("/api/stock-analysis"))
+    request = Request(APIRequestFactory().get("/api/overview"))
     monkeypatch.setattr(sharing, "workspace", lambda _request: workspace)
 
     expected = [

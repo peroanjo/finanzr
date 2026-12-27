@@ -2,23 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from collections.abc import Callable
+from typing import Any, Literal, cast
 
-from apps.api.schemas.accounts import (
-    AccountResponseSerializer,
-    InvestmentAccountRequestSerializer,
-    InvestmentAccountUpdateRequestSerializer,
-    NativeInvestmentAccountResponseSerializer,
-    NativeInvestmentSnapshotRequestSerializer,
-    NativeInvestmentSnapshotResponseSerializer,
-    NativeSavingsAccountResponseSerializer,
-    NativeSavingsSnapshotRequestSerializer,
-    NativeSavingsSnapshotResponseSerializer,
-    SavingsAccountRequestSerializer,
-    SavingsAccountUpdateRequestSerializer,
-    TradedAccountRequestSerializer,
-    TradedAccountUpdateRequestSerializer,
-)
 from apps.api.schemas.auth import (
     AccountRequestSerializer,
     AdminUserRequestSerializer,
@@ -26,6 +12,7 @@ from apps.api.schemas.auth import (
     AdminUserUpdateRequestSerializer,
     CsrfSerializer,
     DeleteAccountRequestSerializer,
+    InstallationPreferencesRequestSerializer,
     InstallationPreferencesSerializer,
     InvitationAcceptRequestSerializer,
     InvitationRequestSerializer,
@@ -35,6 +22,10 @@ from apps.api.schemas.auth import (
     PasswordResetConfirmRequestSerializer,
     PasswordResetRequestSerializer,
     PreferencesRequestSerializer,
+    ShareCreateSerializer,
+    ShareResponseSerializer,
+    SharesResponseSerializer,
+    ShareUpdateSerializer,
     UserSessionSerializer,
     WorkspaceRequestSerializer,
 )
@@ -43,32 +34,21 @@ from apps.api.schemas.budget import (
     BudgetRowSerializer,
 )
 from apps.api.schemas.common import (
+    API_BAD_REQUEST_SCHEMA,
     ApiErrorSerializer,
     ApiListSerializer,
     ApiObjectSerializer,
     ApiPayloadSerializer,
-    FinancialObjectSerializer,
     OkSerializer,
 )
-from apps.api.schemas.imports import (
-    AccountUploadRequestSerializer,
-    UploadRequestSerializer,
-)
-from apps.api.schemas.instruments import (
-    CryptoInstrumentRequestSerializer,
-    InstrumentSerializer,
-    InstrumentUpdateRequestSerializer,
-    IsinInstrumentRequestSerializer,
-)
+from apps.api.schemas.export import WorkspaceExportResponseSerializer
+from apps.api.schemas.imports import UploadRequestSerializer
 from apps.api.schemas.market import (
-    FundChartResponseSerializer,
     FxExposureResponseSerializer,
     FxRateRequestSerializer,
     FxRateResponseSerializer,
     FxRateUpdateRequestSerializer,
-    MarketChartResponseSerializer,
     PriceFetchResponseSerializer,
-    PriceRequestSerializer,
     PriceResponseSerializer,
     StockSplitRequestSerializer,
     StockSplitResponseSerializer,
@@ -76,89 +56,102 @@ from apps.api.schemas.market import (
 from apps.api.schemas.overview import (
     NetWorthHistoryPointSerializer,
     OverviewResponseSerializer,
+    SectionOverviewFieldsSerializer,
     SummaryResponseSerializer,
 )
 from apps.api.schemas.portfolio import (
-    FundAnalysisResponseSerializer,
     InvestmentPerformanceResponseSerializer,
     ManualAssetRequestSerializer,
     ManualAssetResponseSerializer,
     ManualAssetUpdateRequestSerializer,
-    NativeCryptoPositionResponseSerializer,
-    NativeStockPositionResponseSerializer,
     PortfolioAnalysisResponseSerializer,
+    SectionPortfolioFieldsSerializer,
 )
-from apps.api.schemas.real_estate import (
-    RealEstateRequestSerializer,
-    RealEstateResponseSerializer,
-    RealEstateUpdateRequestSerializer,
+from apps.api.schemas.sections import (
+    BalanceAccountCreateSerializer,
+    BalanceAccountResponseSerializer,
+    BalanceAccountUpdateSerializer,
+    BalanceSnapshotCreateSerializer,
+    BalanceSnapshotResponseSerializer,
+    BalanceSnapshotUpdateSerializer,
+    CashflowProjectCreateSerializer,
+    CashflowProjectResponseSerializer,
+    CashflowProjectUpdateSerializer,
+    SectionAnalysisResponseSerializer,
+    SectionCatalogSerializer,
+    SectionChartResponseSerializer,
+    SectionCreateSerializer,
+    SectionImporterSerializer,
+    SectionImportResponseSerializer,
+    SectionInstrumentCreateSerializer,
+    SectionInstrumentResponseSerializer,
+    SectionInstrumentUpdateSerializer,
+    SectionMoveSerializer,
+    SectionPriceRequestSerializer,
+    SectionReorderSerializer,
+    SectionResponseSerializer,
+    SectionStarterKitSerializer,
+    SectionTransactionCreateSerializer,
+    SectionTransactionResponseSerializer,
+    SectionTransactionUpdateSerializer,
+    SectionUpdateSerializer,
+    TradedAccountCreateSerializer,
+    TradedAccountResponseSerializer,
+    TradedAccountUpdateSerializer,
 )
-from apps.api.schemas.transactions import (
-    CryptoTransactionRequestSerializer,
-    CryptoTransactionResponseSerializer,
-    CryptoTransactionUpdateRequestSerializer,
-    FundTransactionRequestSerializer,
-    FundTransactionResponseSerializer,
-    FundTransactionUpdateRequestSerializer,
-    StockTransactionRequestSerializer,
-    StockTransactionResponseSerializer,
-    StockTransactionUpdateRequestSerializer,
-)
+from apps.market_data.models import Instrument
+from drf_spectacular.extensions import OpenApiSerializerExtension
 from drf_spectacular.openapi import AutoSchema
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, PolymorphicProxySerializer
 from rest_framework.generics import GenericAPIView
 from rest_framework.views import APIView
+
+SECTION = "/api/sections/{section_id}"
+SECTION_ACCOUNTS = f"{SECTION}/accounts"
+SECTION_ACCOUNT = f"{SECTION_ACCOUNTS}/{{account_id}}"
+SECTION_HISTORY = f"{SECTION}/history"
+SECTION_SNAPSHOT = f"{SECTION_HISTORY}/{{account_id}}/{{value_date}}"
+SECTION_PROJECTS = f"{SECTION}/projects"
+SECTION_PROJECT = f"{SECTION_PROJECTS}/{{project_id}}"
+
+SECTION_INSTRUMENTS = f"{SECTION}/instruments"
+SECTION_INSTRUMENT = f"{SECTION_INSTRUMENTS}/{{instrument_id}}"
+SECTION_TRANSACTIONS = f"{SECTION}/transactions"
+SECTION_TRANSACTION = f"{SECTION_TRANSACTIONS}/{{transaction_id}}"
+SECTION_PRICES = f"{SECTION}/prices"
+SECTION_PRICE_FETCH = f"{SECTION_PRICES}/fetch"
+SECTION_SPLITS = f"{SECTION}/splits"
+SECTION_ANALYSIS = f"{SECTION}/analysis"
+SECTION_PERFORMANCE = f"{SECTION}/performance"
+SECTION_CHART = f"{SECTION}/chart/{{instrument_id}}"
+SECTION_IMPORT = f"{SECTION}/imports/{{account_id}}"
+SECTION_IMPORTERS = f"{SECTION}/importers"
+
 
 LIST_PATHS = frozenset(
     {
         "/api/audit-events",
-        "/api/crypto-accounts",
-        "/api/crypto-orders",
-        "/api/crypto-prices",
-        "/api/cryptos",
-        "/api/fund-accounts",
-        "/api/fund-prices",
-        "/api/funds",
-        "/api/fund-analysis",
         "/api/importers",
-        "/api/investments/accounts",
-        "/api/investments/history",
         "/api/net-worth-history",
-        "/api/orders",
         "/api/portfolio",
-        "/api/real-estate",
-        "/api/savings/accounts",
-        "/api/savings/history",
-        "/api/stock-accounts",
-        "/api/stock-orders",
-        "/api/stock-prices",
-        "/api/stock-splits",
-        "/api/stocks",
-        "/api/stock-analysis",
-        "/api/crypto-analysis",
     }
 )
 
 CREATED_POST_PATHS = frozenset(
     {
         "/api/administration/users",
-        "/api/crypto-accounts",
-        "/api/crypto-orders",
-        "/api/cryptos",
-        "/api/fund-accounts",
         "/api/fx-rates",
-        "/api/investments/accounts",
-        "/api/investments/history",
-        "/api/orders",
         "/api/portfolio",
-        "/api/real-estate",
-        "/api/savings/accounts",
-        "/api/savings/history",
-        "/api/stock-accounts",
-        "/api/stock-orders",
-        "/api/stocks",
         "/api/workspaces/invitations",
+        "/api/workspaces/shares",
+        "/api/sections",
+        "/api/sections/apply-starter-kit",
+        SECTION_ACCOUNTS,
+        SECTION_HISTORY,
+        SECTION_INSTRUMENTS,
+        SECTION_TRANSACTIONS,
+        SECTION_PROJECTS,
     }
 )
 
@@ -174,13 +167,100 @@ USER_SESSION_PATHS = frozenset(
 )
 
 
+class SectionReportSchemaExtension(OpenApiSerializerExtension):  # type: ignore[no-untyped-call]
+    """Document section-only fields alongside each report's summary fields."""
+
+    section_fields: type[SectionOverviewFieldsSerializer] | type[SectionPortfolioFieldsSerializer]
+
+    def map_serializer(
+        self, auto_schema: AutoSchema, direction: Literal["request", "response"]
+    ) -> dict[str, Any]:
+        map_serializer = cast(Callable[..., dict[str, Any]], auto_schema._map_serializer)
+        schema = map_serializer(self.target, direction, bypass_extensions=True)
+        section_fields = auto_schema.resolve_serializer(self.section_fields(), direction)
+        return {**schema, "allOf": [section_fields.ref]}
+
+
+class SectionOverviewSchemaExtension(SectionReportSchemaExtension):  # type: ignore[no-untyped-call]
+    target_class = SummaryResponseSerializer
+    section_fields = SectionOverviewFieldsSerializer
+
+
+class SectionPortfolioSchemaExtension(SectionReportSchemaExtension):  # type: ignore[no-untyped-call]
+    target_class = PortfolioAnalysisResponseSerializer
+    section_fields = SectionPortfolioFieldsSerializer
+
+
+class SectionAccountRequestSchemaExtension(OpenApiSerializerExtension):  # type: ignore[no-untyped-call]
+    target_class = BalanceAccountUpdateSerializer
+    match_subclasses = True
+
+    def map_serializer(
+        self, auto_schema: AutoSchema, direction: Literal["request", "response"]
+    ) -> dict[str, Any]:
+        map_serializer = cast(Callable[..., dict[str, Any]], auto_schema._map_serializer)
+        schema = map_serializer(self.target, direction, bypass_extensions=True)
+        return {**schema, "additionalProperties": False}
+
+
 class PublicAutoSchema(AutoSchema):
     """Describe every function-based endpoint with explicit typed serializers."""
 
     def get_override_parameters(self) -> list[Any]:
         parameters = list(super().get_override_parameters())
         path = self.path.rstrip("/")
-        if path == "/api/savings/history" and self.method == "GET":
+        if path == "/api/sections" and self.method == "GET":
+            parameters.append(
+                OpenApiParameter(
+                    name="include_archived",
+                    type=OpenApiTypes.INT,
+                    location=OpenApiParameter.QUERY,
+                    enum=[1],
+                )
+            )
+        elif self.method == "GET" and path in {
+            SECTION_TRANSACTIONS,
+            SECTION_ANALYSIS,
+            SECTION_PERFORMANCE,
+            SECTION_CHART,
+        }:
+            if path != SECTION_CHART:
+                parameters.append(
+                    OpenApiParameter(
+                        "account_id",
+                        OpenApiTypes.STR,
+                        description="Visible account UUID or the literal 'all'.",
+                    )
+                )
+            if path == SECTION_TRANSACTIONS:
+                parameters.append(
+                    OpenApiParameter(
+                        "instrument_kind", OpenApiTypes.STR, enum=Instrument.Kind.values
+                    )
+                )
+            if path in {SECTION_ANALYSIS, SECTION_PERFORMANCE}:
+                parameters.append(
+                    OpenApiParameter("ignore_savebacks", OpenApiTypes.INT, enum=[0, 1])
+                )
+            if path in {SECTION_PERFORMANCE, SECTION_CHART}:
+                parameters.extend(
+                    [
+                        OpenApiParameter(
+                            "range",
+                            OpenApiTypes.STR,
+                            enum=["6m", "1y", "2y", "all"] if path == SECTION_PERFORMANCE else None,
+                        ),
+                        OpenApiParameter("start", OpenApiTypes.DATE),
+                        OpenApiParameter("end", OpenApiTypes.DATE),
+                    ]
+                )
+            if path == SECTION_CHART:
+                parameters.append(
+                    OpenApiParameter(
+                        "interval", OpenApiTypes.STR, enum=["15m", "1h", "4h", "1d", "1wk", "1mo"]
+                    )
+                )
+        elif path == SECTION_HISTORY and self.method == "GET":
             parameters.append(
                 OpenApiParameter(
                     name="account_id",
@@ -189,111 +269,11 @@ class PublicAutoSchema(AutoSchema):
                     required=False,
                 )
             )
-        elif path == "/api/savings/history/{account_id}/{value_date}":
+        elif path == SECTION_SNAPSHOT:
             parameters.append(
                 OpenApiParameter(
                     name="value_date",
                     type=OpenApiTypes.DATE,
-                    location=OpenApiParameter.PATH,
-                    required=True,
-                )
-            )
-        elif path == "/api/investments/history" and self.method == "GET":
-            parameters.append(
-                OpenApiParameter(
-                    name="account_id",
-                    type=OpenApiTypes.UUID,
-                    location=OpenApiParameter.QUERY,
-                    required=False,
-                )
-            )
-        elif path == "/api/investments/history/{account_id}/{value_date}":
-            parameters.append(
-                OpenApiParameter(
-                    name="value_date",
-                    type=OpenApiTypes.DATE,
-                    location=OpenApiParameter.PATH,
-                    required=True,
-                )
-            )
-        elif (
-            path
-            in {
-                "/api/orders",
-                "/api/stock-orders",
-                "/api/crypto-orders",
-                "/api/fund-analysis",
-                "/api/stock-analysis",
-                "/api/crypto-analysis",
-            }
-            and self.method == "GET"
-        ):
-            parameters.append(
-                OpenApiParameter(
-                    name="account_id",
-                    type=OpenApiTypes.STR,
-                    location=OpenApiParameter.QUERY,
-                    required=False,
-                    description="Account UUID or the literal 'all'.",
-                )
-            )
-        elif path == "/api/investment-performance/{kind}" and self.method == "GET":
-            parameters.append(
-                OpenApiParameter(
-                    name="account_id",
-                    type=OpenApiTypes.STR,
-                    location=OpenApiParameter.QUERY,
-                    required=False,
-                    description="Account UUID or the literal 'all'.",
-                )
-            )
-        elif (
-            path
-            in {
-                "/api/fund-chart/{instrument_id}",
-                "/api/stock-chart/{instrument_id}",
-                "/api/crypto-chart/{instrument_id}",
-            }
-            and self.method == "GET"
-        ):
-            parameters.append(
-                OpenApiParameter(
-                    name="instrument_id",
-                    type=OpenApiTypes.UUID,
-                    location=OpenApiParameter.PATH,
-                    required=True,
-                )
-            )
-        elif (
-            path
-            in {
-                "/api/orders/{transaction_id}",
-                "/api/stock-orders/{transaction_id}",
-                "/api/crypto-orders/{transaction_id}",
-            }
-            and self.method == "DELETE"
-        ):
-            parameters.append(
-                OpenApiParameter(
-                    name="transaction_id",
-                    type=OpenApiTypes.UUID,
-                    location=OpenApiParameter.PATH,
-                    required=True,
-                )
-            )
-        elif (
-            path
-            in {
-                "/api/orders/{transaction_id}",
-                "/api/stock-orders/{transaction_id}",
-                "/api/crypto-orders/{transaction_id}",
-            }
-            and self.method == "PUT"
-        ):
-            parameters.append(
-                OpenApiParameter(
-                    name="transaction_id",
-                    type=OpenApiTypes.UUID,
                     location=OpenApiParameter.PATH,
                     required=True,
                 )
@@ -317,7 +297,22 @@ class PublicAutoSchema(AutoSchema):
                 return cast(Any, super()._get_request_body)(direction)
             finally:
                 self.method = original_method
-        return cast(Any, super()._get_request_body)(direction)
+        body = cast(Any, super()._get_request_body)(direction)
+        path = self.path.rstrip("/")
+        if body is not None and path in {SECTION_ACCOUNTS, SECTION_ACCOUNT}:
+            balance = (
+                BalanceAccountCreateSerializer()
+                if path == SECTION_ACCOUNTS
+                else BalanceAccountUpdateSerializer(partial=True)
+            )
+            balance_ref = self.resolve_serializer(balance, "request").ref
+            for content in body["content"].values():
+                # The traded request also accepts the common fields by themselves.
+                content["schema"] = {
+                    "description": "Use the request schema for the section's engine.",
+                    "anyOf": [balance_ref, content["schema"]],
+                }
+        return body
 
     def get_request_serializer(self) -> Any:
         if self.method == "DELETE" and self.path.rstrip("/") == "/api/account":
@@ -333,7 +328,7 @@ class PublicAutoSchema(AutoSchema):
         if path == "/api/auth/preferences":
             return PreferencesRequestSerializer()
         if path == "/api/installation/preferences":
-            return InstallationPreferencesSerializer()
+            return InstallationPreferencesRequestSerializer()
         if path == "/api/auth/account":
             return AccountRequestSerializer()
         if path == "/api/auth/password":
@@ -348,94 +343,53 @@ class PublicAutoSchema(AutoSchema):
             return InvitationRequestSerializer()
         if path == "/api/workspaces/invitations/accept":
             return InvitationAcceptRequestSerializer()
+        section_requests = {
+            SECTION_ACCOUNTS: TradedAccountCreateSerializer,
+            SECTION_ACCOUNT: TradedAccountUpdateSerializer,
+            SECTION_INSTRUMENTS: SectionInstrumentCreateSerializer,
+            SECTION_INSTRUMENT: SectionInstrumentUpdateSerializer,
+            SECTION_TRANSACTIONS: SectionTransactionCreateSerializer,
+            SECTION_TRANSACTION: SectionTransactionUpdateSerializer,
+            SECTION_PRICES: SectionPriceRequestSerializer,
+            SECTION_SPLITS: StockSplitRequestSerializer,
+            SECTION_IMPORT: UploadRequestSerializer,
+            SECTION_PROJECTS: CashflowProjectCreateSerializer,
+            SECTION_PROJECT: CashflowProjectUpdateSerializer,
+        }
+        if path in section_requests:
+            return section_requests[path]()
+        if path == SECTION_PRICE_FETCH:
+            return None
+        if path == SECTION_HISTORY:
+            return BalanceSnapshotCreateSerializer()
+        if path == SECTION_SNAPSHOT:
+            return BalanceSnapshotUpdateSerializer()
+        if path == "/api/sections":
+            return SectionCreateSerializer()
+        if path == "/api/sections/{section_id}":
+            return SectionUpdateSerializer()
+        if path == "/api/sections/reorder":
+            return SectionReorderSerializer()
+        if path == "/api/sections/apply-starter-kit":
+            return SectionStarterKitSerializer()
+        if path == "/api/sections/{section_id}/move-resource":
+            return SectionMoveSerializer()
+        if path == "/api/workspaces/shares":
+            return ShareCreateSerializer()
+        if path == "/api/workspaces/shares/{share_id}":
+            return ShareUpdateSerializer()
         if path == "/api/administration/users":
             return AdminUserRequestSerializer()
         if path == "/api/administration/users/{user_id}":
             return AdminUserUpdateRequestSerializer()
-        if "account-imports/" in self.path:
-            return UploadRequestSerializer()
-        if "/upload" in self.path:
-            return AccountUploadRequestSerializer()
-        if path in {
-            "/api/fund-prices/fetch",
-            "/api/stock-prices/fetch",
-            "/api/crypto-prices/fetch",
-        }:
-            return None
-        if family_path in {"/api/orders", "/api/stock-orders", "/api/crypto-orders"}:
-            if family_path == "/api/orders":
-                return (
-                    FundTransactionUpdateRequestSerializer()
-                    if "{" in path
-                    else FundTransactionRequestSerializer()
-                )
-            if family_path == "/api/stock-orders":
-                return (
-                    StockTransactionUpdateRequestSerializer()
-                    if "{" in path
-                    else StockTransactionRequestSerializer()
-                )
-            return (
-                CryptoTransactionUpdateRequestSerializer()
-                if "{" in path
-                else CryptoTransactionRequestSerializer()
-            )
-        if family_path in {"/api/funds", "/api/stocks", "/api/cryptos"}:
-            if "{" in path:
-                return InstrumentUpdateRequestSerializer()
-            return (
-                CryptoInstrumentRequestSerializer()
-                if family_path == "/api/cryptos"
-                else IsinInstrumentRequestSerializer()
-            )
-        if family_path == "/api/savings/accounts":
-            return (
-                SavingsAccountUpdateRequestSerializer()
-                if "{" in path
-                else SavingsAccountRequestSerializer()
-            )
-        if family_path == "/api/savings/history":
-            return NativeSavingsSnapshotRequestSerializer()
-        if family_path == "/api/investments/accounts":
-            return (
-                InvestmentAccountUpdateRequestSerializer()
-                if "{" in path
-                else InvestmentAccountRequestSerializer()
-            )
-        if family_path == "/api/investments/history":
-            return NativeInvestmentSnapshotRequestSerializer()
-        if family_path in {
-            "/api/fund-accounts",
-            "/api/stock-accounts",
-            "/api/crypto-accounts",
-        }:
-            if "{" in path:
-                return TradedAccountUpdateRequestSerializer()
-            return TradedAccountRequestSerializer()
         if family_path == "/api/portfolio":
             return (
                 ManualAssetUpdateRequestSerializer()
                 if "{" in path
                 else ManualAssetRequestSerializer()
             )
-        if family_path == "/api/real-estate":
-            return (
-                RealEstateUpdateRequestSerializer()
-                if "{" in path
-                else RealEstateRequestSerializer()
-            )
         if path == "/api/budget":
             return BudgetRequestSerializer(many=True)
-        if family_path in {"/api/orders", "/api/stock-orders", "/api/crypto-orders"}:
-            if family_path == "/api/stock-orders":
-                return StockTransactionRequestSerializer()
-            if family_path == "/api/crypto-orders":
-                return CryptoTransactionRequestSerializer()
-            return FundTransactionRequestSerializer()
-        if family_path == "/api/stock-splits":
-            return StockSplitRequestSerializer()
-        if family_path in {"/api/fund-prices", "/api/stock-prices", "/api/crypto-prices"}:
-            return PriceRequestSerializer()
         if family_path == "/api/fx-rates":
             return FxRateUpdateRequestSerializer() if "{" in path else FxRateRequestSerializer()
         return ApiPayloadSerializer()
@@ -459,104 +413,80 @@ class PublicAutoSchema(AutoSchema):
             response = InstallationPreferencesSerializer
         elif path == "/api/workspaces/invitations":
             response = InvitationSerializer
+        elif path == "/api/section-templates":
+            response = SectionCatalogSerializer
+        elif path in {SECTION_ACCOUNTS, SECTION_ACCOUNT}:
+            response = PolymorphicProxySerializer(
+                component_name="SectionAccount",
+                serializers={
+                    "balance": BalanceAccountResponseSerializer,
+                    "traded": TradedAccountResponseSerializer,
+                },
+                resource_type_field_name="tracking_mode",
+                many=self.method == "GET",
+            )
+        elif path in {SECTION_HISTORY, SECTION_SNAPSHOT}:
+            response = BalanceSnapshotResponseSerializer(many=self.method == "GET")
+        elif path in {SECTION_PROJECTS, SECTION_PROJECT}:
+            response = CashflowProjectResponseSerializer(
+                many=path == SECTION_PROJECTS and self.method == "GET"
+            )
+        elif path in {SECTION_INSTRUMENTS, SECTION_INSTRUMENT}:
+            response = SectionInstrumentResponseSerializer(many=self.method == "GET")
+        elif path in {SECTION_TRANSACTIONS, SECTION_TRANSACTION}:
+            response = SectionTransactionResponseSerializer(many=self.method == "GET")
+        elif path == SECTION_PRICES:
+            response = PriceResponseSerializer(many=True) if self.method == "GET" else OkSerializer
+        elif path == SECTION_PRICE_FETCH:
+            response = PriceFetchResponseSerializer
+        elif path == SECTION_SPLITS:
+            response = StockSplitResponseSerializer(many=self.method == "GET")
+        elif path == SECTION_ANALYSIS:
+            response = SectionAnalysisResponseSerializer
+        elif path == SECTION_PERFORMANCE:
+            response = InvestmentPerformanceResponseSerializer
+        elif path == SECTION_CHART:
+            response = SectionChartResponseSerializer
+        elif path == SECTION_IMPORT:
+            response = SectionImportResponseSerializer
+        elif path == SECTION_IMPORTERS:
+            response = SectionImporterSerializer(many=True)
+        elif family_path == "/api/sections" or path.startswith("/api/sections/"):
+            response = SectionResponseSerializer(
+                many=path in {"/api/sections/reorder", "/api/sections/apply-starter-kit"}
+                or (path == "/api/sections" and self.method == "GET"),
+            )
+        elif path == "/api/workspaces/shares" and self.method == "GET":
+            response = SharesResponseSerializer
+        elif family_path == "/api/workspaces/shares":
+            response = ShareResponseSerializer
         elif path == "/api/administration/users":
             response = AdminUserSerializer(many=self.method == "GET")
         elif path == "/api/administration/users/{user_id}":
             response = AdminUserSerializer
+        elif path == "/api/account/export":
+            response = WorkspaceExportResponseSerializer
         elif path == "/api/overview":
             response = OverviewResponseSerializer
         elif path == "/api/summary":
             response = SummaryResponseSerializer
         elif path == "/api/net-worth-history":
             response = NetWorthHistoryPointSerializer(many=True)
-        elif family_path in {"/api/funds", "/api/stocks", "/api/cryptos"}:
-            response = InstrumentSerializer(many=self.method == "GET")
-        elif family_path == "/api/savings/accounts":
-            response = NativeSavingsAccountResponseSerializer(many=self.method == "GET")
-        elif family_path == "/api/savings/history":
-            response = NativeSavingsSnapshotResponseSerializer(many=self.method == "GET")
-        elif family_path == "/api/investments/accounts":
-            response = NativeInvestmentAccountResponseSerializer(many=self.method == "GET")
-        elif family_path == "/api/investments/history":
-            response = NativeInvestmentSnapshotResponseSerializer(many=self.method == "GET")
-        elif path == "/api/investment-performance/{kind}":
-            response = InvestmentPerformanceResponseSerializer
-        elif path == "/api/fund-analysis":
-            response = FundAnalysisResponseSerializer
-        elif path == "/api/stock-analysis":
-            response = NativeStockPositionResponseSerializer(many=True)
-        elif path == "/api/crypto-analysis":
-            response = NativeCryptoPositionResponseSerializer(many=True)
         elif path == "/api/portfolio-analysis":
             response = PortfolioAnalysisResponseSerializer
-        elif path == "/api/fund-chart/{instrument_id}":
-            response = FundChartResponseSerializer
-        elif path in {
-            "/api/stock-chart/{instrument_id}",
-            "/api/crypto-chart/{instrument_id}",
-        }:
-            response = MarketChartResponseSerializer
-        elif family_path in {
-            "/api/fund-accounts",
-            "/api/stock-accounts",
-            "/api/crypto-accounts",
-        }:
-            response = AccountResponseSerializer(many=self.method == "GET")
         elif family_path == "/api/portfolio":
             response = ManualAssetResponseSerializer(many=self.method == "GET")
-        elif family_path == "/api/real-estate":
-            response = RealEstateResponseSerializer(many=self.method == "GET")
-        elif family_path in {"/api/orders", "/api/stock-orders", "/api/crypto-orders"}:
-            response_serializer = {
-                "/api/orders": FundTransactionResponseSerializer,
-                "/api/stock-orders": StockTransactionResponseSerializer,
-                "/api/crypto-orders": CryptoTransactionResponseSerializer,
-            }[family_path]
-            response = response_serializer(many=self.method == "GET")
-        elif family_path in {"/api/fund-prices", "/api/stock-prices", "/api/crypto-prices"}:
-            response = PriceResponseSerializer(many=self.method == "GET")
-            if self.method == "PUT":
-                response = OkSerializer
-        elif path in {
-            "/api/fund-prices/fetch",
-            "/api/stock-prices/fetch",
-            "/api/crypto-prices/fetch",
-        }:
-            response = PriceFetchResponseSerializer
         elif path == "/api/fx-rates/exposure":
             response = FxExposureResponseSerializer
         elif family_path == "/api/fx-rates":
             response = FxRateResponseSerializer(many=self.method == "GET")
-        elif family_path == "/api/stock-splits":
-            response = StockSplitResponseSerializer(many=self.method == "GET")
         elif path == "/api/budget":
             response = BudgetRowSerializer(many=True)
-        elif family_path in {
-            "/api/savings/accounts",
-            "/api/investments/accounts",
-            "/api/fund-accounts",
-            "/api/stock-accounts",
-            "/api/crypto-accounts",
-            "/api/savings/history",
-            "/api/investments/history",
-            "/api/portfolio",
-            "/api/real-estate",
-            "/api/budget",
-            "/api/orders",
-            "/api/stock-orders",
-            "/api/crypto-orders",
-            "/api/stock-splits",
-            "/api/fund-prices",
-            "/api/stock-prices",
-            "/api/crypto-prices",
-            "/api/fx-rates",
-        }:
-            response = FinancialObjectSerializer(many=self.method == "GET")
         elif self.method == "GET" and path in LIST_PATHS:
             response = ApiListSerializer(many=True)
         responses: dict[int, Any] = {
             200: response,
-            400: ApiErrorSerializer,
+            400: API_BAD_REQUEST_SCHEMA,
             403: ApiErrorSerializer,
         }
         if self.method == "POST" and path in CREATED_POST_PATHS:
@@ -572,9 +502,33 @@ class PublicAutoSchema(AutoSchema):
             "/api/account",
             "/api/administration/users/{user_id}",
         }:
-            responses = {204: None, 400: ApiErrorSerializer, 403: ApiErrorSerializer}
+            responses = {204: None, 400: API_BAD_REQUEST_SCHEMA, 403: ApiErrorSerializer}
             if path == "/api/account":
                 responses[409] = ApiErrorSerializer
-        if self.path.endswith("/account-imports") or "account-imports/" in self.path:
+        if (family_path == "/api/sections" and "{section_id}" in path) or (
+            family_path == "/api/workspaces/shares" and self.method != "GET"
+        ):
+            responses[404] = ApiErrorSerializer
+        if (
+            family_path in {"/api/sections", "/api/workspaces/shares"}
+            or path.startswith("/api/sections/")
+            or path in {"/api/section-templates", "/api/auth/preferences"}
+        ):
             responses[409] = ApiErrorSerializer
+        if self.method == "GET" and path in {SECTION_PRICES, SECTION_ANALYSIS, SECTION_CHART}:
+            responses[502] = ApiErrorSerializer
+        if path == SECTION_HISTORY and self.method == "POST":
+            responses[409] = OpenApiResponse(
+                response=ApiErrorSerializer,
+                description=(
+                    "A close already exists for the selected account and month. "
+                    "Edit the existing close. Also returned for archived sections."
+                ),
+            )
+        if self.method == "DELETE" and path in {
+            "/api/sections/{section_id}",
+            "/api/workspaces/shares/{share_id}",
+        }:
+            responses.pop(200, None)
+            responses[204] = None
         return responses

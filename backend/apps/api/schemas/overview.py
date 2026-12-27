@@ -4,6 +4,8 @@ from typing import Any
 
 from rest_framework import serializers
 
+from apps.api.schemas.sections import PREFERENCE_SCOPES, SectionBreakdownSerializer
+
 
 class SummarySourceBreakdownSerializer(serializers.Serializer[dict[str, Any]]):
     key = serializers.CharField()
@@ -21,6 +23,19 @@ class SummaryResponseSerializer(serializers.Serializer[dict[str, Any]]):
     summary_sources = serializers.ListField(child=serializers.CharField())
     summary_sources_scope = serializers.ChoiceField(choices=("personal", "installation"))
     source_breakdown = SummarySourceBreakdownSerializer(many=True)
+
+
+class SectionOverviewFieldsSerializer(serializers.Serializer[dict[str, Any]]):
+    """Additional fields returned for section-based workspaces."""
+
+    total_liquid = serializers.FloatField(required=False)
+    total_invested = serializers.FloatField(required=False)
+    has_cashflow_sections = serializers.BooleanField(required=False)
+    overview_section_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    overview_include_manual_assets = serializers.BooleanField(required=False)
+    overview_preference_scope = serializers.ChoiceField(choices=PREFERENCE_SCOPES, required=False)
+    section_breakdown = SectionBreakdownSerializer(many=True, required=False)
+    manual_assets_value = serializers.FloatField(required=False)
 
 
 class NetWorthHistoryPointSerializer(serializers.Serializer[dict[str, Any]]):

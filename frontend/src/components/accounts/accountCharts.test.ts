@@ -39,17 +39,81 @@ describe("account chart components", () => {
     });
 
     expect(wrapper.attributes("aria-label")).toBe("Evolución de saldos");
-    expect(wrapper.find(".atc-total-line").exists()).toBe(true);
+    const totalLine = wrapper.get(".atc-total-line");
+    const initialPath = totalLine.attributes("d");
+    expect(wrapper.get(".atc-layer--total").classes()).toContain("is-active");
+    expect(wrapper.get(".atc-layer--accounts").classes()).not.toContain(
+      "is-active",
+    );
 
     await wrapper.trigger("keydown", { key: "ArrowLeft" });
     expect(wrapper.emitted("hover")?.[0]).toEqual([0]);
 
     await wrapper.setProps({ mode: "accounts" });
     expect(wrapper.findAll(".atc-comp-area")).toHaveLength(2);
+    expect(wrapper.get(".atc-layer--accounts").classes()).toContain(
+      "is-active",
+    );
+    expect(wrapper.get(".atc-total-line").attributes("d")).toBe(initialPath);
 
-    await wrapper.setProps({ mode: "breakdown" });
+    await wrapper.setProps({ highlightedKey: "a2" });
+    const bands = wrapper.findAll(".atc-comp-band");
+    // Largest account (a2) is stacked at the bottom (index 0)
+    expect(bands[0].classes()).toContain("is-highlighted");
+    expect(bands[1].classes()).toContain("is-dimmed");
+
+    await wrapper.setProps({ mode: "breakdown", highlightedKey: null });
     expect(wrapper.find(".atc-gain-band").exists()).toBe(true);
     expect(wrapper.find(".atc-capital-line").exists()).toBe(true);
+    expect(wrapper.get(".atc-layer--breakdown").classes()).toContain(
+      "is-active",
+    );
+    expect(wrapper.get(".atc-total-line").attributes("d")).toBe(initialPath);
+    wrapper.unmount();
+  });
+
+  it("clamps stacked monotone curves so upper accounts never cross below lower accounts", () => {
+    const wrapper = mount(AccountTrajectoryChart, {
+      props: {
+        labels: ["dic 25", "ene 26", "feb 26", "mar 26", "abr 26"],
+        values: [5000, 4800, 2000, 2000, 2000],
+        series: [
+          {
+            key: "drop",
+            label: "Cuenta temporal",
+            color: "#c6822c",
+            values: [3000, 2800, 0, 0, 0],
+          },
+          {
+            key: "steady",
+            label: "Principal",
+            color: "#3b679e",
+            values: [2000, 2000, 2000, 2000, 2000],
+          },
+        ],
+        mode: "accounts",
+        totalLabel: "Saldo total",
+        chartLabel: "Evolución de saldos",
+      },
+    });
+
+    // Bottom steady account sits at y = yFor(2000); upper dropping account must never dip below it.
+    const areas = wrapper.findAll(".atc-comp-area");
+    expect(areas).toHaveLength(2);
+    const upperBandPath = areas[1].attributes("d") ?? "";
+    const lowerBandPath = areas[0].attributes("d") ?? "";
+    const firstY = (d: string) =>
+      Number(d.match(/^M\s+[\d.-]+\s+([\d.-]+)/)?.[1]);
+    const lowerTopY = firstY(lowerBandPath);
+    const upperYCoords = [...upperBandPath.matchAll(/[MLC]\s*([^MLCZ]+)/g)]
+      .flatMap((m) =>
+        m[1]
+          .trim()
+          .split(/[\s,]+/)
+          .map(Number),
+      )
+      .filter((_, idx) => idx % 2 === 1);
+    expect(Math.max(...upperYCoords)).toBeLessThanOrEqual(lowerTopY + 0.01);
     wrapper.unmount();
   });
 

@@ -27,6 +27,8 @@ export const overviewMessages = defineMessageCatalog(
       currentDistribution: "Capital allocation",
       allocationBarAria: "Proportional capital allocation by source",
       liquiditySplit: "{liquid} liquid · {invested} invested",
+      liquidCapital: "Liquid",
+      investedCapital: "Invested",
       netWorthEvolution: "Net worth over time",
       totalNetWorth: "Total net worth",
       compositionHistoryAria: "Net worth and its composition over time",
@@ -116,6 +118,8 @@ export const overviewMessages = defineMessageCatalog(
       currentDistribution: "Distribución de capital",
       allocationBarAria: "Distribución proporcional del capital por fuente",
       liquiditySplit: "{liquid} liquidez · {invested} invertido",
+      liquidCapital: "Liquidez",
+      investedCapital: "Invertido",
       netWorthEvolution: "Evolución del patrimonio",
       totalNetWorth: "Patrimonio total",
       compositionHistoryAria:

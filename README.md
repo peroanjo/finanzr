@@ -37,7 +37,13 @@ Finanzr runs on infrastructure you control and keeps data separated into
 workspaces. It supports cookie sessions, CSRF protection and `owner`, `editor`
 and `viewer` roles. Accounts, balances, holdings and transactions can be
 managed from the interface. Supported broker and exchange statements can also
-be imported into fund, stock and crypto accounts.
+be imported into compatible traded accounts.
+
+Workspace owners can add, rename and reorder sections from templates or a
+starter kit. Each section tracks periodic balances, traded holdings or
+cash-flow projects. A traded section can combine funds, stocks, ETFs and
+crypto. Overview and Portfolio let each member choose which sections to
+include.
 
 ## See it in action
 
@@ -70,6 +76,8 @@ holdings and values are synthetic.
 </table>
 
 ## What you can track
+
+The table shows example section templates and workspace-wide features.
 
 | Area        | Highlights                                                                  |
 | ----------- | --------------------------------------------------------------------------- |
@@ -220,6 +228,9 @@ flowchart LR
 - `backend/` contains the API, authentication, workspaces and persistence.
 - `finanzr/domain/` contains framework-independent financial rules.
 - `finanzr/importers/` contains deterministic import contracts and parsers.
+
+Section pages use `/s/<slug>` and section APIs use `/api/sections/<section_id>`.
+Workspace exports use `finanzr-workspace-v5`.
 
 Read [`docs/architecture.md`](docs/architecture.md) for ownership boundaries and
 [`docs/data-model.md`](docs/data-model.md) for the data model.

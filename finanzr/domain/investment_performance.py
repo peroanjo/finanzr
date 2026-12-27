@@ -7,7 +7,8 @@ transfer, split, saveback, and account-filter rules reusable and testable.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections import defaultdict, deque
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -79,6 +80,31 @@ def _record_sort_key(record: Record) -> tuple[str, str]:
     return _record_date(record), _text(record.get("id"))
 
 
+def _matched_fund_transfers(
+    records: Iterable[Record], flow_date: Callable[[Record], str]
+) -> set[str]:
+    # Fund transactions have no shared transfer ID. Match visible opposite
+    # legs by exact base amount in chronological order, including same-day legs.
+    legs = [
+        record
+        for record in records
+        if record.get("id") and _operation(record) in {_FUND_TRANSFER_IN, _FUND_TRANSFER_OUT}
+    ]
+    legs.sort(key=lambda record: (flow_date(record), _operation(record) == _FUND_TRANSFER_IN))
+    outgoing: dict[Decimal, deque[str]] = defaultdict(deque)
+    matched: set[str] = set()
+    for record in legs:
+        amount = _amount(record)
+        if amount <= ZERO:
+            continue
+        identifier = _text(record["id"])
+        if _operation(record) == _FUND_TRANSFER_OUT:
+            outgoing[amount].append(identifier)
+        elif outgoing[amount]:
+            matched.update((outgoing[amount].popleft(), identifier))
+    return matched
+
+
 def _normalise_splits(splits: Iterable[Record]) -> dict[str, list[tuple[str, Decimal]]]:
     grouped: dict[str, list[tuple[str, Decimal]]] = {}
     for split in splits:
@@ -100,11 +126,10 @@ def _normalise_splits(splits: Iterable[Record]) -> dict[str, list[tuple[str, Dec
 
 @dataclass(slots=True)
 class _AssetSweepState:
-    price_series: list[tuple[str, Any]]
+    price_series: list[tuple[str, Decimal]]
     events: list[tuple[str, int, int, Decimal]]
     price_idx: int = 0
-    current_raw_price: Any = None
-    current_price_decimal: Decimal | None = None
+    current_price: Decimal | None = None
     event_idx: int = 0
     quantity: Decimal = ZERO
 
@@ -193,6 +218,27 @@ def active_performance_assets(
     return active
 
 
+@dataclass(frozen=True, slots=True)
+class PerformanceValuation:
+    date: str
+    value: Decimal
+    net_invested: Decimal
+    pnl: Decimal
+    contributions: Decimal
+
+    def as_point(self) -> dict[str, Any]:
+        percent = (
+            self.pnl / self.contributions * Decimal(100) if self.contributions > ZERO else ZERO
+        )
+        return {
+            "fecha": self.date,
+            "valor": round(float(self.value), 2),
+            "invertido": round(float(max(ZERO, self.net_invested)), 2),
+            "pnl": round(float(self.pnl), 2),
+            "pnl_pct": round(float(percent), 3),
+        }
+
+
 def calculate_investment_performance(
     records: Iterable[Record],
     histories: Mapping[str, Mapping[str, Any]],
@@ -204,11 +250,42 @@ def calculate_investment_performance(
     timeline_start: str | None = None,
     timeline_end: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Return rounded performance points for one investment kind."""
+    return [
+        valuation.as_point()
+        for valuation in investment_performance_valuations(
+            records,
+            histories,
+            kind=kind,
+            account_id=account_id,
+            splits=splits,
+            ignore_savebacks=ignore_savebacks,
+            timeline_start=timeline_start,
+            timeline_end=timeline_end,
+            legacy_conventions=True,
+        )
+    ]
+
+
+def investment_performance_valuations(
+    records: Iterable[Record],
+    histories: Mapping[str, Mapping[str, Any]],
+    *,
+    kind: str,
+    account_id: int | str | UUID = "all",
+    splits: Iterable[Record] = (),
+    ignore_savebacks: bool = False,
+    timeline_start: str | None = None,
+    timeline_end: str | None = None,
+    valuation_dates: Iterable[str] = (),
+    legacy_conventions: bool = False,
+) -> list[PerformanceValuation]:
     """Return dated value/invested/P&L points for one investment kind.
 
     ``histories`` contains prices already converted into the workspace base
-    currency.  Missing history for an instrument is intentionally ignored so
-    one unavailable ticker cannot hide the rest of a portfolio.
+    currency and expressed per share on the quote date. Section reports align
+    cash flows with the availability of those prices. The legacy adapter
+    retains its original price carry and cash flow conventions.
     """
     if kind not in {"fund", "stock", "crypto"}:
         raise ValueError(f"Unsupported investment kind: {kind}")
@@ -218,7 +295,6 @@ def calculate_investment_performance(
 
     buys = _FUND_BUYS if kind == "fund" else _TRADED_BUYS
     sells = _FUND_SELLS if kind == "fund" else _TRADED_SELLS
-    # Fund transfer legs change holdings but are never external capital.
     external_buys = {"SUSCRIPCION", "buy", "BUY"} if kind == "fund" else _TRADED_BUYS
     external_sells = {"REEMBOLSO", "sell", "SELL"} if kind == "fund" else _TRADED_SELLS
 
@@ -230,21 +306,30 @@ def calculate_investment_performance(
     if not usable_assets:
         return []
 
-    sorted_assets = sorted(usable_assets)
     all_dates_set: set[str] = set()
-    price_series_by_asset: dict[str, list[tuple[str, Any]]] = {}
-    for asset in sorted_assets:
-        normalized_prices: dict[str, Any] = {}
+    price_series_by_asset: dict[str, list[tuple[str, Decimal]]] = {}
+    for asset in sorted(usable_assets):
+        normalized_prices: dict[str, Decimal] = {}
         for raw_date, raw_price in histories.get(asset, {}).items():
             day = _text(raw_date)[:10]
             if not day:
+                continue
+            if raw_price not in (None, ""):
+                price = decimal(raw_price)
+                if legacy_conventions or (
+                    price.is_finite()
+                    and price >= ZERO
+                    and (not timeline_end or day <= timeline_end)
+                ):
+                    normalized_prices[day] = price
+            if not legacy_conventions and day not in normalized_prices:
                 continue
             if (not timeline_start or day >= timeline_start) and (
                 not timeline_end or day <= timeline_end
             ):
                 all_dates_set.add(day)
-            if raw_price not in (None, ""):
-                normalized_prices[day] = raw_price
+        if not legacy_conventions and not normalized_prices:
+            continue
         price_series_by_asset[asset] = sorted(normalized_prices.items())
 
     grouped_splits = _normalise_splits(splits) if kind == "stock" else {}
@@ -253,12 +338,30 @@ def calculate_investment_performance(
             (split_date, _EVENT_SPLIT, split_idx, ratio)
             for split_idx, (split_date, ratio) in enumerate(grouped_splits.get(asset, ()))
         ]
-        for asset in sorted_assets
+        for asset in price_series_by_asset
     }
+
+    def flow_date(record: Record) -> str:
+        day = _record_date(record)
+        if legacy_conventions:
+            return day
+        return max(day, price_series_by_asset[_asset(record, kind)][0][0])
+
+    covered_records = (
+        [record for record in selected if _asset(record, kind) in asset_events]
+        if not legacy_conventions
+        else selected
+    )
+    is_fund_household = kind == "fund" and not is_scoped_account
+    internal_transfers = (
+        _matched_fund_transfers(covered_records, flow_date)
+        if is_fund_household and not legacy_conventions
+        else set()
+    )
 
     # Flow events: (tx_date, ext_buy, ext_sell, transfer_in, transfer_out)
     flow_events: list[tuple[str, Decimal, Decimal, Decimal, Decimal]] = []
-    for index, record in enumerate(selected):
+    for index, record in enumerate(covered_records):
         tx_date = _record_date(record)
         if (
             tx_date
@@ -292,31 +395,45 @@ def calculate_investment_performance(
                 else _amount(record)
             )
         if kind == "fund":
+            internal = is_fund_household and (
+                legacy_conventions or _text(record.get("id")) in internal_transfers
+            )
             if op == _FUND_TRANSFER_IN:
-                tr_in = _amount(record)
+                if internal:
+                    tr_in = _amount(record)
+                else:
+                    ext_buy = _amount(record)
             elif op == _FUND_TRANSFER_OUT:
-                tr_out = _amount(record)
+                if internal:
+                    tr_out = _amount(record)
+                else:
+                    ext_sell = _amount(record)
         if ext_buy or ext_sell or tr_in or tr_out:
-            flow_events.append((tx_date, ext_buy, ext_sell, tr_in, tr_out))
+            flow_events.append((flow_date(record), ext_buy, ext_sell, tr_in, tr_out))
+    if not legacy_conventions:
+        flow_events.sort(key=lambda event: event[0])
 
+    all_dates_set.update(
+        day
+        for day in valuation_dates
+        if (not timeline_start or day >= timeline_start)
+        and (not timeline_end or day <= timeline_end)
+    )
     all_dates = sorted(all_dates_set)
     if not all_dates:
         return []
 
     asset_states: list[_AssetSweepState] = []
-    for asset in sorted_assets:
+    for asset, prices in price_series_by_asset.items():
         events = asset_events[asset]
         if events:
             events.sort(key=lambda item: (item[0], item[1], item[2]))
         asset_states.append(
             _AssetSweepState(
-                price_series=price_series_by_asset[asset],
+                price_series=prices,
                 events=events,
             )
         )
-
-    is_fund_household = kind == "fund" and not is_scoped_account
-    is_fund_scoped = kind == "fund" and is_scoped_account
 
     flow_idx = 0
     flow_count = len(flow_events)
@@ -325,7 +442,7 @@ def calculate_investment_performance(
     transfer_in_total = ZERO
     transfer_out_total = ZERO
 
-    data: list[dict[str, Any]] = []
+    data: list[PerformanceValuation] = []
     for as_of in all_dates:
         while flow_idx < flow_count and flow_events[flow_idx][0] <= as_of:
             _tx_date, ext_buy, ext_sell, tr_in, tr_out = flow_events[flow_idx]
@@ -342,9 +459,7 @@ def calculate_investment_performance(
         # For the household series this bridges an unmatched transfer-out
         # until the corresponding transfer-in appears; account-scoped series
         # model each transfer as an account-level flow instead.
-        total_value = (
-            max(ZERO, transfer_out_total - transfer_in_total) if is_fund_household else ZERO
-        )
+        total_value = max(ZERO, transfer_out_total - transfer_in_total)
         priced_asset = False
 
         for state in asset_states:
@@ -352,40 +467,34 @@ def calculate_investment_performance(
             p_idx = state.price_idx
             p_len = len(prices)
             while p_idx < p_len and prices[p_idx][0] <= as_of:
-                state.current_raw_price = prices[p_idx][1]
-                state.current_price_decimal = None
+                state.current_price = prices[p_idx][1]
                 p_idx += 1
             state.price_idx = p_idx
-            if state.current_raw_price in (None, ""):
+            if state.current_price is None:
                 continue
             priced_asset = True
+            quote_date = prices[p_idx - 1][0]
 
             events = state.events
             e_idx = state.event_idx
             e_len = len(events)
             qty = state.quantity
             while e_idx < e_len and events[e_idx][0] <= as_of:
-                _event_date, event_kind, _order_idx, value = events[e_idx]
+                event_date, event_kind, _order_idx, value = events[e_idx]
                 if event_kind == _EVENT_SPLIT:
                     qty *= value
+                    if not legacy_conventions and event_date > quote_date:
+                        state.current_price /= value
                 else:
                     qty += value
                 e_idx += 1
             state.event_idx = e_idx
             state.quantity = qty
             if qty > ZERO:
-                if state.current_price_decimal is None:
-                    state.current_price_decimal = decimal(state.current_raw_price)
-                total_value += qty * state.current_price_decimal
+                total_value += qty * state.current_price
 
-        contributions = (
-            ext_contributions + transfer_in_total if is_fund_scoped else ext_contributions
-        )
-        withdrawals = ext_withdrawals + transfer_out_total if is_fund_scoped else ext_withdrawals
-        # ``invertido`` remains net contributed capital for Funds-compatible
-        # consumers; realized proceeds live in P&L rather than disappearing
-        # when this net basis reaches zero.
-        invested = max(ZERO, contributions - withdrawals)
+        contributions, withdrawals = ext_contributions, ext_withdrawals
+        net_invested = contributions - withdrawals
         # Total P&L includes proceeds that have left the portfolio, so a full
         # liquidation retains its realized gain/loss instead of disappearing.
         pnl = total_value + withdrawals - contributions
@@ -396,15 +505,5 @@ def calculate_investment_performance(
         # Returns are measured against gross contributed capital.  Using the
         # net post-withdrawal balance would turn a profitable/losing full sale
         # into an undefined or ±100% return.
-        percentage_basis = contributions
-        pnl_pct = (pnl / percentage_basis * Decimal("100")) if percentage_basis > ZERO else ZERO
-        data.append(
-            {
-                "fecha": as_of,
-                "valor": round(float(total_value), 2),
-                "invertido": round(float(invested), 2),
-                "pnl": round(float(pnl), 2),
-                "pnl_pct": round(float(pnl_pct), 3),
-            }
-        )
+        data.append(PerformanceValuation(as_of, total_value, net_invested, pnl, contributions))
     return data

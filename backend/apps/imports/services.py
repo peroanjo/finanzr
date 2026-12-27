@@ -12,7 +12,9 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -25,7 +27,8 @@ from apps.market_data.models import Instrument, InstrumentIdentifier
 from apps.transactions.currency import conversion_snapshot, transaction_currency
 from apps.transactions.models import Transaction
 from apps.users.models import User
-from apps.workspaces.models import Workspace
+from apps.workspaces.locking import lock_workspaces
+from apps.workspaces.models import Workspace, WorkspaceSection
 from finanzr.importers import (
     BaseImporter,
     ImportContext,
@@ -124,12 +127,14 @@ def instrument(
     lock_logical_keys(lock_keys)
     identity = (
         InstrumentIdentifier.objects.select_related("instrument")
-        .select_for_update()
+        .select_for_update(no_key=True)
         .filter(scheme=scheme, value=value, venue="")
         .first()
     )
     if identity:
-        locked_instrument = Instrument.objects.select_for_update().get(pk=identity.instrument_id)
+        locked_instrument = Instrument.objects.select_for_update(no_key=True).get(
+            pk=identity.instrument_id
+        )
         used_elsewhere = bool(
             current_workspace
             and (
@@ -173,6 +178,22 @@ FUND_OPERATIONS = {
     "REEMB.POR TRASPASO I": ("transfer_out", "internal"),
     "REEMBOLSO": ("sell", "withdrawal"),
 }
+FUND_TRANSFER_LABELS = {
+    label for label, (_operation, flow) in FUND_OPERATIONS.items() if flow == "internal"
+}
+
+
+def _validate_section_operations(
+    records: list[dict[str, Any]], sections: tuple[WorkspaceSection | None, ...]
+) -> None:
+    if any(record["tipo_operacion"] in FUND_TRANSFER_LABELS for record in records) and any(
+        section is not None and not section.config.get("enable_transfers") for section in sections
+    ):
+        raise ImportPersistenceError(_("Transfers are disabled for this account in this section"))
+    if any(record.get("es_saveback") for record in records) and any(
+        section is not None and not section.config.get("enable_savebacks") for section in sections
+    ):
+        raise ImportPersistenceError(_("Savebacks are disabled for this account in this section"))
 
 
 def persist_record(
@@ -262,6 +283,7 @@ def import_file(
     )
 
 
+@transaction.atomic
 def import_prepared_file(
     source: PreparedImport,
     *,
@@ -269,8 +291,21 @@ def import_prepared_file(
     actor: User | None,
     can_write_catalog: bool,
     instrument_kind: str,
+    current_workspace_id: UUID | None = None,
+    authorize: Callable[[Account], WorkspaceSection | None] | None = None,
 ) -> FileImportResult:
     """Run deduplication, parsing, and atomic persistence for an authorized account."""
+    owner_id = account.workspace_id
+    lock_workspaces(owner_id, current_workspace_id or owner_id)
+    try:
+        account = (
+            Account.objects.select_related("workspace", "section")
+            .select_for_update(no_key=True, of=("self",))
+            .get(pk=account.pk, workspace_id=owner_id)
+        )
+    except Account.DoesNotExist as exc:
+        raise ImportPersistenceError(_("The visible accounts changed. Try again.")) from exc
+    target_section = authorize(account) if authorize is not None else None
     digest = hashlib.sha256(source.raw).hexdigest()
     existing = ImportBatch.objects.filter(
         workspace=account.workspace,
@@ -287,6 +322,7 @@ def import_prepared_file(
         parsed = _parse_decoded_source(source.importer, source.decoded, str(account.pk))
     except ImporterError as exc:
         raise ImportParseError(exc.public_message) from exc
+    _validate_section_operations(parsed.records, (target_section, account.section))
     with transaction.atomic():
         batch = ImportBatch.objects.create(
             workspace=account.workspace,
@@ -299,16 +335,19 @@ def import_prepared_file(
             source_rows=parsed.imported + parsed.skipped,
             started_at=timezone.now(),
         )
-        imported = sum(
-            persist_record(
-                record,
-                account,
-                instrument_kind,
-                batch,
-                allow_catalog_update=can_write_catalog,
+        try:
+            imported = sum(
+                persist_record(
+                    record,
+                    account,
+                    instrument_kind,
+                    batch,
+                    allow_catalog_update=can_write_catalog,
+                )
+                for record in parsed.records
             )
-            for record in parsed.records
-        )
+        except ValidationError as exc:
+            raise ImportPersistenceError(exc.messages[0]) from exc
         ImportIssue.objects.bulk_create(
             [
                 ImportIssue(

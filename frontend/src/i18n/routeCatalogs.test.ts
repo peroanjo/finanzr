@@ -28,11 +28,77 @@ function createStorage(initial: Record<string, string> = {}) {
   };
 }
 
+const SAMPLE_SECTIONS = [
+  {
+    id: "sec-savings",
+    workspace_id: "ws-1",
+    name: "Savings",
+    slug: "savings",
+    engine: "balance_accounts",
+    template_key: "savings",
+    patrimony_bucket: "liquid",
+    icon: "wallet",
+    color: "",
+    sort_order: 0,
+    include_in_net_worth: true,
+    include_in_portfolio: false,
+    archived_at: null,
+    owned_resource_count: 0,
+    incoming_share_count: 0,
+    config: { terminology_preset: "savings", allow_contributions: true },
+  },
+  {
+    id: "sec-funds",
+    workspace_id: "ws-1",
+    name: "Funds",
+    slug: "funds",
+    engine: "traded_portfolio",
+    template_key: "funds",
+    patrimony_bucket: "invested",
+    icon: "funds",
+    color: "",
+    sort_order: 1,
+    include_in_net_worth: false,
+    include_in_portfolio: true,
+    archived_at: null,
+    owned_resource_count: 0,
+    incoming_share_count: 0,
+    config: {
+      terminology_preset: "funds",
+      allowed_instrument_kinds: ["fund"],
+      enable_transfers: true,
+      enable_splits: false,
+      enable_savebacks: false,
+      enable_candlesticks: false,
+    },
+  },
+  {
+    id: "sec-crowdfunding",
+    workspace_id: "ws-1",
+    name: "Crowdfunding",
+    slug: "crowdfunding",
+    engine: "cashflow_projects",
+    template_key: "real_estate_crowdfunding",
+    patrimony_bucket: "invested",
+    icon: "building",
+    color: "",
+    sort_order: 2,
+    include_in_net_worth: true,
+    include_in_portfolio: true,
+    archived_at: null,
+    owned_resource_count: 0,
+    incoming_share_count: 0,
+    config: { terminology_preset: "crowdfunding", default_tax_rate: null },
+  },
+];
+
 function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
   if (path === "/auth/me") {
     const ws = (id: string, name: string, is_shared: boolean) => ({
       id,
       name,
+      slug: id,
+      role: "owner",
       is_personal: !is_shared,
       is_shared,
       base_currency: "EUR",
@@ -42,6 +108,14 @@ function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
       role: "admin",
       active_workspace_id: "ws-1",
       language,
+      sections: SAMPLE_SECTIONS,
+      overview_section_ids: ["sec-savings", "sec-crowdfunding"],
+      overview_include_manual_assets: false,
+      overview_preference_scope: "workspace_default",
+      portfolio_section_ids: ["sec-funds", "sec-crowdfunding"],
+      portfolio_include_manual_assets: true,
+      portfolio_preference_scope: "workspace_default",
+      default_starter_kit: "classic",
       summary_sources: [],
       summary_source_keys: ["savings", "crowdfunding"],
       workspaces: [
@@ -57,15 +131,28 @@ function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
         .map((k) => [k, 0]),
     );
     return {
-      summary: { ...zeros, summary_sources: [], source_breakdown: [] },
+      summary: {
+        ...zeros,
+        has_cashflow_sections: false,
+        section_breakdown: [],
+        summary_sources: [],
+        source_breakdown: [],
+      },
       history: [],
     };
   }
   if (path === "/portfolio-analysis") return { total: 0, items: [] };
-  if (path.startsWith("/fund-analysis"))
-    return { positions: [], realized_pnl: 0 };
-  if (/^\/((fund|stock|crypto)-performance|fx-rates\/chart)/.test(path))
-    return { data: [] };
+  if (/^\/sections\/[^/]+\/analysis/.test(path))
+    return {
+      positions: [],
+      realized_pnl: 0,
+      realized_pnl_by_kind: {},
+      base_currency: "EUR",
+      allowed_instrument_kinds: ["fund"],
+    };
+  if (/^\/sections\/[^/]+\/performance/.test(path))
+    return { data: [], range: "1y", account_id: "all", base_currency: "EUR" };
+  if (path.startsWith("/fx-rates/chart")) return { data: [] };
   if (path.startsWith("/fx-rates/convert"))
     return { rate: 1, converted_amount: 0, original_amount: 0 };
   return [];
@@ -108,6 +195,7 @@ async function bootRoute(
   auth = true,
   multiWs = false,
   lang: Locale = "es-ES",
+  expectedPath = path,
 ) {
   vi.resetModules();
   const res = (body: unknown, status = 200) => ({
@@ -153,8 +241,9 @@ async function bootRoute(
   await import("../main");
   const { router } = await import("../router");
   await router.isReady();
+  await vi.dynamicImportSettled();
   await settle();
-  expect(router.currentRoute.value.path).toBe(path);
+  expect(router.currentRoute.value.path).toBe(expectedPath);
 
   const root = document.getElementById("app") as VueRoot;
   activeCleanup = () => {
@@ -180,41 +269,37 @@ async function bootRoute(
   };
 }
 
-const INV_KEYS = [
-  "shared.movementEditor.addTitle",
-  "shared.movementEditor.buy",
-  "shared.movementDelete.title",
-  "shared.importDialog.title",
-  "shared.importPanel.importStatement",
-];
 const DIALOG_KEYS: Record<string, readonly string[]> = {
-  "/inmobiliario": [
-    "realEstate.editor.createTitle",
-    "realEstate.editor.editTitle",
+  "/s/crowdfunding": [
+    "cashflowSection.hero.newMoney",
     "common.type",
     "common.confirmDeletion",
   ],
-  "/fondos": INV_KEYS,
-  "/acciones": ["shared.assetEditor.addInvestment", ...INV_KEYS],
-  "/crypto": ["shared.assetEditor.addCrypto", ...INV_KEYS],
+  "/s/funds": [
+    "shared.importDialog.title",
+    "shared.importPanel.importStatement",
+    "tradedSection.labels.summary",
+  ],
 };
 
 const DIRECT_ROUTES: readonly [string, string, string, string, boolean?][] = [
   ["/login", "login.netWorth", "Entrar", "Sign in", false],
   ["/design-preview", "shared.designPreview.now", "Resumen", "Overview", false],
   ["/", "overview.netWorth", "Patrimonio neto", "Net worth"],
-  ["/ahorro", "savings.loading", "Cuentas de ahorro", "Savings accounts"],
   [
-    "/inversiones",
-    "investmentBalances.pnl",
-    "Cuentas de inversión",
-    "Investment accounts",
+    "/s/savings",
+    "balanceSection.presets.savings.newAccount",
+    "Savings",
+    "Savings",
+  ],
+  ["/s/funds", "tradedSection.presets.funds.positions", "Funds", "Funds"],
+  [
+    "/s/crowdfunding",
+    "cashflowSection.liveCapital",
+    "Crowdfunding",
+    "Crowdfunding",
   ],
   ["/portfolio", "portfolio.loading", "Portfolio", "Portfolio"],
-  ["/inmobiliario", "realEstate.liveCapital", "Crowdfunding", "Crowdfunding"],
-  ["/fondos", "funds.accounts.all", "Fondos", "Funds"],
-  ["/acciones", "stocks.loadingAria", "Acciones y ETF", "Stocks & ETFs"],
-  ["/crypto", "crypto.ranges.oneYear", "Crypto", "Crypto"],
   ["/divisas", "currencies.title", "Divisas", "Currencies"],
 ];
 
@@ -259,7 +344,6 @@ describe("route i18n catalogs on direct entry", () => {
         false,
         ...DIRECT_ROUTES.filter(([route]) => route !== path).map(([, k]) => k),
         "settings.title",
-        ...(path === "/inmobiliario" ? ["shared.movementEditor.addTitle"] : []),
       );
 
       expect(app.root.textContent).toContain(es);
@@ -301,17 +385,38 @@ describe("route i18n catalogs on direct entry", () => {
 
     app.expectKeys(true, "settings.title", "overview.sources.savings");
     app.expectKeys(true, "version.title", "workspace.title");
-    app.expectKeys(false, "overview.netWorth", "funds.accounts.all");
+    app.expectKeys(
+      false,
+      "overview.netWorth",
+      "tradedSection.presets.funds.positions",
+    );
 
     const areas = dialog.querySelectorAll(".settings-primary button");
     expect(areas.length).toBe(7);
     (areas[1] as HTMLElement).click();
     await settle();
-    expect(dialog.textContent).toContain("Cuentas de ahorro");
+    expect(dialog.textContent).toContain("Secciones del espacio");
+    const sectionTabs = dialog.querySelectorAll(".settings-secondary button");
+    (sectionTabs[1] as HTMLElement).click();
+    await settle();
+    expect(dialog.textContent).toContain("Activos manuales");
     app.expectClean();
 
     await app.switchLocale("en");
-    expect(dialog.textContent).toContain("Savings accounts");
+    expect(dialog.textContent).toContain("Manual assets");
     app.expectClean();
+  });
+
+  it("soft-redirects legacy bookmarks to matching dynamic sections or overview cleanly", async () => {
+    const app = await bootRoute("/ahorro", true, false, "es-ES", "/s/savings");
+    expect(app.text(".app-topbar h1")).toBe("Savings");
+    app.expectClean();
+
+    activeCleanup?.();
+    activeCleanup = null;
+
+    const fallbackApp = await bootRoute("/crypto", true, false, "es-ES", "/");
+    expect(fallbackApp.text(".app-topbar h1")).toBe("Resumen");
+    fallbackApp.expectClean();
   });
 });

@@ -65,9 +65,11 @@ describe("applyStockSplitChartOperations", () => {
       fee: 1.5,
       chartAdjustment: {
         id: "stock-splits:split-1",
-        label: "Stock splits · 3:1 · 2025-06-10",
+        kind: "stock_splits",
+        splits: [{ id: "split-1", ratio: 3, effective_date: "2025-06-10" }],
       },
     });
+    expect(adjusted.chartAdjustment?.label).toBeUndefined();
     expect(untouchedSameDate).toEqual(sameDate);
     expect(untouchedAfter).toEqual(after);
     expect(before).toMatchObject({ quantity: 2, unit_price: 30 });
@@ -107,7 +109,10 @@ describe("applyStockSplitChartOperations", () => {
       fee: 1.5,
       chartAdjustment: {
         id: "stock-splits:split-reverse",
-        label: "Stock splits · 0.5:1 · 2025-01-01",
+        kind: "stock_splits",
+        splits: [
+          { id: "split-reverse", ratio: 0.5, effective_date: "2025-01-01" },
+        ],
       },
     });
     expect(adjusted.quantity * adjusted.unit_price).toBeCloseTo(60);

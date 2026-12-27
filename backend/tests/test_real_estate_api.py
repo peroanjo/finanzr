@@ -6,14 +6,17 @@ from apps.common.models import InstallationSettings
 from apps.users.models import User
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 
 @pytest.mark.django_db(transaction=True)
 def test_real_estate_keeps_empty_expected_profit_for_client_fallback(
     real_estate_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = real_estate_context
+    client, user = real_estate_context
+    section = section_for(user.memberships.get().workspace, "real_estate_crowdfunding")
 
-    projects = client.get("/api/real-estate").json()
+    projects = client.get(section_url(section, "projects")).json()
     malaga = next(item for item in projects if item["name"] == "Synthetic project")
 
     assert malaga["expected_profit"] is None
@@ -23,13 +26,16 @@ def test_real_estate_keeps_empty_expected_profit_for_client_fallback(
 def test_real_estate_uses_uuid_and_native_fields(
     real_estate_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = real_estate_context
+    client, user = real_estate_context
+    section = section_for(user.memberships.get().workspace, "real_estate_crowdfunding")
+    projects_endpoint = section_url(section, "projects")
 
-    project = client.get("/api/real-estate").json()[0]
+    project = client.get(projects_endpoint).json()[0]
 
     UUID(project["id"])
     assert set(project) == {
         "id",
+        "section_id",
         "name",
         "platform",
         "status",
@@ -48,13 +54,19 @@ def test_real_estate_uses_uuid_and_native_fields(
         "movements",
         "origin",
         "tax_rate",
+        "effective_default_tax_rate",
         "currency",
+        "workspace_id",
+        "workspace_name",
+        "is_shared",
+        "can_edit",
+        "can_delete",
     }
     assert project["status"] == "active"
-    delete_response = client.delete("/api/real-estate/1")
+    delete_response = client.delete(f"{projects_endpoint}/1")
     assert delete_response.status_code == 404
     rejected = client.post(
-        "/api/real-estate",
+        projects_endpoint,
         {
             "nombre": "Legacy project",
             "fecha_inicio": "2026-01-01",
@@ -70,10 +82,12 @@ def test_real_estate_uses_uuid_and_native_fields(
 def test_real_estate_preserves_multiple_dated_movements(
     real_estate_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = real_estate_context
+    client, user = real_estate_context
+    section = section_for(user.memberships.get().workspace, "real_estate_crowdfunding")
+    projects_endpoint = section_url(section, "projects")
 
     response = client.post(
-        "/api/real-estate",
+        projects_endpoint,
         {
             "name": "Proyecto con amortizaciones",
             "platform": "WeCity",
@@ -126,12 +140,12 @@ def test_real_estate_preserves_multiple_dated_movements(
     InstallationSettings.load().default_crowdfunding_tax_rate = Decimal("21.50")
     InstallationSettings.load().save(update_fields=("default_crowdfunding_tax_rate", "updated_at"))
     unchanged = next(
-        item for item in client.get("/api/real-estate").json() if item["id"] == project["id"]
+        item for item in client.get(projects_endpoint).json() if item["id"] == project["id"]
     )
     assert unchanged["net_realized_profit"] == pytest.approx(40.4514)
 
-    updated = client.put(
-        f"/api/real-estate/{project['id']}",
+    updated = client.patch(
+        f"{projects_endpoint}/{project['id']}",
         {
             "name": "Proyecto con amortizaciones",
             "platform": "WeCity",
@@ -169,7 +183,9 @@ def test_real_estate_preserves_multiple_dated_movements(
 def test_real_estate_persists_and_updates_custom_tax_rate(
     real_estate_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = real_estate_context
+    client, user = real_estate_context
+    section = section_for(user.memberships.get().workspace, "real_estate_crowdfunding")
+    projects_endpoint = section_url(section, "projects")
 
     invalid_payload = {
         "name": "Proyecto inválido",
@@ -187,7 +203,7 @@ def test_real_estate_persists_and_updates_custom_tax_rate(
     }
     for value in (-1, 100.1, "invalid", "NaN"):
         response = client.post(
-            "/api/real-estate",
+            projects_endpoint,
             {**invalid_payload, "tax_rate": value},
             format="json",
         )
@@ -195,7 +211,7 @@ def test_real_estate_persists_and_updates_custom_tax_rate(
         assert "tax_rate" in response.json()["error"]
 
     created = client.post(
-        "/api/real-estate",
+        projects_endpoint,
         {
             "name": "Proyecto Extranjero",
             "platform": "CrowdEstate",
@@ -217,8 +233,8 @@ def test_real_estate_persists_and_updates_custom_tax_rate(
     assert created.json()["tax_rate"] == 0
 
     project_id = created.json()["id"]
-    updated = client.put(
-        f"/api/real-estate/{project_id}",
+    updated = client.patch(
+        f"{projects_endpoint}/{project_id}",
         {
             "name": "Proyecto Extranjero Modificado",
             "platform": "CrowdEstate",
@@ -239,8 +255,8 @@ def test_real_estate_persists_and_updates_custom_tax_rate(
     assert updated.status_code == 200
     assert updated.json()["tax_rate"] == 15.5
 
-    cleared = client.put(
-        f"/api/real-estate/{project_id}",
+    cleared = client.patch(
+        f"{projects_endpoint}/{project_id}",
         {
             "name": "Proyecto Extranjero Heredado",
             "platform": "CrowdEstate",

@@ -109,6 +109,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
         errorText(body?.message) ||
           errorText(body?.error) ||
           errorText(body?.detail) ||
+          errorText(body) ||
           `HTTP error ${response.status}`,
       );
     }

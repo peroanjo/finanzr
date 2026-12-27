@@ -2,6 +2,10 @@
 
 Fase 9 en `perf/overview-query-scope` · referencia `5130e10` · [Fase 8](12-fund-history.md) · [Plan](04-roadmap.md)
 
+> Nota histórica. Los endpoints de categoría citados eran los de la rama
+> medida. Ahora los contratos financieros usan `/api/sections/<section_id>/...`.
+> Véase [ADR 0007](../adr/0007-custom-workspace-sections.md).
+
 ## Objetivo y límites
 
 Eliminar la materialización completa de instancias ORM (`Transaction`, `Account` e `Instrument`) y el `prefetch_related` por fila durante los cálculos de Resumen (`_traded_source_history`) y Cartera / análisis (`transaction_calculation_rows`). El perfilado de la fase 8 mostró que, con 2.400 movimientos, la construcción de objetos ORM representa cerca del 80 % de la CPU y prácticamente todo el pico de 24 MB de memoria.

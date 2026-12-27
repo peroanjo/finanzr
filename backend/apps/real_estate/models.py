@@ -1,10 +1,14 @@
 from typing import Any
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
+from apps.common.model_updates import placement_for_update
 from apps.common.models import TimeStampedModel, UUIDModel
+from apps.workspaces.models import WorkspaceSection
+from apps.workspaces.section_templates import SectionEngine
 
 
 class RealEstateInvestment(TimeStampedModel):
@@ -16,6 +20,13 @@ class RealEstateInvestment(TimeStampedModel):
 
     workspace = models.ForeignKey(
         "workspaces.Workspace", on_delete=models.CASCADE, related_name="real_estate_investments"
+    )
+    section = models.ForeignKey(
+        "workspaces.WorkspaceSection",
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="real_estate_investments",
     )
     provider = models.ForeignKey(
         "accounts.FinancialProvider",
@@ -50,9 +61,26 @@ class RealEstateInvestment(TimeStampedModel):
     def __str__(self) -> str:
         return self.name
 
+    def clean(self) -> None:
+        super().clean()
+        if self.section_id is None:
+            return
+        try:
+            section = WorkspaceSection.objects.using(self._state.db).get(pk=self.section_id)
+        except WorkspaceSection.DoesNotExist as exc:
+            raise ValidationError({"section": _("Section does not exist")}) from exc
+        if section.workspace_id != self.workspace_id:
+            raise ValidationError({"section": _("Section must belong to the project workspace")})
+        if section.engine != SectionEngine.CASHFLOW_PROJECTS:
+            raise ValidationError({"section": _("Projects require a cash-flow section")})
+
     def save(self, *args: Any, **kwargs: Any) -> None:
-        if not self.currency:
-            self.currency = self.workspace.base_currency
+        if (fields := kwargs.get("update_fields")) is not None:
+            fields = kwargs["update_fields"] = set(fields)
+        placement = placement_for_update(self, kwargs.get("using"), fields, "workspace", "section")
+        placement.clean()
+        if not self.currency and (fields is None or "currency" in fields):
+            self.currency = placement.workspace.base_currency
         super().save(*args, **kwargs)
 
 

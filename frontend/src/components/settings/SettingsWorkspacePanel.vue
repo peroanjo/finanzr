@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
 import WorkspaceSharingBoard from "./WorkspaceSharingBoard.vue";
-import type {
-  ShareResource,
-  ResourceShare,
-  WorkspaceShares,
+import {
+  resourceKey,
+  type ResourceShare,
+  type ShareResource,
+  type WorkspaceShares,
 } from "./workspaceSharing";
 import WorkspaceVisibilityBadge from "../WorkspaceVisibilityBadge.vue";
 import { useI18n } from "vue-i18n";
@@ -195,21 +196,27 @@ async function updateSharing(action: () => Promise<void>) {
     busy.value = false;
   }
 }
-function shareResources(items: ShareResource[], access: string) {
+function shareResources(
+  items: ShareResource[],
+  access: string,
+  targetSections?: Record<string, string | null>,
+) {
   const target = settings.value?.id;
   if (!target || !items.length) return;
   return updateSharing(async () => {
     let completed = 0;
     for (const item of items) {
-      await api(
-        "/workspaces/shares",
-        json("POST", {
-          kind: item.kind,
-          resource_id: item.id,
-          target_id: target,
-          access,
-        }),
-      );
+      const payload: Record<string, unknown> = {
+        kind: item.kind,
+        resource_id: item.id,
+        target_id: target,
+        access,
+      };
+      const targetSectionId = targetSections?.[resourceKey(item)];
+      if (targetSectionId) {
+        payload.target_section_id = targetSectionId;
+      }
+      await api("/workspaces/shares", json("POST", payload));
       clearChartCache();
       completed++;
       sharingStatus.value = t("workspace.sharedProgress", {
@@ -217,26 +224,41 @@ function shareResources(items: ShareResource[], access: string) {
         total: items.length,
       });
     }
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
   });
 }
 function changeSharePermission(share: ResourceShare, access: string) {
-  return shareResources(
-    [
-      {
-        kind: share.kind,
-        id: share.resource_id,
-        name: share.name,
-        workspace_id: "",
-      },
-    ],
-    access,
-  );
+  return updateSharing(async () => {
+    await api(`/workspaces/shares/${share.id}`, json("PATCH", { access }));
+    clearChartCache();
+    sharingStatus.value = t("workspace.permissionUpdated", {
+      name: share.name,
+    });
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+  });
+}
+function changeShareTargetSection(
+  share: ResourceShare,
+  targetSectionId: string,
+) {
+  return updateSharing(async () => {
+    await api(
+      `/workspaces/shares/${share.id}`,
+      json("PATCH", { target_section_id: targetSectionId }),
+    );
+    clearChartCache();
+    sharingStatus.value = t("workspace.targetSectionUpdated", {
+      name: share.name,
+    });
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+  });
 }
 function revokeShare(share: ResourceShare) {
   return updateSharing(async () => {
     await api(`/workspaces/shares/${share.id}`, { method: "DELETE" });
     clearChartCache();
     sharingStatus.value = t("workspace.stoppedSharing", { name: share.name });
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
   });
 }
 onMounted(() => run(async () => {}));
@@ -430,6 +452,7 @@ onMounted(() => run(async () => {}));
       @share="shareResources"
       @revoke="revokeShare"
       @permission="changeSharePermission"
+      @target-section="changeShareTargetSection"
     />
     <section
       v-if="settings && !settings.is_personal && settings.role === 'owner'"

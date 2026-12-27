@@ -87,17 +87,6 @@ class InstrumentUpdateRequestSerializer(StrictSerializer):
             raise serializers.ValidationError(exc.detail) from exc
 
 
-# Keep kind-specific names for the explicit OpenAPI mapper.  Validation of
-# identifier schemes is performed at the view boundary because the kind comes
-# from the collection route, not from the request body.
-class IsinInstrumentRequestSerializer(InstrumentRequestSerializer):
-    pass
-
-
-class CryptoInstrumentRequestSerializer(InstrumentRequestSerializer):
-    pass
-
-
 class InstrumentIdentifierResponseSerializer(serializers.Serializer[dict[str, Any]]):
     scheme = serializers.ChoiceField(choices=("isin", "yahoo", "crypto_symbol", "kraken", "other"))
     value = serializers.CharField()

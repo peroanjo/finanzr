@@ -2,6 +2,7 @@ import type {
   CryptoChartResponse,
   FundChartResponse,
   NativePosition,
+  InstrumentKind,
   StockChartResponse,
 } from "../../types/api";
 import {
@@ -10,7 +11,6 @@ import {
   type NativeInstrument,
 } from "../instruments";
 import type {
-  InvestmentKind,
   NormalizedCandlestickChartPoint,
   NormalizedLineChartPoint,
   InvestmentOverviewPosition,
@@ -38,12 +38,12 @@ function nullableNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function assetKey(kind: InvestmentKind, assetId: string): string {
+function assetKey(kind: InstrumentKind, assetId: string): string {
   return `${kind}:${assetId}`;
 }
 
 export function toInvestmentOverviewPosition(
-  position: NativePosition,
+  position: Omit<NativePosition, "kind"> & { kind: InstrumentKind },
   instrument?: NativeInstrument,
   returnPercent?: number | null,
 ): InvestmentOverviewPosition {

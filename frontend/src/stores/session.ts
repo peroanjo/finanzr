@@ -1,6 +1,7 @@
-import { defineStore } from "pinia";
+import { defineStore, getActivePinia, type Pinia } from "pinia";
+import { getCurrentInstance } from "vue";
 import { api, json, setWorkspaceContext } from "../api/client";
-import type { UserSession } from "../types/api";
+import type { UserSession, Workspace, WorkspaceSection } from "../types/api";
 import { applyLocale, applyReportingCurrency } from "../i18n";
 
 function applyWorkspaceCurrency(user: UserSession) {
@@ -16,6 +17,28 @@ export const useSessionStore = defineStore("session", {
     loading: true,
     switchingWorkspace: false,
   }),
+  getters: {
+    activeWorkspace(state): Workspace | null {
+      return (
+        state.user?.workspaces.find(
+          (item) => item.id === state.user?.active_workspace_id,
+        ) ??
+        state.user?.workspaces[0] ??
+        null
+      );
+    },
+    activeRole(): Workspace["role"] | null {
+      return this.activeWorkspace?.role ?? null;
+    },
+    isActiveOwner(): boolean {
+      return this.activeRole === "owner" && this.user?.role !== "demo";
+    },
+    activeSections(state): WorkspaceSection[] {
+      return [...(state.user?.sections ?? [])]
+        .filter((section) => !section.archived_at)
+        .sort((a, b) => a.sort_order - b.sort_order);
+    },
+  },
   actions: {
     applySession(user: UserSession) {
       this.user = user;
@@ -99,6 +122,52 @@ export const useSessionStore = defineStore("session", {
       window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
       return this.user;
     },
+    async updateOverviewPreferences(
+      overview_section_ids: string[] | null,
+      overview_include_manual_assets?: boolean,
+    ) {
+      const payload: Record<string, unknown> = { overview_section_ids };
+      if (overview_include_manual_assets !== undefined) {
+        payload.overview_include_manual_assets = overview_include_manual_assets;
+      }
+      this.applySession(
+        await api<UserSession>("/auth/preferences", json("PATCH", payload)),
+      );
+      window.dispatchEvent(
+        new CustomEvent("finanzr:overview-preferences-updated"),
+      );
+      return this.user;
+    },
+    async updatePortfolioPreferences(
+      portfolio_section_ids: string[] | null,
+      portfolio_include_manual_assets?: boolean,
+    ) {
+      const payload: Record<string, unknown> = { portfolio_section_ids };
+      if (portfolio_include_manual_assets !== undefined) {
+        payload.portfolio_include_manual_assets =
+          portfolio_include_manual_assets;
+      }
+      this.applySession(
+        await api<UserSession>("/auth/preferences", json("PATCH", payload)),
+      );
+      window.dispatchEvent(
+        new CustomEvent("finanzr:portfolio-preferences-updated"),
+      );
+      return this.user;
+    },
+    async applyStarterKit(starter_kit: string) {
+      const created = await api<WorkspaceSection[]>(
+        "/sections/apply-starter-kit",
+        json("POST", { starter_kit }),
+      );
+      await this.restore();
+      window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+      return created;
+    },
+    async reloadSections() {
+      await this.restore();
+      return this.activeSections;
+    },
     async changePassword(
       current_password: string,
       password: string,
@@ -115,3 +184,15 @@ export const useSessionStore = defineStore("session", {
     },
   },
 });
+
+export function useOptionalSessionStore() {
+  const instance = getCurrentInstance();
+  const appPinia = instance?.appContext.config.globalProperties.$pinia as
+    Pinia | undefined;
+  if (appPinia) return useSessionStore(appPinia);
+  if (!instance) {
+    const active = getActivePinia();
+    return active ? useSessionStore(active) : null;
+  }
+  return null;
+}

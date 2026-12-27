@@ -87,14 +87,6 @@ class FundChartPointSerializer(serializers.Serializer[dict[str, Any]]):
     close = serializers.DecimalField(max_digits=24, decimal_places=6, coerce_to_string=False)
 
 
-class MarketChartPointSerializer(serializers.Serializer[dict[str, Any]]):
-    date = serializers.DateField()
-    open = serializers.DecimalField(max_digits=24, decimal_places=6, coerce_to_string=False)
-    high = serializers.DecimalField(max_digits=24, decimal_places=6, coerce_to_string=False)
-    low = serializers.DecimalField(max_digits=24, decimal_places=6, coerce_to_string=False)
-    close = serializers.DecimalField(max_digits=24, decimal_places=6, coerce_to_string=False)
-
-
 class FundChartResponseSerializer(serializers.Serializer[dict[str, Any]]):
     instrument_id = serializers.UUIDField()
     ticker = serializers.CharField()
@@ -102,15 +94,6 @@ class FundChartResponseSerializer(serializers.Serializer[dict[str, Any]]):
     base_currency = serializers.CharField()
     range = serializers.CharField()
     data = FundChartPointSerializer(many=True)  # type: ignore[assignment]
-
-
-class MarketChartResponseSerializer(serializers.Serializer[dict[str, Any]]):
-    instrument_id = serializers.UUIDField()
-    ticker = serializers.CharField()
-    currency = serializers.CharField()
-    base_currency = serializers.CharField()
-    range = serializers.CharField()
-    data = MarketChartPointSerializer(many=True)  # type: ignore[assignment]
 
 
 class FxRateResponseSerializer(serializers.Serializer[dict[str, Any]]):
@@ -124,6 +107,8 @@ class FxRateResponseSerializer(serializers.Serializer[dict[str, Any]]):
 
 class FxExposureSourceSerializer(serializers.Serializer[dict[str, Any]]):
     source = serializers.CharField()  # type: ignore[assignment]
+    section_id = serializers.UUIDField(required=False)
+    section_name = serializers.CharField(required=False)
     value = serializers.FloatField()
     count = serializers.IntegerField()
 

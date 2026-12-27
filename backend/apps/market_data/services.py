@@ -35,7 +35,11 @@ class SharedCatalogConflict(CatalogWriteError):
 
 def _instrument_metadata(item: Instrument, values: dict[str, Any]) -> None:
     metadata = dict(item.metadata or {})
-    for field, legacy_field in (("asset_class", "tipo"), ("subtype", "subtipo")):
+    for field, legacy_field in (
+        ("asset_class", "tipo"),
+        ("subtype", "subtipo"),
+        ("provider", "gestora"),
+    ):
         if field not in values:
             continue
         value = values[field]

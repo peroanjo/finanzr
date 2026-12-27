@@ -143,6 +143,14 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "API multiusuario de Finanzr",
     "VERSION": __version__,
     "SERVE_INCLUDE_SCHEMA": False,
+    "ENUM_NAME_OVERRIDES": {
+        "InstrumentKindEnum": "apps.api.schemas.sections.INSTRUMENT_KINDS",
+        "StarterKitEnum": "apps.api.schemas.sections.STARTER_KIT_KEYS",
+        "SectionPreferenceScopeEnum": "apps.api.schemas.sections.PREFERENCE_SCOPES",
+        "AccountTrackingModeEnum": "apps.api.schemas.auth.ACCOUNT_TRACKING_MODES",
+        "CashflowEntryTypeEnum": "apps.api.schemas.export.CASHFLOW_ENTRY_TYPES",
+        "CashflowMovementTypeEnum": "apps.api.schemas.real_estate.REAL_ESTATE_MOVEMENT_FLOW_TYPES",
+    },
 }
 
 LOG_LEVEL = env("DJANGO_LOG_LEVEL", "INFO")

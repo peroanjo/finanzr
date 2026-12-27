@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { api, isWorkspaceContextChangedError } from "../../api/client";
+import { useRequestGuard } from "../../composables/useRequestGuard";
 import type { SupportedLocale } from "../../i18n";
+import type { SectionTemplatesResponse, StarterKitItem } from "../../types/api";
 
 const props = defineProps<{
   mode: "installation" | "crowdfunding";
@@ -11,22 +14,37 @@ const props = defineProps<{
   installationBusy?: boolean;
   installationError?: string;
   installationSuccess?: string;
-  defaultCrowdfundingTaxRate?: number;
-  crowdfundingBusy?: boolean;
-  crowdfundingError?: string;
-  crowdfundingSuccess?: string;
+  defaultStarterKit?: string;
+  starterKits?: ReadonlyArray<StarterKitItem>;
+  starterKitBusy?: boolean;
+  starterKitError?: string;
+  starterKitSuccess?: string;
 }>();
 
 const emit = defineEmits<{
   saveInstallationLanguage: [language: SupportedLocale];
-  saveCrowdfundingTax: [rate: number];
+  saveStarterKit: [starterKit: string];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+const starterKitsGuard = useRequestGuard();
 const installationLanguage = ref<SupportedLocale>(
   props.installationLanguage ?? "es-ES",
 );
-const crowdfundingTaxRate = ref(props.defaultCrowdfundingTaxRate ?? 19);
+const starterKit = ref(props.defaultStarterKit ?? "classic");
+const loadedStarterKits = ref<StarterKitItem[]>([]);
+
+const effectiveStarterKits = computed<ReadonlyArray<StarterKitItem>>(() =>
+  props.starterKits && props.starterKits.length > 0
+    ? props.starterKits
+    : loadedStarterKits.value,
+);
+
+const selectedStarterKitItem = computed(
+  () =>
+    effectiveStarterKits.value.find((item) => item.key === starterKit.value) ??
+    null,
+);
 
 watch(
   () => props.installationLanguage,
@@ -35,18 +53,43 @@ watch(
   },
 );
 watch(
-  () => props.defaultCrowdfundingTaxRate,
-  (rate) => {
-    if (rate !== undefined && rate !== null) crowdfundingTaxRate.value = rate;
+  () => props.defaultStarterKit,
+  (kit) => {
+    if (kit) starterKit.value = kit;
   },
 );
+
+async function loadStarterKits() {
+  if (
+    props.mode !== "crowdfunding" ||
+    (props.starterKits && props.starterKits.length > 0)
+  ) {
+    return;
+  }
+  const isCurrent = starterKitsGuard.start();
+  try {
+    const catalog = await api<SectionTemplatesResponse>("/section-templates");
+    if (!isCurrent()) return;
+    loadedStarterKits.value = catalog.starter_kits ?? [];
+  } catch (reason) {
+    if (!isCurrent() || isWorkspaceContextChangedError(reason)) return;
+  }
+}
+
+watch(locale, () => {
+  void loadStarterKits();
+});
+
+onMounted(() => {
+  void loadStarterKits();
+});
 
 function saveInstallationLanguage() {
   emit("saveInstallationLanguage", installationLanguage.value);
 }
 
-function saveCrowdfundingTax() {
-  emit("saveCrowdfundingTax", Number(crowdfundingTaxRate.value));
+function saveStarterKit() {
+  emit("saveStarterKit", starterKit.value);
 }
 </script>
 
@@ -105,73 +148,83 @@ function saveCrowdfundingTax() {
   <article v-else-if="props.mode === 'crowdfunding'" class="interface-document">
     <header class="interface-document-header">
       <div>
-        <p>{{ t("settings.crowdfunding") }}</p>
-        <h3>{{ t("settings.crowdfundingTaxTitle") }}</h3>
-        <span>{{ t("settings.crowdfundingTaxIntro") }}</span>
+        <p>{{ t("settings.installationSection") }}</p>
+        <h3>{{ t("settings.installationDefaultsTitle") }}</h3>
+        <span>{{ t("settings.installationDefaultsIntro") }}</span>
       </div>
       <div class="effective-language" aria-live="polite">
         <p>
-          <small>{{ t("settings.defaultRateBadge") }}</small
-          ><strong>{{ crowdfundingTaxRate }} %</strong>
+          <small>{{ t("settings.starterKitBadge") }}</small
+          ><strong>{{ selectedStarterKitItem?.name ?? starterKit }}</strong>
         </p>
       </div>
     </header>
 
     <form
       class="language-preference-panel"
-      :aria-label="t('settings.crowdfundingTaxTitle')"
-      @submit.prevent="saveCrowdfundingTax"
+      :aria-label="t('settings.starterKitTitle')"
+      @submit.prevent="saveStarterKit"
     >
       <header>
+        <div>
+          <h4>{{ t("settings.starterKitTitle") }}</h4>
+        </div>
         <span>{{ t("settings.installationPreference") }}</span>
       </header>
       <p class="document-description">
-        {{ t("settings.crowdfundingTaxHelp") }}
+        {{ t("settings.starterKitHelp") }}
       </p>
       <div class="withholding-form-row">
-        <label class="tax-rate-field">
-          <span>{{ t("settings.defaultCrowdfundingTaxRate") }}</span>
-          <div class="tax-rate-input-wrap">
-            <input
-              v-model.number="crowdfundingTaxRate"
-              type="number"
-              min="0"
-              max="100"
-              step="0.1"
-              :disabled="!props.canAdminister || props.crowdfundingBusy"
-              required
-            />
-            <strong>%</strong>
-          </div>
+        <label class="starter-kit-field">
+          <span>{{ t("settings.starterKitLabel") }}</span>
+          <select
+            v-model="starterKit"
+            :disabled="!props.canAdminister || props.starterKitBusy"
+          >
+            <option
+              v-for="kit in effectiveStarterKits"
+              :key="kit.key"
+              :value="kit.key"
+            >
+              {{ kit.name }}
+            </option>
+            <option v-if="!effectiveStarterKits.length" :value="starterKit">
+              {{ starterKit }}
+            </option>
+          </select>
         </label>
         <button
           v-if="props.canAdminister"
           type="submit"
-          :disabled="props.crowdfundingBusy"
+          class="starter-kit-save"
+          :disabled="props.starterKitBusy"
         >
           {{
-            props.crowdfundingBusy
+            props.starterKitBusy
               ? t("common.saving")
-              : t("settings.saveCrowdfundingTax")
+              : t("settings.saveStarterKit")
           }}
         </button>
       </div>
+      <p v-if="selectedStarterKitItem" class="starter-kit-description">
+        {{ selectedStarterKitItem.description }}
+      </p>
       <p v-if="!props.canAdminister" class="language-feedback muted">
-        {{ t("settings.adminsOnlyWithholdingNotice") }}
+        {{ t("settings.adminsOnlyStarterKitNotice") }}
       </p>
       <p
-        v-if="props.crowdfundingError"
+        v-if="props.starterKitError"
         class="language-feedback error"
         role="alert"
       >
-        {{ props.crowdfundingError }}
+        {{ props.starterKitError }}
       </p>
       <p
-        v-else-if="props.crowdfundingSuccess"
+        v-else-if="props.starterKitSuccess"
         class="language-feedback success"
         role="status"
       >
-        {{ props.crowdfundingSuccess }}
+        {{ props.starterKitSuccess }}
       </p>
     </form>
   </article>
@@ -260,34 +313,22 @@ function saveCrowdfundingTax() {
   font-size: 13px;
   font-weight: 700;
 }
-.tax-rate-input-wrap {
+.starter-kit-field select {
   height: 44px;
+  min-width: 240px;
   padding: 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
   border: 1px solid var(--fz-line);
   border-radius: 12px;
   background: var(--fz-surface-soft);
-  transition: border-color 0.15s ease;
-}
-.tax-rate-input-wrap:focus-within {
-  border-color: var(--fz-accent);
-}
-.tax-rate-input-wrap input {
-  width: 80px;
-  border: 0;
-  outline: 0;
-  background: transparent;
   color: var(--fz-ink);
   font: inherit;
-  font-size: 14px;
-  font-weight: 750;
-  text-align: right;
+  font-size: 13.5px;
+  font-weight: 650;
 }
-.tax-rate-input-wrap strong {
+.starter-kit-description {
+  margin: 10px 0 0;
   color: var(--fz-muted);
-  font-size: 12px;
+  font-size: 12.5px;
 }
 .withholding-form-row button {
   height: 44px;

@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from finanzr.importers import ImportContext, ImporterError, importers
+from tests.section_helpers import section_for, section_url
 
 VALID_FUND_ROW = (
     "<tr><td>2026-01-02</td><td>2026-01-04</td><td>op-1</td><td>Mercado</td>"
@@ -186,7 +187,8 @@ def test_financial_validation_error_uses_user_language() -> None:
     client = APIClient()
     client.force_login(user)
 
-    response = client.get("/api/investment-performance/fund?start=2026-01-01")
+    section = section_for(user.memberships.get().workspace, "funds")
+    response = client.get(section_url(section, "performance?start=2026-01-01"))
 
     assert response.status_code == 400
     assert response.json()["error"] == "You must provide both a start and an end date"
@@ -198,7 +200,14 @@ def test_import_validation_error_uses_user_language() -> None:
     client = APIClient()
     client.force_login(user)
 
-    response = client.post("/api/fund-orders/upload", {})
+    account = Account.objects.create(
+        workspace=user.memberships.get().workspace,
+        name="Synthetic account",
+        kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
+    )
+    section = section_for(account.workspace, "funds")
+    response = client.post(section_url(section, f"imports/{account.pk}"), {})
 
     assert response.status_code == 400
     assert response.json()["error"] == "A file and an account are required"
@@ -213,6 +222,7 @@ def test_non_inversis_csv_encoding_error_keeps_existing_message_without_batch() 
         workspace=user.memberships.get().workspace,
         name="Synthetic crypto",
         kind=Account.Kind.CRYPTO,
+        importer_slug="kraken_spot",
         external_id="legacy:crypto:1",
     )
     content = (
@@ -220,10 +230,10 @@ def test_non_inversis_csv_encoding_error_keeps_existing_message_without_batch() 
         "bad-Á,BTC/EUR,2026-01-01 10:00:00,buy,100,100,1,1\n"
     ).encode("cp1252")
 
+    section = section_for(account.workspace, "crypto")
     response = client.post(
-        "/api/crypto-orders/upload-kraken-pro",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile("trades.csv", content, content_type="text/csv"),
         },
     )
@@ -252,8 +262,16 @@ def test_api_validation_errors_use_spanish_catalog_by_default() -> None:
     client = APIClient()
     client.force_login(user)
 
-    financial = client.get("/api/investment-performance/fund?start=2026-01-01")
-    imported = client.post("/api/fund-orders/upload", {})
+    section = section_for(user.memberships.get().workspace, "funds")
+    financial = client.get(section_url(section, "performance?start=2026-01-01"))
+    account = Account.objects.create(
+        workspace=user.memberships.get().workspace,
+        name="Synthetic account",
+        kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
+    )
+    section_for(account.workspace, "funds")
+    imported = client.post(section_url(section, f"imports/{account.pk}"), {})
     privacy = client.delete("/api/account", {"password": "wrong"}, format="json")
 
     assert financial.json()["error"] == "Debes indicar fecha inicial y final"
@@ -310,6 +328,7 @@ def test_importer_partial_issue_is_stored_in_user_language() -> None:
         workspace=user.memberships.get().workspace,
         name="Funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
     content = SimpleUploadedFile(
@@ -319,9 +338,10 @@ def test_importer_partial_issue_is_stored_in_user_language() -> None:
     )
 
     assert account.external_id is not None
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
-        {"account_id": str(account.id), "file": content},
+        section_url(section, f"imports/{account.pk}"),
+        {"file": content},
     )
 
     assert response.status_code == 200
@@ -339,6 +359,7 @@ def test_inversis_html_upload_decodes_windows_1252_before_parsing() -> None:
         workspace=user.memberships.get().workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
     html = """
@@ -349,10 +370,10 @@ def test_inversis_html_upload_decodes_windows_1252_before_parsing() -> None:
     </tr></table>
     """
 
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile("inversis.xls", html.encode("cp1252")),
         },
     )
@@ -383,9 +404,11 @@ def test_inversis_html_imports_funds_alongside_custody_fee() -> None:
     )
     source = "<table>" + VALID_FUND_ROW + fee_row + "</table>"
 
+    section = section_for(account.workspace, "funds")
+
     def upload() -> Response:
         return client.post(
-            f"/api/account-imports/funds/{account.id}",
+            section_url(section, f"imports/{account.pk}"),
             {"file": SimpleUploadedFile("custody.xls", source.encode("cp1252"))},
         )
 
@@ -413,6 +436,7 @@ def test_inversis_html_selects_sibling_data_table_and_round_trips_entities() -> 
         workspace=user.memberships.get().workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
     source = (
@@ -423,10 +447,10 @@ def test_inversis_html_selects_sibling_data_table_and_round_trips_entities() -> 
         + "</table>"
     )
 
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile("sibling.html", source.encode("utf-8")),
         },
     )
@@ -448,14 +472,15 @@ def test_inversis_html_preserves_empty_cell_positions() -> None:
         workspace=user.memberships.get().workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
     source = "<table>" + VALID_FUND_ROW.replace("<td>Mercado</td>", "<td></td>") + "</table>"
 
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile("empty-market.html", source.encode("utf-8")),
         },
     )
@@ -476,6 +501,7 @@ def test_inversis_html_accepts_balanced_table_sections() -> None:
         workspace=user.memberships.get().workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
     header = (
@@ -485,10 +511,10 @@ def test_inversis_html_accepts_balanced_table_sections() -> None:
     )
     source = "<table><thead>" + header + "</thead><tbody>" + VALID_FUND_ROW + "</tbody></table>"
 
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile("sections.html", source.encode("utf-8")),
         },
     )
@@ -603,12 +629,13 @@ def test_invalid_inversis_html_is_rejected_without_creating_batch(
         workspace=user.memberships.get().workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile(
                 filename,
                 source.encode("utf-8"),
@@ -637,6 +664,7 @@ def test_invalid_inversis_html_is_not_hidden_by_duplicate_batch() -> None:
         workspace=workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
     raw = b"<table><tr><td>open only"
@@ -651,10 +679,10 @@ def test_invalid_inversis_html_is_not_hidden_by_duplicate_batch() -> None:
         source_rows=1,
     )
 
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile("malformed.xls", raw, content_type="text/html"),
         },
         HTTP_X_FORWARDED_FOR="duplicate-bypass-test",
@@ -676,13 +704,14 @@ def test_invalid_inversis_workbook_is_rejected_without_creating_batch() -> None:
         workspace=user.memberships.get().workspace,
         name="Synthetic funds",
         kind=Account.Kind.FUNDS,
+        importer_slug="fund_broker",
         external_id="legacy:funds:1",
     )
 
+    section = section_for(account.workspace, "funds")
     response = client.post(
-        "/api/fund-orders/upload",
+        section_url(section, f"imports/{account.pk}"),
         {
-            "account_id": str(account.id),
             "file": SimpleUploadedFile(
                 "binary.xls",
                 b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",

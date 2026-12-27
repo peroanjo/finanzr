@@ -1,17 +1,21 @@
 import type { CryptoOrder, StockOrder, StockSplit } from "../types/api";
 
+export interface ChartSplitAdjustment {
+  id: string;
+  ratio: number;
+  effective_date: string;
+}
+
 export interface ChartAdjustment {
   id: string;
-  label: string;
+  kind?: "stock_splits";
+  splits?: ChartSplitAdjustment[];
+  label?: string;
 }
 
 export type ChartOperation = (CryptoOrder | StockOrder) & {
   chartAdjustment?: ChartAdjustment;
 };
-
-function splitLabel(split: StockSplit) {
-  return `${split.ratio}:1 · ${split.effective_date}`;
-}
 
 /** Apply workspace-canonical stock splits to chart-only operation copies. */
 export function applyStockSplitChartOperations(
@@ -34,6 +38,7 @@ export function applyStockSplitChartOperations(
       operation = {
         ...operation,
         quantity: operation.quantity * split.ratio,
+        quantity_exact: undefined,
         unit_price: operation.unit_price / split.ratio,
       };
     }
@@ -41,7 +46,12 @@ export function applyStockSplitChartOperations(
       ...operation,
       chartAdjustment: {
         id: `stock-splits:${appliedSplits.map((split) => split.id).join(",")}`,
-        label: `Stock splits · ${appliedSplits.map(splitLabel).join(" · ")}`,
+        kind: "stock_splits",
+        splits: appliedSplits.map((split) => ({
+          id: split.id,
+          ratio: split.ratio,
+          effective_date: split.effective_date,
+        })),
       },
     };
   });

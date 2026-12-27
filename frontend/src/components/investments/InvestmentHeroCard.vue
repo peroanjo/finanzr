@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { splitCurrencyParts } from "../overview/overviewPalette";
-import { reportingCurrency } from "../../i18n";
+import type { TradedSectionConfig } from "../../types/api";
 
 export type HeroPerformanceMode = "value" | "return";
 
@@ -12,15 +12,18 @@ export interface HeroRangeOption<Range extends string> {
 }
 
 const props = defineProps<{
-  variant: "funds" | "stocks" | "crypto";
+  variant: TradedSectionConfig["terminology_preset"];
+  currency: string;
+  canRefresh: boolean;
+  coverageNotice: string;
   accountLabel: string;
   openPositionsCount: number;
-  totalValue: number;
-  totalInvested: number;
-  unrealizedPnl: number;
-  openReturn: number;
-  realizedPnl: number;
-  totalPnl: number;
+  totalValue: number | null;
+  totalInvested: number | null;
+  unrealizedPnl: number | null;
+  openReturn: number | null;
+  realizedPnl: number | null;
+  totalPnl: number | null;
   periodPnl: number;
   periodPnlPercent: number;
   periodLabel: string;
@@ -49,27 +52,26 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 
 const totalParts = computed(() =>
-  splitCurrencyParts(props.totalValue, locale.value, reportingCurrency.value),
+  props.totalValue == null
+    ? null
+    : splitCurrencyParts(props.totalValue, locale.value, props.currency),
 );
 
-const totalReturnPercent = computed(() =>
-  props.totalInvested > 0 ? props.totalPnl / props.totalInvested : 0,
+const quoteLabel = computed(() =>
+  props.latestUpdate
+    ? t("shared.investmentNext.hero.updatedAt", { date: props.latestUpdate })
+    : t("tradedSection.labels.noQuote"),
 );
 
-const retryKey = computed(
-  () =>
-    ({
-      funds: "funds.actions.retry",
-      stocks: "stocks.retry",
-      crypto: "crypto.actions.retry",
-    })[props.variant],
-);
-
-function signClass(value: number) {
-  return { positive: value > 0, negative: value < 0 };
+function signClass(value: number | null) {
+  return {
+    positive: value != null && value > 0,
+    negative: value != null && value < 0,
+  };
 }
 
-function formattedDelta(value: number) {
+function formattedDelta(value: number | null) {
+  if (value == null) return "—";
   return value === 0 ? props.formatMoney(0) : props.formatSignedMoney(value);
 }
 </script>
@@ -77,10 +79,6 @@ function formattedDelta(value: number) {
 <template>
   <article
     class="inv-hero fund-performance-panel"
-    :class="{
-      'stock-performance-panel': variant === 'stocks',
-      'crypto-performance-panel': variant === 'crypto',
-    }"
     :data-variant="variant"
     :aria-labelledby="`inv-hero-title-${variant}`"
   >
@@ -88,7 +86,7 @@ function formattedDelta(value: number) {
       <div class="inv-hero-statement">
         <div class="inv-hero-eyebrow">
           <h2 :id="`inv-hero-title-${variant}`">
-            {{ t(`${variant}.kpis.portfolioValue`) }}
+            {{ t("tradedSection.labels.value") }}
           </h2>
           <span class="inv-pill">
             {{
@@ -98,7 +96,10 @@ function formattedDelta(value: number) {
             }}
           </span>
           <button
+            v-if="canRefresh"
             class="inv-refresh-btn fund-action-button"
+            :aria-label="t('tradedSection.action.fetch')"
+            :aria-description="quoteLabel"
             type="button"
             :disabled="refreshingPrices"
             @click="emit('refresh')"
@@ -107,19 +108,18 @@ function formattedDelta(value: number) {
             <span>
               {{
                 refreshingPrices
-                  ? t(`${variant}.kpis.updating`)
-                  : t("shared.investmentNext.hero.updatedAt", {
-                      date: latestUpdate,
-                    })
+                  ? t("tradedSection.action.fetching")
+                  : quoteLabel
               }}
             </span>
           </button>
-          <span v-if="priceMessage" class="inv-price-toast">
+          <span v-else class="inv-latest-quote">{{ quoteLabel }}</span>
+          <span v-if="priceMessage" class="inv-price-toast" role="status">
             {{ priceMessage }}
           </span>
         </div>
 
-        <p class="inv-total">
+        <p v-if="totalParts" class="inv-total">
           <span v-if="totalParts.prefix">{{ totalParts.prefix }}</span
           ><span>{{ totalParts.integer }}</span
           ><span v-if="totalParts.decimal" class="inv-total-frac">{{
@@ -128,6 +128,11 @@ function formattedDelta(value: number) {
           ><span v-if="totalParts.suffix" class="inv-total-frac">{{
             totalParts.suffix
           }}</span>
+        </p>
+
+        <p v-else class="inv-total">—</p>
+        <p v-if="coverageNotice" class="inv-coverage" role="status">
+          {{ coverageNotice }}
         </p>
 
         <div class="inv-period-line">
@@ -150,7 +155,7 @@ function formattedDelta(value: number) {
         <div
           class="inv-segmented fund-mode-control"
           role="group"
-          :aria-label="t(`${variant}.performance.chartModeAria`)"
+          :aria-label="t('tradedSection.performance.chartModeAria')"
         >
           <button
             type="button"
@@ -158,7 +163,7 @@ function formattedDelta(value: number) {
             :aria-pressed="mode === 'value'"
             @click="emit('update:mode', 'value')"
           >
-            {{ t("shared.investmentNext.hero.valueVsCost") }}
+            {{ t("tradedSection.performance.portfolioValue") }}
           </button>
           <button
             type="button"
@@ -166,14 +171,14 @@ function formattedDelta(value: number) {
             :aria-pressed="mode === 'return'"
             @click="emit('update:mode', 'return')"
           >
-            {{ t("shared.investmentNext.hero.returnMode") }}
+            {{ t("tradedSection.performance.returnPercent") }}
           </button>
         </div>
 
         <div
           class="inv-segmented fund-range-control"
           role="group"
-          :aria-label="t(`${variant}.performance.rangeAria`)"
+          :aria-label="t('tradedSection.performance.rangeAria')"
         >
           <button
             v-for="item in ranges"
@@ -193,6 +198,8 @@ function formattedDelta(value: number) {
 
     <div
       class="inv-chart-stage"
+      role="region"
+      :aria-label="t('tradedSection.performance.title')"
       :class="{ 'is-refreshing': performanceLoading && hasHistory }"
       :aria-busy="performanceLoading ? 'true' : undefined"
     >
@@ -200,17 +207,17 @@ function formattedDelta(value: number) {
         v-if="performanceLoading && !hasHistory"
         class="inv-chart-skeleton fund-chart-state"
       >
-        {{ t(`${variant}.performance.calculating`) }}
+        {{ t("tradedSection.performance.calculating") }}
       </div>
       <div
         v-else-if="performanceError && !hasHistory"
         class="inv-chart-state fund-chart-state error-state"
         role="alert"
       >
-        <strong>{{ t(`${variant}.performance.unavailable`) }}</strong>
+        <strong>{{ t("tradedSection.performance.unavailable") }}</strong>
         <p>{{ performanceError }}</p>
         <button type="button" @click="emit('retry')">
-          {{ t(retryKey) }}
+          {{ t("tradedSection.action.retry") }}
         </button>
       </div>
       <div v-else-if="hasHistory" class="inv-chart-live">
@@ -221,67 +228,70 @@ function formattedDelta(value: number) {
           role="status"
           aria-live="polite"
         >
-          {{ t(`${variant}.performance.calculating`) }}
+          {{ t("tradedSection.performance.calculating") }}
         </span>
       </div>
       <div v-else class="inv-chart-state fund-chart-state">
-        <strong>{{ t(`${variant}.performance.insufficientHistory`) }}</strong>
-        <p>{{ t(`${variant}.performance.insufficientHistoryHint`) }}</p>
+        <strong>{{
+          t("tradedSection.performance.insufficientHistory")
+        }}</strong>
+        <p>{{ t("tradedSection.performance.insufficientHistoryHint") }}</p>
       </div>
     </div>
 
     <dl class="inv-metrics-rail performance-metrics">
       <div class="inv-metric-cell">
-        <dt>{{ t(`${variant}.performance.contributedCapital`) }}</dt>
-        <dd class="inv-metric-value">{{ formatMoney(totalInvested) }}</dd>
+        <dt>{{ t("tradedSection.performance.contributedCapital") }}</dt>
+        <dd class="inv-metric-value">
+          {{ totalInvested == null ? "—" : formatMoney(totalInvested) }}
+        </dd>
         <dd class="inv-metric-sub">{{ accountLabel }}</dd>
       </div>
 
       <div class="inv-metric-cell">
-        <dt>{{ t(`${variant}.kpis.unrealizedPnl`) }}</dt>
+        <dt>{{ t("tradedSection.labels.unrealizedPnl") }}</dt>
         <dd class="inv-metric-value" :class="signClass(unrealizedPnl)">
           {{ formattedDelta(unrealizedPnl) }}
         </dd>
         <dd class="inv-metric-sub">
-          <template v-if="variant === 'crypto'">
-            {{ formatPercentage(openReturn) }} {{ t("crypto.kpis.versusCost") }}
-          </template>
-          <template v-else>
-            {{
-              t(`${variant}.kpis.versusCost`, {
-                return: formatPercentage(openReturn),
-              })
-            }}
-          </template>
+          {{
+            openReturn == null
+              ? "—"
+              : t("tradedSection.labels.versusCost", {
+                  return: formatPercentage(openReturn),
+                })
+          }}
         </dd>
       </div>
 
       <div class="inv-metric-cell">
-        <dt>{{ t(`${variant}.kpis.realizedPnl`) }}</dt>
+        <dt>{{ t("tradedSection.labels.realizedPnl") }}</dt>
         <dd class="inv-metric-value" :class="signClass(realizedPnl)">
           {{ formattedDelta(realizedPnl) }}
         </dd>
         <dd class="inv-metric-sub">
-          {{ t(`${variant}.kpis.recordedSales`) }}
+          {{ t("tradedSection.labels.recordedSales") }}
         </dd>
       </div>
 
       <div class="inv-metric-cell">
-        <dt>{{ t(`${variant}.kpis.totalPnl`) }}</dt>
+        <dt>{{ t("tradedSection.labels.totalPnl") }}</dt>
         <dd class="inv-metric-value" :class="signClass(totalPnl)">
           {{ formattedDelta(totalPnl) }}
         </dd>
         <dd class="inv-metric-sub">
-          {{
-            variant === "crypto"
-              ? t("crypto.kpis.realizedPlusOpen")
-              : t(`${variant}.kpis.realizedAndOpen`)
-          }}
-          <template v-if="totalInvested > 0">
-            · {{ formatPercentage(totalReturnPercent) }}
-          </template>
+          {{ t("tradedSection.labels.realizedAndOpen") }}
         </dd>
       </div>
     </dl>
   </article>
 </template>
+
+<style scoped>
+.inv-coverage,
+.inv-latest-quote {
+  margin: 0;
+  color: var(--fz-muted);
+  font-size: 12px;
+}
+</style>

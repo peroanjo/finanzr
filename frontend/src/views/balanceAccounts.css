@@ -748,3 +748,10 @@ button:disabled {
 .dialog-fields small {
   color: var(--fz-muted);
 }
+
+.ba-history-row:disabled,
+.ba-detail-history button:disabled {
+  opacity: 1;
+  cursor: default;
+  background: transparent;
+}

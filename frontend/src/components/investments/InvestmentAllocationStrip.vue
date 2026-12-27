@@ -32,7 +32,7 @@ const emit = defineEmits<{
     role="group"
     :aria-label="`${title} · ${accountLabel}`"
   >
-    <div class="fund-position-allocation-header">
+    <div v-if="$slots.controls" class="fund-position-allocation-header">
       <div class="alloc-title-group">
         <strong>{{ title }}</strong>
         <span class="alloc-sep" aria-hidden="true">·</span>
@@ -40,9 +40,6 @@ const emit = defineEmits<{
       </div>
       <div class="alloc-right-group">
         <slot name="controls" />
-        <strong v-if="items.length" class="fund-position-allocation-total">{{
-          formatValue(total)
-        }}</strong>
       </div>
     </div>
 
@@ -82,20 +79,6 @@ const emit = defineEmits<{
           </span>
         </span>
       </div>
-
-      <ul class="alloc-legend">
-        <li
-          v-for="item in items"
-          :key="item.key"
-          :class="{ 'is-dimmed': hoveredKey && hoveredKey !== item.key }"
-          @mouseenter="emit('hover', item.key)"
-          @mouseleave="emit('hover', null)"
-        >
-          <i :style="{ background: item.color }" aria-hidden="true" />
-          <span class="alloc-legend-name">{{ item.label }}</span>
-          <span class="alloc-legend-share">{{ formatShare(item.share) }}</span>
-        </li>
-      </ul>
     </template>
     <p v-else class="fund-position-allocation-empty">{{ emptyLabel }}</p>
   </div>
@@ -104,8 +87,6 @@ const emit = defineEmits<{
 <style scoped>
 .investment-allocation-strip {
   margin-bottom: 18px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--fz-line);
 }
 
 .fund-position-allocation-header {
@@ -114,6 +95,7 @@ const emit = defineEmits<{
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin-bottom: 10px;
 }
 
 .alloc-title-group {
@@ -125,8 +107,8 @@ const emit = defineEmits<{
 
 .alloc-title-group strong {
   font-size: 12px;
-  font-weight: 650;
-  color: var(--fz-ink);
+  font-weight: 620;
+  color: var(--fz-muted);
 }
 
 .alloc-title-group span {
@@ -143,19 +125,10 @@ const emit = defineEmits<{
   gap: 12px;
 }
 
-.fund-position-allocation-total {
-  flex: 0 0 auto;
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--fz-ink);
-  font-variant-numeric: tabular-nums;
-}
-
 .fund-position-allocation-bar {
   height: 8px;
   display: flex;
-  gap: 2px;
-  margin-top: 10px;
+  gap: 3px;
   overflow: visible;
   border-radius: 999px;
 }
@@ -163,15 +136,16 @@ const emit = defineEmits<{
 .fund-position-allocation-segment {
   position: relative;
   height: 100%;
+  min-width: 4px;
   display: block;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   border-radius: 3px;
-  cursor: default;
-  transition: opacity 0.14s ease;
+  cursor: pointer;
+  transition: opacity 0.16s ease;
 }
 
 .fund-position-allocation-segment.is-dimmed {
-  opacity: 0.35;
+  opacity: 0.28;
 }
 
 .fund-position-allocation-segment:first-child {
@@ -193,7 +167,7 @@ const emit = defineEmits<{
 
 .fund-position-allocation-tooltip {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 9px);
   left: 50%;
   width: max-content;
   max-width: min(260px, calc(100vw - 32px));
@@ -229,7 +203,7 @@ const emit = defineEmits<{
   left: 0;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--alloc-accent, var(--fz-accent));
+  background: var(--alloc-accent, var(--inv-accent, var(--fz-accent)));
 }
 
 .fund-position-allocation-tooltip strong {
@@ -282,61 +256,15 @@ const emit = defineEmits<{
   transform: translate(0, 0);
 }
 
-.alloc-legend {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-}
-
-.alloc-legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--fz-muted);
-  cursor: default;
-  transition: opacity 0.14s ease;
-}
-
-.alloc-legend li.is-dimmed {
-  opacity: 0.4;
-}
-
-.alloc-legend i {
-  width: 8px;
-  height: 8px;
-  border-radius: 2.5px;
-  flex: 0 0 auto;
-}
-
-.alloc-legend-name {
-  color: var(--fz-ink);
-  font-weight: 560;
-  max-width: 170px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.alloc-legend-share {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--fz-muted);
-}
-
 .fund-position-allocation-empty {
-  margin: 10px 0 0;
+  margin: 0;
   color: var(--fz-muted);
   font-size: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .fund-position-allocation-tooltip,
-  .fund-position-allocation-segment,
-  .alloc-legend li {
+  .fund-position-allocation-segment {
     transition: none;
   }
 }

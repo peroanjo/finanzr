@@ -23,6 +23,8 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 pytestmark = pytest.mark.django_db
 
 
@@ -49,6 +51,8 @@ def context() -> dict[str, Any]:
     select(cb, common)
     account = Account.objects.create(workspace=private_a, name="Shared savings", kind="savings")
     hidden = Account.objects.create(workspace=private_a, name="Private savings", kind="savings")
+    for workspace in (private_a, private_b, common):
+        section_for(workspace, "savings")
     return dict(
         a=a,
         b=b,
@@ -66,6 +70,22 @@ def grant(
     c: dict[str, Any], resource: Any = None, kind: str = "account", access: str = "read"
 ) -> dict[str, Any]:
     item = resource or c["account"]
+    template = (
+        {
+            Account.Kind.SAVINGS: "savings",
+            Account.Kind.MANUAL_INVESTMENT: "investment_accounts",
+            Account.Kind.STOCKS: "stocks_etfs",
+            Account.Kind.CRYPTO: "crypto",
+        }[item.kind]
+        if kind == "account"
+        else "real_estate_crowdfunding"
+        if kind == "real_estate"
+        else None
+    )
+    placement = {}
+    if template:
+        section_for(item.workspace, template)
+        placement["target_section_id"] = str(section_for(c["common"], template).pk)
     result = c["ca"].post(
         "/api/workspaces/shares",
         {
@@ -73,6 +93,7 @@ def grant(
             "resource_id": str(item.pk),
             "target_id": str(c["common"].pk),
             "access": access,
+            **placement,
         },
         format="json",
     )
@@ -82,6 +103,7 @@ def grant(
 
 def test_share_exposes_exactly_one_record_and_its_history(context: dict[str, Any]) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     AccountSnapshot.objects.create(
         account=c["account"], date="2026-01-31", value=100, base_value=100
     )
@@ -89,25 +111,34 @@ def test_share_exposes_exactly_one_record_and_its_history(context: dict[str, Any
         account=c["hidden"], date="2026-01-31", value=9999, base_value=9999
     )
     grant(c)
-    rows = c["cb"].get("/api/savings/accounts").json()
+    rows = c["cb"].get(section_url(savings_section, "accounts")).json()
     assert [row["id"] for row in rows] == [str(c["account"].pk)]
     assert rows[0]["workspace_id"] == str(c["pa"].pk)
     assert rows[0]["workspace_name"] == ""
     Workspace.objects.filter(pk=c["pa"].pk).update(name="Personal")
     User.objects.filter(pk=c["a"].pk).update(display_name="Synthetic account owner")
-    for client in (c["ca"], c["cb"]):
-        rows = client.get("/api/savings/accounts").json()
+    for client, workspace in ((c["ca"], c["pa"]), (c["cb"], c["common"])):
+        rows = client.get(section_url(section_for(workspace, "savings"), "accounts")).json()
         row = next(row for row in rows if row["id"] == str(c["account"].pk))
         assert row["workspace_name"] == "Synthetic account owner"
-    history = c["cb"].get("/api/savings/history").json()
-    assert len(history) == 1 and history[0]["balance"] == 100
+    history = c["cb"].get(section_url(savings_section, "history")).json()
+    assert len(history) == 1 and history[0]["base_value"] == 100
     assert c["cb"].get("/api/summary").json()["net_worth"] == 100
     assert c["ca"].get("/api/summary").json()["net_worth"] == 10099
-    assert c["cb"].get(f"/api/savings/history?account_id={c['hidden'].pk}").status_code == 404
+    assert (
+        c["cb"]
+        .get(section_url(savings_section, f"history?account_id={c['hidden'].pk}"))
+        .status_code
+        == 404
+    )
     assert "Private savings" not in c["cb"].get("/api/account/export").content.decode()
     assert (
         c["cb"]
-        .put(f"/api/savings/accounts/{c['account'].pk}", {"name": "Denied"}, format="json")
+        .patch(
+            section_url(savings_section, f"accounts/{c['account'].pk}"),
+            {"name": "Denied"},
+            format="json",
+        )
         .status_code
         == 403
     )
@@ -115,6 +146,7 @@ def test_share_exposes_exactly_one_record_and_its_history(context: dict[str, Any
 
 def test_investment_owner_labels_are_limited_to_visible_accounts(context: dict[str, Any]) -> None:
     c = context
+    investment_section = section_for(c["common"], "investment_accounts")
     User.objects.filter(pk=c["a"].pk).update(display_name="Synthetic investment owner")
     shared = Account.objects.create(
         workspace=c["pa"], name="Shared investment", kind=Account.Kind.MANUAL_INVESTMENT
@@ -122,17 +154,21 @@ def test_investment_owner_labels_are_limited_to_visible_accounts(context: dict[s
     Account.objects.create(
         workspace=c["pa"], name="Private investment", kind=Account.Kind.MANUAL_INVESTMENT
     )
-    assert c["cb"].get("/api/investments/accounts").json() == []
+    assert c["cb"].get(section_url(investment_section, "accounts")).json() == []
 
     grant(c, resource=shared)
 
-    rows = c["cb"].get("/api/investments/accounts").json()
+    rows = c["cb"].get(section_url(investment_section, "accounts")).json()
     assert [row["id"] for row in rows] == [str(shared.pk)]
     assert rows[0]["workspace_id"] == str(c["pa"].pk)
     assert rows[0]["workspace_name"] == "Synthetic investment owner"
     assert (
         c["cb"]
-        .put(f"/api/investments/accounts/{shared.pk}", {"name": "Denied"}, format="json")
+        .patch(
+            section_url(investment_section, f"accounts/{shared.pk}"),
+            {"name": "Denied"},
+            format="json",
+        )
         .status_code
         == 403
     )
@@ -140,41 +176,49 @@ def test_investment_owner_labels_are_limited_to_visible_accounts(context: dict[s
 
 def test_shared_edit_updates_canonical_record_and_never_duplicates(context: dict[str, Any]) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     share = grant(c, access="edit")
     assert (
         c["cb"]
         .post(
-            "/api/savings/history",
+            section_url(savings_section, "history"),
             {
                 "account_id": str(c["account"].pk),
                 "date": "2026-02-10",
-                "balance": 250,
+                "value": 250,
                 "contribution": 250,
-                "interest": 0,
+                "earnings": 0,
             },
             format="json",
         )
         .status_code
         == 201
     )
-    assert c["ca"].get("/api/savings/history").json()[0]["balance"] == 250
+    assert (
+        c["ca"].get(section_url(section_for(c["pa"], "savings"), "history")).json()[0]["base_value"]
+        == 250
+    )
     assert AccountSnapshot.objects.filter(account=c["account"]).count() == 1
     assert Account.objects.count() == 2
     assert (
         c["cb"]
-        .put(f"/api/savings/accounts/{c['account'].pk}", {"name": "One original"}, format="json")
+        .patch(
+            section_url(savings_section, f"accounts/{c['account'].pk}"),
+            {"name": "One original"},
+            format="json",
+        )
         .status_code
         == 200
     )
     c["account"].refresh_from_db()
     assert c["account"].name == "One original"
-    delete_account = c["cb"].delete(f"/api/savings/accounts/{c['account'].pk}")
+    delete_account = c["cb"].delete(section_url(savings_section, f"accounts/{c['account'].pk}"))
     assert delete_account.status_code == 403
     delete_share_forbidden = c["cb"].delete(f"/api/workspaces/shares/{share['id']}")
     assert delete_share_forbidden.status_code == 403
     delete_share = c["ca"].delete(f"/api/workspaces/shares/{share['id']}")
     assert delete_share.status_code == 204
-    assert c["cb"].get("/api/savings/accounts").json() == []
+    assert c["cb"].get(section_url(savings_section, "accounts")).json() == []
     assert AccountSnapshot.objects.filter(account=c["account"]).count() == 1
 
 
@@ -182,16 +226,19 @@ def test_savings_owner_label_omits_email_and_ambiguous_personal_owners(
     context: dict[str, Any],
 ) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     grant(c)
     User.objects.filter(pk=c["a"].pk).update(display_name="private@example.com")
-    assert c["cb"].get("/api/savings/accounts").json()[0]["workspace_name"] == ""
+    assert c["cb"].get(section_url(savings_section, "accounts")).json()[0]["workspace_name"] == ""
 
     User.objects.filter(pk=c["a"].pk).update(display_name="Synthetic person")
     WorkspaceMembership.objects.create(user=c["b"], workspace=c["pa"], role="owner")
-    assert c["cb"].get("/api/savings/accounts").json()[0]["workspace_name"] == ""
+    assert c["cb"].get(section_url(savings_section, "accounts")).json()[0]["workspace_name"] == ""
 
-    account = Account.objects.create(workspace=c["common"], name="Common savings", kind="savings")
-    rows = c["cb"].get("/api/savings/accounts").json()
+    account = Account.objects.create(
+        workspace=c["common"], name="Common savings", kind="savings", section=savings_section
+    )
+    rows = c["cb"].get(section_url(savings_section, "accounts")).json()
     row = next(row for row in rows if row["id"] == str(account.pk))
     assert row["workspace_name"] == c["common"].name
 
@@ -200,36 +247,45 @@ def test_savings_owner_label_resolves_single_owner_in_legacy_workspace(
     context: dict[str, Any],
 ) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     Workspace.objects.filter(pk=c["pa"].pk).update(
         name="Personal", slug="personal", is_personal=False
     )
     User.objects.filter(pk=c["a"].pk).update(display_name="Synthetic person")
     grant(c)
 
-    for client in (c["ca"], c["cb"]):
-        rows = client.get("/api/savings/accounts").json()
+    for client, workspace in ((c["ca"], c["pa"]), (c["cb"], c["common"])):
+        rows = client.get(section_url(section_for(workspace, "savings"), "accounts")).json()
         row = next(row for row in rows if row["id"] == str(c["account"].pk))
         assert row["workspace_name"] == "Synthetic person"
 
     Workspace.objects.filter(pk=c["pa"].pk).update(slug="synthetic-group")
-    assert c["cb"].get("/api/savings/accounts").json()[0]["workspace_name"] == "Personal"
+    assert (
+        c["cb"].get(section_url(savings_section, "accounts")).json()[0]["workspace_name"]
+        == "Personal"
+    )
 
 
 def test_effective_access_is_intersection_of_membership_and_grant(context: dict[str, Any]) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     grant(c, access="edit")
     membership = c["b"].memberships.get(workspace=c["common"])
     membership.role = "viewer"
     membership.save()
-    assert c["cb"].get("/api/savings/accounts").status_code == 200
+    assert c["cb"].get(section_url(savings_section, "accounts")).status_code == 200
     assert (
         c["cb"]
-        .put(f"/api/savings/accounts/{c['account'].pk}", {"name": "Denied"}, format="json")
+        .patch(
+            section_url(savings_section, f"accounts/{c['account'].pk}"),
+            {"name": "Denied"},
+            format="json",
+        )
         .status_code
         == 403
     )
     select(c["cb"], c["pb"])
-    assert c["cb"].get("/api/savings/accounts").json() == []
+    assert c["cb"].get(section_url(section_for(c["pb"], "savings"), "accounts")).json() == []
     assert (
         c["cb"]
         .put("/api/workspaces/current", {"workspace_id": str(c["pa"].pk)}, format="json")
@@ -288,6 +344,7 @@ def test_grants_are_idempotent_and_freeze_reporting_currencies(context: dict[str
 
 def test_manual_and_real_estate_shares_edit_original_values(context: dict[str, Any]) -> None:
     c = context
+    project_section = section_for(c["common"], "real_estate_crowdfunding")
     asset = ManualAsset.objects.create(
         workspace=c["pa"],
         name="Synthetic asset",
@@ -310,10 +367,14 @@ def test_manual_and_real_estate_shares_edit_original_values(context: dict[str, A
     assert asset.value == 350
     delete_asset = c["cb"].delete(f"/api/portfolio/{asset.pk}")
     assert delete_asset.status_code == 403
-    assert c["cb"].get("/api/real-estate").json()[0]["id"] == str(property.pk)
+    assert c["cb"].get(section_url(project_section, "projects")).json()[0]["id"] == str(property.pk)
     assert (
         c["cb"]
-        .put(f"/api/real-estate/{property.pk}", {"name": "Denied"}, format="json")
+        .patch(
+            section_url(project_section, f"projects/{property.pk}"),
+            {"name": "Denied"},
+            format="json",
+        )
         .status_code
         == 403
     )
@@ -392,9 +453,10 @@ def test_member_management_retains_last_owner_and_revokes_access(context: dict[s
 
 def test_stale_workspace_context_rejects_financial_writes(context: dict[str, Any]) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     select(c["ca"], c["common"])
     response = c["ca"].post(
-        "/api/savings/accounts",
+        section_url(savings_section, "accounts"),
         {"name": "Must not exist"},
         format="json",
         HTTP_X_WORKSPACE_ID=str(c["pa"].pk),
@@ -404,7 +466,13 @@ def test_stale_workspace_context_rejects_financial_writes(context: dict[str, Any
 
 
 def stock(c: dict[str, Any], owner: Workspace, name: str) -> tuple[Account, Instrument]:
-    account = Account.objects.create(workspace=owner, name=name, kind="stocks")
+    account = Account.objects.create(
+        workspace=owner,
+        name=name,
+        kind="stocks",
+        section=section_for(owner, "stocks_etfs"),
+        tracking_mode=Account.TrackingMode.TRADED,
+    )
     instrument, _ = Instrument.objects.get_or_create(kind="stock", name="Synthetic stock")
     InstrumentIdentifier.objects.get_or_create(
         instrument=instrument, scheme="isin", value="US0000000001", venue=""
@@ -430,6 +498,7 @@ def test_traded_shares_preserve_positions_quotes_splits_and_private_isolation(
     context: dict[str, Any],
 ) -> None:
     c = context
+    stocks_section = section_for(c["common"], "stocks_etfs")
     account, instrument = stock(c, c["pa"], "Shared stocks")
     hidden, _ = stock(c, c["pa"], "Hidden stocks")
     grant(c, account, access="edit")
@@ -439,24 +508,32 @@ def test_traded_shares_preserve_positions_quotes_splits_and_private_isolation(
     split = StockSplit.objects.create(
         workspace=c["pa"], instrument=instrument, effective_date="2026-02-01", ratio=2
     )
-    orders = c["cb"].get("/api/stock-orders").json()
+    orders = c["cb"].get(section_url(stocks_section, "transactions")).json()
     assert len(orders) == 1 and orders[0]["account_id"] == str(account.pk)
-    assert c["cb"].get("/api/stock-prices").json()[0]["close"] == 15
+    assert c["cb"].get(section_url(stocks_section, "prices")).json()[0]["close"] == 15
     assert (
-        c["cb"].get("/api/stock-analysis").json()
-        == c["ca"].get(f"/api/stock-analysis?account_id={account.pk}").json()
+        c["cb"].get(section_url(stocks_section, "analysis")).json()["positions"]
+        == c["ca"]
+        .get(section_url(section_for(c["pa"], "stocks_etfs"), f"analysis?account_id={account.pk}"))
+        .json()["positions"]
     )
-    assert c["cb"].get("/api/stock-splits").json()[0]["id"] == str(split.pk)
-    delete_split = c["cb"].delete(f"/api/stock-splits/{split.pk}")
+    assert c["cb"].get(section_url(stocks_section, "splits")).json()[0]["id"] == str(split.pk)
+    delete_split = c["cb"].delete(section_url(stocks_section, f"splits/{split.pk}"))
     assert delete_split.status_code == 403
     assert (
-        c["cb"].put(f"/api/stock-prices/{instrument.pk}", {"close": 99}, format="json").status_code
+        c["cb"]
+        .post(
+            section_url(stocks_section, "prices"),
+            {"instrument_id": str(instrument.pk), "close": 99},
+            format="json",
+        )
+        .status_code
         == 403
     )
     hidden_order = hidden.transactions.get()
-    delete_hidden = c["cb"].delete(f"/api/stock-orders/{hidden_order.pk}")
+    delete_hidden = c["cb"].delete(section_url(stocks_section, f"transactions/{hidden_order.pk}"))
     assert delete_hidden.status_code == 404
-    delete_order = c["cb"].delete(f"/api/stock-orders/{orders[0]['id']}")
+    delete_order = c["cb"].delete(section_url(stocks_section, f"transactions/{orders[0]['id']}"))
     assert delete_order.status_code == 200
     assert Transaction.objects.filter(account=hidden).count() == 1
 
@@ -465,17 +542,23 @@ def test_same_instrument_from_two_owners_is_counted_once_per_account(
     context: dict[str, Any],
 ) -> None:
     c = context
+    stocks_section = section_for(c["common"], "stocks_etfs")
     a, instrument = stock(c, c["pa"], "A stocks")
     b, _ = stock(c, c["pb"], "B stocks")
     grant(c, a)
-    AssetShare.objects.create(target=c["common"], account=b, access="read")
-    response = c["cb"].get("/api/stock-analysis")
+    AssetShare.objects.create(
+        target=c["common"],
+        account=b,
+        access="read",
+        target_section=section_for(c["common"], "stocks_etfs"),
+    )
+    response = c["cb"].get(section_url(stocks_section, "analysis"))
     assert response.status_code == 200
-    assert response.json()[0]["quantity"] == 20
+    assert response.json()["positions"][0]["quantity"] == 20
     WorkspaceMarketPriceOverride.objects.create(
         workspace=c["pa"], instrument=instrument, close=15, currency="EUR", quoted_at=timezone.now()
     )
-    assert c["cb"].get("/api/stock-analysis").status_code == 400
+    assert c["cb"].get(section_url(stocks_section, "analysis")).status_code == 400
 
 
 def test_archiving_shared_space_preserves_original_and_prevents_selection(
@@ -493,7 +576,7 @@ def test_archiving_shared_space_preserves_original_and_prevents_selection(
         == 404
     )
     assert Account.objects.filter(pk=c["account"].pk).exists()
-    assert c["cb"].get("/api/savings/accounts").json() == []
+    assert c["cb"].get(section_url(section_for(c["pb"], "savings"), "accounts")).json() == []
 
 
 def test_import_from_shared_account_is_deduplicated_in_the_original_workspace(
@@ -502,6 +585,7 @@ def test_import_from_shared_account_is_deduplicated_in_the_original_workspace(
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     c = context
+    crypto_section = section_for(c["common"], "crypto")
     account = Account.objects.create(
         workspace=c["pa"], name="Synthetic crypto", kind="crypto", importer_slug="kraken_spot"
     )
@@ -511,14 +595,14 @@ def test_import_from_shared_account_is_deduplicated_in_the_original_workspace(
         b"shared-tx,BTC/EUR,2026-07-20 12:00:00,buy,100000,100,1,0.001\n"
     )
     first = c["cb"].post(
-        f"/api/account-imports/crypto/{account.pk}",
+        section_url(crypto_section, f"imports/{account.pk}"),
         {"file": SimpleUploadedFile("synthetic.csv", content)},
     )
     assert first.status_code == 200 and first.json()["imported"] == 1
     batch = ImportBatch.objects.get(account=account)
     assert batch.workspace_id == c["pa"].pk
     again = c["ca"].post(
-        f"/api/account-imports/crypto/{account.pk}",
+        section_url(section_for(c["pa"], "crypto"), f"imports/{account.pk}"),
         {"file": SimpleUploadedFile("synthetic.csv", content)},
     )
     assert again.status_code == 200 and again.json()["duplicate"] is True
@@ -526,7 +610,7 @@ def test_import_from_shared_account_is_deduplicated_in_the_original_workspace(
     assert Transaction.objects.filter(account=account).count() == 1
     grant(c, account, access="read")
     denied = c["cb"].post(
-        f"/api/account-imports/crypto/{account.pk}",
+        section_url(crypto_section, f"imports/{account.pk}"),
         {"file": SimpleUploadedFile("synthetic.csv", content)},
     )
     assert denied.status_code == 403
@@ -539,6 +623,7 @@ def test_shared_quotes_history_and_charts_keep_each_owners_fx_context(
     from apps.market_data.models import MarketPrice, WorkspaceFxOverride
 
     c = context
+    stocks_section = section_for(c["common"], "stocks_etfs")
     instruments = []
     for index, (owner, rate) in enumerate([(c["pa"], Decimal("0.5")), (c["pb"], Decimal("0.75"))]):
         account = Account.objects.create(
@@ -580,18 +665,27 @@ def test_shared_quotes_history_and_charts_keep_each_owners_fx_context(
                 currency="USD",
                 source="synthetic",
             )
-        AssetShare.objects.create(target=c["common"], account=account)
+        section_for(owner, "stocks_etfs")
+        AssetShare.objects.create(
+            target=c["common"],
+            account=account,
+            target_section=section_for(c["common"], "stocks_etfs"),
+        )
         instruments.append(instrument)
     assert (
         c["cb"]
-        .patch("/api/auth/preferences", {"summary_sources": ["stocks"]}, format="json")
+        .patch(
+            "/api/auth/preferences",
+            {"overview_section_ids": [str(stocks_section.pk)]},
+            format="json",
+        )
         .status_code
         == 200
     )
     summary = c["cb"].get("/api/summary")
     assert summary.status_code == 200
     assert summary.json()["net_worth"] == 250
-    prices = c["cb"].get("/api/stock-prices").json()
+    prices = c["cb"].get(section_url(stocks_section, "prices")).json()
     assert len(prices) == 2
     assert {row["instrument_id"]: row["base_close"] for row in prices} == {
         str(instruments[0].pk): 100,
@@ -606,36 +700,52 @@ def test_shared_quotes_history_and_charts_keep_each_owners_fx_context(
             [{"fecha": "2026-01-31", "open": 200, "high": 200, "low": 200, "close": 200}],
         ),
     )
-    assert c["cb"].get(f"/api/stock-chart/{instruments[0].pk}").json()["data"][0]["close"] == 100
-    assert c["cb"].get(f"/api/stock-chart/{instruments[1].pk}").json()["data"][0]["close"] == 150
+    assert (
+        c["cb"]
+        .get(section_url(stocks_section, f"chart/{instruments[0].pk}"))
+        .json()["data"][0]["close"]
+        == 100
+    )
+    assert (
+        c["cb"]
+        .get(section_url(stocks_section, f"chart/{instruments[1].pk}"))
+        .json()["data"][0]["close"]
+        == 150
+    )
 
 
 def test_own_and_shared_positions_reject_conflicting_market_settings(
     context: dict[str, Any],
 ) -> None:
     c = context
+    stocks_section = section_for(c["common"], "stocks_etfs")
     source, instrument = stock(c, c["pa"], "Shared")
     stock(c, c["common"], "Native")
     grant(c, source)
     WorkspaceMarketPriceOverride.objects.create(
         workspace=c["pa"], instrument=instrument, close=15, currency="EUR", quoted_at=timezone.now()
     )
-    assert c["cb"].get("/api/stock-analysis").status_code == 400
+    assert c["cb"].get(section_url(stocks_section, "analysis")).status_code == 400
 
 
 def test_removed_member_cannot_access_shared_asset(
     context: dict[str, Any],
 ) -> None:
     c = context
+    savings_section = section_for(c["common"], "savings")
     grant(c, access="edit")
     select(c["ca"], c["common"])
     member = c["b"].memberships.get(workspace=c["common"])
     removed = c["ca"].delete(f"/api/workspaces/members/{member.pk}")
     assert removed.status_code == 200
-    assert c["cb"].get("/api/savings/accounts").json() == []
+    assert c["cb"].get(section_url(section_for(c["pb"], "savings"), "accounts")).json() == []
     assert (
         c["cb"]
-        .put(f"/api/savings/accounts/{c['account'].pk}", {"name": "Denied"}, format="json")
+        .patch(
+            section_url(savings_section, f"accounts/{c['account'].pk}"),
+            {"name": "Denied"},
+            format="json",
+        )
         .status_code
         == 404
     )
@@ -732,12 +842,23 @@ def test_independent_assets_with_identical_names_and_values_are_not_merged(
     )
     if shared:
         grant(c, asset, "manual_asset")
-        AssetShare.objects.create(target=c["common"], real_estate=project)
+        section_for(c["pb"], "real_estate_crowdfunding")
+        AssetShare.objects.create(
+            target=c["common"],
+            real_estate=project,
+            target_section=section_for(c["common"], "real_estate_crowdfunding"),
+        )
     client = c["cb"] if shared else c["ca"]
+    section = section_for(c["common"] if shared else c["pa"], "real_estate_crowdfunding")
     client.defaults["REMOTE_ADDR"] = "192.0.2.200"
     assert (
         client.patch(
-            "/api/auth/preferences", {"summary_sources": sources}, format="json"
+            "/api/auth/preferences",
+            {
+                "overview_section_ids": [str(section.pk)] if "crowdfunding" in sources else [],
+                "overview_include_manual_assets": "manual_assets" in sources,
+            },
+            format="json",
         ).status_code
         == 200
     )

@@ -83,5 +83,7 @@ def native_position_rows(
                 average_price=row.get("precio_medio"),
                 return_percent=row.get("pnl_pct"),
             )
+        if "quantity_exact" in row:
+            common["quantity_exact"] = row["quantity_exact"]
         result.append(common)
     return result

@@ -25,11 +25,18 @@ from apps.workspaces.models import Workspace
 from django.db.models.signals import post_init
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 pytestmark = pytest.mark.django_db
 
 BASE_AT = datetime(2026, 3, 15, 12, 0, tzinfo=UTC)
 DAY, MIN = timedelta(days=1), timedelta(minutes=1)
 KINDS = (Instrument.Kind.FUND, Instrument.Kind.STOCK, Instrument.Kind.CRYPTO)
+KIND_TEMPLATES = {
+    Instrument.Kind.FUND: "funds",
+    Instrument.Kind.STOCK: "stocks_etfs",
+    Instrument.Kind.CRYPTO: "crypto",
+}
 G = MarketPrice.Granularity
 NON_SPOT = (G.DAY, G.WEEK, G.MONTH)
 MarketPriceTracker = Callable[[], AbstractContextManager[list[MarketPrice]]]
@@ -146,15 +153,18 @@ def _seed_usd_fx() -> None:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_price_endpoints_select_latest_spot_overrides_and_fx(
-    traded_context: tuple[APIClient, User], track_market_prices: MarketPriceTracker, kind: str
+    traded_context: tuple[APIClient, User],
+    track_market_prices: MarketPriceTracker,
+    kind: Instrument.Kind,
 ) -> None:
     """Enforce visibility, kind filtering, ordering, ties, overrides, offline FX, and <=1 read."""
     client, user = traded_context
     ws = user.memberships.get().workspace
+    section = section_for(ws, KIND_TEMPLATES[kind])
     foreign_ws = Workspace.objects.create(
         name="Foreign", slug=f"foreign-{kind}", base_currency="EUR"
     )
-    endpoint = f"/api/{kind}-prices"
+    endpoint = section_url(section, "prices")
     _seed_usd_fx()
 
     # Seeded visible instrument: history, non-SPOT, quoted_at > created_at, tie, older/foreign ov.
@@ -212,13 +222,14 @@ def test_price_endpoint_empty_without_spot_and_tracker_disconnects(
     """Return empty with 0 reads when a kind lacks SPOT/overrides and guarantee signal cleanup."""
     client, user = traded_context
     ws = user.memberships.get().workspace
+    section = section_for(ws, "stocks_etfs")
     stock = Instrument.objects.get(kind=Instrument.Kind.STOCK)
     MarketPrice.objects.filter(instrument=stock).delete()
     _seed_quotes(stock, BASE_AT, non_spot=True)
     _instrument(ws, Instrument.Kind.STOCK, "empty")
 
     with track_market_prices() as normal_mat:
-        response = client.get("/api/stock-prices")
+        response = client.get(section_url(section, "prices"))
     assert response.status_code == 200 and response.json() == [] and normal_mat == []
 
     def _raise_synthetic_failure() -> None:
@@ -231,11 +242,14 @@ def test_price_endpoint_empty_without_spot_and_tracker_disconnects(
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_analysis_endpoints_use_latest_spot_overrides_and_fx(
-    traded_context: tuple[APIClient, User], track_market_prices: MarketPriceTracker, kind: str
+    traded_context: tuple[APIClient, User],
+    track_market_prices: MarketPriceTracker,
+    kind: Instrument.Kind,
 ) -> None:
     """All three analysis endpoints honor latest SPOT, overrides, offline FX, and <=1 SPOT read."""
     client, user = traded_context
     ws = user.memberships.get().workspace
+    section = section_for(ws, KIND_TEMPLATES[kind])
     inst = Instrument.objects.get(kind=kind)
     _seed_usd_fx()
     _seed_quotes(inst, BASE_AT, "150", "USD", non_spot=True)
@@ -246,7 +260,8 @@ def test_analysis_endpoints_use_latest_spot_overrides_and_fx(
         (1, "200", "USD", 160.0),  # Later USD override wins and converts offline (200 * 0.8).
     ):
         _override(ws, inst, BASE_AT + offset_days * DAY, close, currency)
-        payload = _get_tracked(client, f"/api/{kind}-analysis", track_market_prices, {inst.pk})
-        positions = payload["positions"] if kind == Instrument.Kind.FUND else payload
-        pos = next(r for r in positions if r["instrument_id"] == str(inst.pk))
+        payload = _get_tracked(
+            client, section_url(section, "analysis"), track_market_prices, {inst.pk}
+        )
+        pos = next(r for r in payload["positions"] if r["instrument_id"] == str(inst.pk))
         assert pos["current_price"] == expected

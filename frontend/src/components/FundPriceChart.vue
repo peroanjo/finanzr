@@ -37,6 +37,8 @@ const props = defineProps<{
   points: NormalizedLineChartPoint[];
   orders: FundOrder[];
   averagePrice: number | null;
+  formatUnitPrice?: (value: number) => string;
+  formatQuantity?: (value: number | string) => string;
 }>();
 const { locale, t } = useI18n();
 const canvas = ref<HTMLCanvasElement>();
@@ -250,6 +252,18 @@ const dates = computed(
   () => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium" }),
 );
 
+function formatOrderPrice(value: number) {
+  return props.formatUnitPrice
+    ? props.formatUnitPrice(value)
+    : money.value.format(value);
+}
+
+function formatOrderQuantity(order: FundOrder) {
+  return props.formatQuantity
+    ? props.formatQuantity(order.quantity_exact ?? order.quantity)
+    : quantities.value.format(order.quantity);
+}
+
 const priceTooltipStyle = computed(() => {
   if (!priceTooltip.value) return {};
   const width = 156;
@@ -322,9 +336,9 @@ const operationTooltip = computed(() => {
     account: operationAccount(order),
     date: dates.value.format(dateForOrder(order)),
     units: t("shared.fundPrice.units", {
-      count: quantities.value.format(order.quantity),
+      count: formatOrderQuantity(order),
     }),
-    price: money.value.format(priceForOrder(order)),
+    price: formatOrderPrice(priceForOrder(order)),
     amount: totalMoney.value.format(amountForOrder(order)),
     column: Math.floor(index / rowsPerColumn),
     row: index % rowsPerColumn,
@@ -337,9 +351,9 @@ const operationTooltip = computed(() => {
       : `${operationHeading(marker)} · ${operationAccounts(marker)}`,
     date: dates.value.format(dateForOrder(marker.order)),
     units: t("shared.fundPrice.units", {
-      count: quantities.value.format(marker.order.quantity),
+      count: formatOrderQuantity(marker.order),
     }),
-    price: money.value.format(priceForOrder(marker.order)),
+    price: formatOrderPrice(priceForOrder(marker.order)),
     amount: totalMoney.value.format(amountForOrder(marker.order)),
     rows,
     x,
@@ -356,7 +370,7 @@ const operationTooltip = computed(() => {
 
 function operationAriaLabel(marker: FundOperationMarker) {
   const order = marker.order;
-  return `${operationHeading(marker)} · ${operationAccounts(marker)} · ${dates.value.format(dateForOrder(order))}. ${t("shared.fundPrice.units", { count: quantities.value.format(order.quantity) })}. ${t("shared.fundPrice.priceValue", { value: money.value.format(priceForOrder(order)) })}. ${t("shared.fundPrice.amount", { value: totalMoney.value.format(amountForOrder(order)) })}`;
+  return `${operationHeading(marker)} · ${operationAccounts(marker)} · ${dates.value.format(dateForOrder(order))}. ${t("shared.fundPrice.units", { count: formatOrderQuantity(order) })}. ${t("shared.fundPrice.priceValue", { value: formatOrderPrice(priceForOrder(order)) })}. ${t("shared.fundPrice.amount", { value: totalMoney.value.format(amountForOrder(order)) })}`;
 }
 
 function markerButtonStyle(marker: FundOperationMarker) {
@@ -631,7 +645,9 @@ function render(animate = true) {
               x: chartTooltip.caretX,
               y: chartTooltip.caretY,
               date: dates.value.format(new Date(`${date}T00:00:00`)),
-              value: priceFormatter.format(Number(point.parsed.y)),
+              value: props.formatUnitPrice
+                ? props.formatUnitPrice(Number(point.parsed.y))
+                : priceFormatter.format(Number(point.parsed.y)),
             };
           },
         },
@@ -655,7 +671,10 @@ function render(animate = true) {
             color: muted,
             maxTicksLimit: 5,
             padding: 8,
-            callback: (value) => priceFormatter.format(Number(value)),
+            callback: (value) =>
+              props.formatUnitPrice
+                ? props.formatUnitPrice(Number(value))
+                : priceFormatter.format(Number(value)),
             font: { size: 10, weight: 600 },
           },
         },
@@ -681,6 +700,8 @@ watch(
     props.points,
     props.orders,
     props.averagePrice,
+    props.formatUnitPrice,
+    props.formatQuantity,
     locale.value,
     reportingCurrency.value,
   ],

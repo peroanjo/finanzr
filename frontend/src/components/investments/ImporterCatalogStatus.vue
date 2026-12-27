@@ -17,7 +17,11 @@ function retry(event: MouseEvent) {
     ? button.form.querySelector<HTMLSelectElement>(
         'select[aria-describedby="catalog-status"]',
       )
-    : button.closest(".investment-account-bar")?.querySelector("select");
+    : button
+        .closest(".investment-account-bar")
+        ?.querySelector<HTMLButtonElement>(
+          '.inv-account-pill[aria-pressed="true"]',
+        );
   control?.focus();
   emit("retry");
 }

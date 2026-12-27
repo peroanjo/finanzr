@@ -7,6 +7,134 @@ export interface Workspace {
   base_currency: string;
   role: "owner" | "editor" | "viewer";
 }
+export type SectionEngine =
+  "balance_accounts" | "traded_portfolio" | "cashflow_projects";
+
+export type PatrimonyBucket = "liquid" | "invested";
+
+export type BalanceTerminologyPreset =
+  "savings" | "liquidity" | "investment" | "deposits" | "pension" | "generic";
+
+export interface BalanceSectionConfig {
+  terminology_preset?: BalanceTerminologyPreset;
+  allow_contributions?: boolean;
+  default_subtype?: string;
+}
+
+export interface TradedSectionConfig {
+  terminology_preset: "mixed" | "funds" | "stocks" | "etfs" | "crypto";
+  allowed_instrument_kinds: Array<"fund" | "stock" | "etf" | "crypto">;
+  enable_transfers: boolean;
+  enable_splits: boolean;
+  enable_savebacks: boolean;
+  exclude_savebacks?: boolean;
+  enable_candlesticks: boolean;
+}
+
+export type CashflowTerminologyPreset =
+  "projects" | "crowdfunding" | "crowdlending";
+
+export interface CashflowSectionConfig {
+  terminology_preset: CashflowTerminologyPreset;
+  default_tax_rate: string | null;
+}
+
+interface WorkspaceSectionMetadata {
+  id: string;
+  workspace_id: string;
+  name: string;
+  slug: string;
+  template_key: string;
+  patrimony_bucket: PatrimonyBucket;
+  icon: string;
+  color: string;
+  sort_order: number;
+  include_in_net_worth: boolean;
+  include_in_portfolio: boolean;
+  archived_at: string | null;
+  owned_resource_count: number;
+  incoming_share_count: number;
+}
+
+export type WorkspaceSection = WorkspaceSectionMetadata &
+  (
+    | { engine: "balance_accounts"; config: BalanceSectionConfig }
+    | { engine: "traded_portfolio"; config: TradedSectionConfig }
+    | { engine: "cashflow_projects"; config: CashflowSectionConfig }
+  );
+
+export interface BalanceAccount {
+  id: string;
+  section_id: string;
+  name: string;
+  platform: string;
+  subtype: string;
+  currency: string;
+  tracking_mode: "balance";
+  workspace_id: string;
+  workspace_name: string;
+  is_shared: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+  allow_contributions: boolean;
+}
+
+export interface BalanceSnapshot {
+  id: string;
+  account_id: string;
+  date: string;
+  value: string;
+  contribution: string;
+  earnings: string;
+  currency: string;
+  base_currency: string;
+  base_value: number | null;
+  base_contribution: number | null;
+  base_earnings: number | null;
+  fx_rate_to_base: number | null;
+  fx_rate_date: string | null;
+  fx_source: string;
+}
+
+export type SectionPreferenceScope = "personal" | "workspace_default";
+
+export interface SectionTemplateItem {
+  key: string;
+  name: string;
+  description: string;
+  engine: SectionEngine;
+  patrimony_bucket: PatrimonyBucket;
+  include_in_net_worth: boolean;
+  include_in_portfolio: boolean;
+  config: BalanceSectionConfig | TradedSectionConfig | CashflowSectionConfig;
+}
+
+export interface StarterKitItem {
+  key: string;
+  name: string;
+  description: string;
+  template_keys: string[];
+}
+
+export interface SectionTemplatesResponse {
+  templates: SectionTemplateItem[];
+  starter_kits: StarterKitItem[];
+}
+
+export interface SectionBreakdownItem {
+  section_id: string;
+  slug: string;
+  name: string;
+  engine: SectionEngine;
+  patrimony_bucket: PatrimonyBucket;
+  icon: string;
+  color: string;
+  value: number;
+  included: boolean;
+}
+
+export type OverviewSectionBreakdownItem = SectionBreakdownItem;
+
 export interface UserSession {
   id: string;
   email: string;
@@ -18,6 +146,15 @@ export interface UserSession {
   preferred_language: "es-ES" | "en" | null;
   default_language: "es-ES" | "en";
   default_crowdfunding_tax_rate?: number;
+  sections?: WorkspaceSection[];
+  needs_onboarding?: boolean;
+  overview_section_ids?: string[];
+  overview_include_manual_assets?: boolean;
+  overview_preference_scope?: SectionPreferenceScope;
+  portfolio_section_ids?: string[];
+  portfolio_include_manual_assets?: boolean;
+  portfolio_preference_scope?: SectionPreferenceScope;
+  default_starter_kit?: string;
   summary_sources?: SummarySourceKey[];
   summary_sources_scope?: "personal" | "installation";
   default_summary_sources?: SummarySourceKey[];
@@ -82,6 +219,14 @@ export interface Summary {
     value: number;
     included: boolean;
   }>;
+  overview_section_ids?: string[];
+  overview_include_manual_assets?: boolean;
+  overview_preference_scope?: SectionPreferenceScope;
+  total_liquid?: number;
+  total_invested?: number;
+  has_cashflow_sections?: boolean;
+  section_breakdown?: OverviewSectionBreakdownItem[];
+  manual_assets_value?: number;
 }
 export interface NetWorthPoint {
   fecha: string;
@@ -129,6 +274,52 @@ export interface RealEstateMovement {
   note: string;
   applied_tax_rate: number | null;
 }
+export interface CashflowProjectFlow {
+  id: string;
+  flow_type: "capital_return" | "profit";
+  effective_date: string | null;
+  amount: number;
+  note: string;
+  applied_tax_rate: number | null;
+}
+export interface CashflowProject {
+  id: string;
+  section_id: string;
+  name: string;
+  platform: string;
+  status: "active" | "completed" | "defaulted" | "cancelled";
+  initial_capital: number;
+  new_capital: number;
+  returned_capital: number;
+  realized_profit: number;
+  net_realized_profit: number;
+  expected_profit: number | null;
+  net_expected_profit: number;
+  expected_irr_percent: number;
+  expected_term_months: number;
+  start_date: string;
+  maturity_date: string | null;
+  return_date: string | null;
+  movements: CashflowProjectFlow[];
+  origin: string;
+  tax_rate: number | null;
+  effective_default_tax_rate: number;
+  currency: string;
+  workspace_id: string;
+  workspace_name: string;
+  is_shared: boolean;
+  can_edit: boolean;
+  can_delete: boolean;
+}
+export type PortfolioItemOrigin =
+  | "fund"
+  | "stock"
+  | "etf"
+  | "crypto"
+  | "real_estate"
+  | "balance_account"
+  | "manual";
+
 export interface PortfolioAnalysisItem {
   id: string;
   nombre: string;
@@ -140,11 +331,19 @@ export interface PortfolioAnalysisItem {
   plataforma: string;
   valor: number;
   peso: number;
-  origen: "fund" | "stock" | "crypto" | "real_estate" | "manual";
+  origen: PortfolioItemOrigin;
+  section_id?: string;
+  section_name?: string;
+  currency?: string;
 }
 export interface PortfolioAnalysisResponse {
   total: number;
   items: PortfolioAnalysisItem[];
+  portfolio_section_ids?: string[];
+  portfolio_include_manual_assets?: boolean;
+  portfolio_preference_scope?: SectionPreferenceScope;
+  section_breakdown?: SectionBreakdownItem[];
+  manual_assets_value?: number;
 }
 export interface ManualAsset {
   id: string;
@@ -258,6 +457,7 @@ interface TransactionDtoBase {
   operation_type: TransactionOperationType;
   cash_flow_type: TransactionCashFlowType;
   quantity: number;
+  quantity_exact?: string;
   unit_price: number;
   net_amount: number;
   fee: number;
@@ -403,6 +603,79 @@ export interface FundChartResponse {
   range: string;
   data: FundChartPoint[];
 }
+export interface TradedAccount extends Omit<
+  BalanceAccount,
+  "tracking_mode" | "allow_contributions"
+> {
+  tracking_mode: "traded";
+  importer_slug: string;
+  allowed_instrument_kinds?: InstrumentKind[];
+  enable_transfers?: boolean;
+  enable_savebacks?: boolean;
+  allowed_importer_slugs?: string[];
+}
+
+export interface TradedInstrument extends Instrument {
+  isin: string;
+  symbol: string;
+  ticker: string;
+  provider: string | null;
+}
+
+export interface TradedTransaction extends Omit<
+  TransactionDtoBase,
+  "quantity" | "unit_price"
+> {
+  instrument_id: string;
+  instrument_kind: InstrumentKind;
+  quantity: string;
+  unit_price: number | null;
+  isin?: string;
+  symbol?: string;
+  is_saveback?: boolean;
+}
+
+export type TradedPrice = MarketPrice;
+
+export interface TradedPosition {
+  instrument_id: string;
+  instrument_kind: InstrumentKind;
+  name: string;
+  identifier: string;
+  ticker: string;
+  quantity: number;
+  quantity_exact?: string;
+  cost: number;
+  average_price: number | null;
+  current_price: number | null;
+  current_value: number | null;
+  unrealized_pnl: number | null;
+  realized_pnl: number;
+  return_percent: number | null;
+  currency: string;
+  quote_currency: string;
+  base_currency: string;
+  asset_class: string | null;
+  subtype: string | null;
+}
+
+export interface TradedAnalysisResponse {
+  positions: TradedPosition[];
+  realized_pnl: number;
+  realized_pnl_by_kind: Partial<Record<InstrumentKind, number>>;
+  base_currency: string;
+  allowed_instrument_kinds: InstrumentKind[];
+}
+
+export type TradedPerformanceResponse = InvestmentPerformanceResponse;
+export type TradedSplit = StockSplit;
+export type TradedSectionImporter = ImporterCatalogItem;
+export interface TradedChartResponse extends Omit<FundChartResponse, "data"> {
+  data: Array<
+    FundChartPoint & Partial<Omit<MarketChartCandle, "date" | "close">>
+  >;
+}
+
 export interface FxRateItem {
   id: string;
   quote_currency: string;

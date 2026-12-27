@@ -8,8 +8,18 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count
 from rest_framework.request import Request
 
+from apps.api.section_projection import (
+    section_preference_fields,
+    section_row,
+    section_rows_queryset,
+)
 from apps.common.i18n import effective_language, installation_language
 from apps.common.models import InstallationSettings
+from apps.common.section_preferences import (
+    EffectiveSectionPreference,
+    effective_overview_sections,
+    effective_portfolio_sections,
+)
 from apps.common.summary_preferences import (
     SUMMARY_SOURCE_KEYS,
     default_summary_sources,
@@ -38,11 +48,26 @@ def user_payload(user: User, request: Request) -> dict[str, Any]:
     if active_membership_item is not None:
         active_id = str(active_membership_item.workspace_id)
         request.session["active_workspace_id"] = active_id
-        summary_sources, summary_scope = effective_summary_sources(
-            user, active_membership_item.workspace, installation
+        workspace = active_membership_item.workspace
+        summary_sources, summary_scope = effective_summary_sources(user, workspace, installation)
+        overview = effective_overview_sections(user, workspace)
+        portfolio = effective_portfolio_sections(user, workspace)
+        sections = [section_row(section) for section in section_rows_queryset(workspace)]
+        needs_onboarding = (
+            not workspace.sections.exists()
+            and not workspace.accounts.exists()
+            and not workspace.real_estate_investments.exists()
+            and not workspace.manual_assets.exists()
+            and not workspace.asset_shares.exists()
         )
     else:
         summary_sources, summary_scope = default_summary_sources(), "installation"
+        overview = EffectiveSectionPreference(
+            (), "manual_assets" in summary_sources, "workspace_default"
+        )
+        portfolio = EffectiveSectionPreference((), True, "workspace_default")
+        sections = []
+        needs_onboarding = False
     try:
         installation_sources = normalize_summary_sources(installation.default_summary_sources)
     except ValidationError:
@@ -56,6 +81,11 @@ def user_payload(user: User, request: Request) -> dict[str, Any]:
         "preferred_language": user.language or None,
         "default_language": installation_language(request),
         "default_crowdfunding_tax_rate": float(installation.default_crowdfunding_tax_rate),
+        "sections": sections,
+        "needs_onboarding": needs_onboarding,
+        **section_preference_fields("overview", overview),
+        **section_preference_fields("portfolio", portfolio),
+        "default_starter_kit": installation.default_starter_kit,
         "summary_sources": summary_sources,
         "summary_sources_scope": summary_scope,
         "default_summary_sources": installation_sources,

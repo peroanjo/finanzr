@@ -366,6 +366,23 @@ def _stored_conversions_batch(
     return resolved, missing
 
 
+def read_rates_to_base(
+    quote: str, base: str, dates: set[date], *, workspace: Workspace
+) -> dict[date, FxConversion | CurrencyConversionError]:
+    """Read a pair in bulk and keep unavailable dates independent."""
+    if quote == base:
+        return {day: FxConversion(Decimal("1"), day, "identity") for day in dates}
+
+    stored, missing = _stored_conversions_batch(quote, base, sorted(dates), workspace=workspace)
+    results: dict[date, FxConversion | CurrencyConversionError] = dict(stored)
+    for day in missing:
+        try:
+            results[day] = _fetch_pair_rate(quote, base, day)
+        except CurrencyConversionError as exc:
+            results[day] = exc
+    return results
+
+
 def rates_to_base(
     quote_currency: object,
     base_currency: object,
@@ -467,9 +484,10 @@ def rate_to_base(
     provided_date: date | None = None,
     provided_source: str = "manual",
     persist: bool = True,
+    persist_override: bool = False,
     workspace: Workspace | None = None,
 ) -> FxConversion:
-    """Resolve a rate, persisting it only when it becomes part of recorded data."""
+    """Resolve a rate. Persist supplied overrides only on explicit authorization."""
     quote = normalize_currency(quote_currency)
     base = normalize_currency(base_currency)
     if quote == base:
@@ -478,7 +496,7 @@ def rate_to_base(
         if provided_rate <= 0:
             raise CurrencyConversionError(_("The exchange rate must be greater than zero"))
         effective_date = provided_date or requested_date
-        if persist and workspace is not None:
+        if persist and persist_override and workspace is not None:
             WorkspaceFxOverride.objects.update_or_create(
                 workspace=workspace,
                 quote_currency=quote,

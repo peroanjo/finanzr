@@ -7,21 +7,27 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandParser
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts.models import Account, AccountSnapshot, FinancialProvider
 from apps.audit.models import AuditEvent
+from apps.common.models import PortfolioPreference, SummaryPreference
+from apps.imports.models import ImportBatch
 from apps.market_data.models import (
     Instrument,
     InstrumentIdentifier,
-    MarketPrice,
+    StockSplit,
+    WorkspaceFxOverride,
     WorkspaceInstrument,
+    WorkspaceMarketPriceOverride,
 )
 from apps.portfolio.models import ManualAsset
 from apps.real_estate.models import RealEstateCashFlow, RealEstateInvestment
 from apps.transactions.models import Transaction
 from apps.users.models import User
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces import section_services
+from apps.workspaces.models import AssetShare, Workspace, WorkspaceMembership, WorkspaceSection
 
 DEMO_EMAIL = "demo@finanzr.local"
 DEMO_PASSWORD = "finanzr-demo-local"
@@ -80,17 +86,21 @@ class Command(BaseCommand):
             base_currency="EUR",
             timezone="Europe/Madrid",
         )
-        WorkspaceMembership.objects.create(
+        membership = WorkspaceMembership.objects.create(
             workspace=workspace,
             user=user,
             role=WorkspaceMembership.Role.OWNER,
         )
+        created_sections = section_services.apply_starter_kit(
+            membership, "classic", language="es-ES"
+        )
+        sections = {section.template_key: section for section in created_sections}
 
         providers = self._providers()
-        self._seed_savings(workspace, providers)
-        self._seed_manual_balances(workspace, providers)
-        self._seed_market_portfolio(workspace, providers)
-        self._seed_real_estate(workspace, providers)
+        self._seed_savings(workspace, providers, sections["savings"])
+        self._seed_manual_balances(workspace, providers, sections["investment_accounts"])
+        self._seed_market_portfolio(workspace, providers, sections)
+        self._seed_real_estate(workspace, providers, sections["real_estate_crowdfunding"])
         ManualAsset.objects.create(
             workspace=workspace,
             provider_label="Cooperativa local",
@@ -110,13 +120,28 @@ class Command(BaseCommand):
         workspace = Workspace.objects.filter(slug=DEMO_WORKSPACE_SLUG).first()
         if not workspace:
             return
+        SummaryPreference.objects.filter(workspace=workspace).delete()
+        PortfolioPreference.objects.filter(workspace=workspace).delete()
+        AssetShare.objects.filter(
+            Q(target=workspace)
+            | Q(account__workspace=workspace)
+            | Q(manual_asset__workspace=workspace)
+            | Q(real_estate__workspace=workspace)
+        ).delete()
+        StockSplit.objects.filter(workspace=workspace).delete()
+        WorkspaceMarketPriceOverride.objects.filter(workspace=workspace).delete()
+        WorkspaceFxOverride.objects.filter(workspace=workspace).delete()
         Transaction.objects.filter(account__workspace=workspace).delete()
+        batches = ImportBatch.objects.filter(workspace=workspace)
+        Transaction.objects.filter(import_batch__in=batches).update(import_batch=None)
+        batches.delete()
         AccountSnapshot.objects.filter(account__workspace=workspace).delete()
         Account.objects.filter(workspace=workspace).delete()
         RealEstateCashFlow.objects.filter(investment__workspace=workspace).delete()
         RealEstateInvestment.objects.filter(workspace=workspace).delete()
         ManualAsset.objects.filter(workspace=workspace).delete()
         WorkspaceInstrument.objects.filter(workspace=workspace).delete()
+        WorkspaceSection.objects.filter(workspace=workspace).delete()
         AuditEvent.objects.filter(workspace=workspace).delete()
         workspace.delete()
 
@@ -144,6 +169,8 @@ class Command(BaseCommand):
         self,
         workspace: Workspace,
         *,
+        section: WorkspaceSection,
+        tracking_mode: str,
         kind: str,
         legacy_id: int,
         name: str,
@@ -152,6 +179,8 @@ class Command(BaseCommand):
     ) -> Account:
         return Account.objects.create(
             workspace=workspace,
+            section=section,
+            tracking_mode=tracking_mode,
             provider=provider,
             name=name,
             kind=kind,
@@ -170,21 +199,35 @@ class Command(BaseCommand):
         for closed_at, value, contribution, result in zip(
             MONTH_ENDS, values, contributions, earnings, strict=True
         ):
+            val = money(value)
+            contrib = money(contribution)
+            earn = money(result)
             AccountSnapshot.objects.create(
                 account=account,
                 date=closed_at,
-                value=money(value),
-                contribution=money(contribution),
-                earnings=money(result),
+                value=val,
+                contribution=contrib,
+                earnings=earn,
+                currency="EUR",
+                base_currency="EUR",
+                base_value=val,
+                base_contribution=contrib,
+                base_earnings=earn,
+                fx_rate_to_base=Decimal("1"),
+                fx_rate_date=closed_at,
+                fx_source="identity",
             )
 
     def _seed_savings(
         self,
         workspace: Workspace,
         providers: dict[str, FinancialProvider],
+        section: WorkspaceSection,
     ) -> None:
         current = self._account(
             workspace,
+            section=section,
+            tracking_mode=Account.TrackingMode.BALANCE,
             kind=Account.Kind.SAVINGS,
             legacy_id=1,
             name="Cuenta diaria",
@@ -193,6 +236,8 @@ class Command(BaseCommand):
         )
         remunerated = self._account(
             workspace,
+            section=section,
+            tracking_mode=Account.TrackingMode.BALANCE,
             kind=Account.Kind.SAVINGS,
             legacy_id=2,
             name="Colchón remunerado",
@@ -201,6 +246,8 @@ class Command(BaseCommand):
         )
         cash = self._account(
             workspace,
+            section=section,
+            tracking_mode=Account.TrackingMode.BALANCE,
             kind=Account.Kind.SAVINGS,
             legacy_id=3,
             name="Efectivo",
@@ -230,6 +277,7 @@ class Command(BaseCommand):
         self,
         workspace: Workspace,
         providers: dict[str, FinancialProvider],
+        section: WorkspaceSection,
     ) -> None:
         definitions = [
             (
@@ -260,6 +308,8 @@ class Command(BaseCommand):
         for legacy_id, name, provider, subtype, values, contributions in definitions:
             account = self._account(
                 workspace,
+                section=section,
+                tracking_mode=Account.TrackingMode.BALANCE,
                 kind=Account.Kind.MANUAL_INVESTMENT,
                 legacy_id=legacy_id,
                 name=name,
@@ -281,7 +331,6 @@ class Command(BaseCommand):
         name: str,
         scheme: str,
         identifier: str,
-        yahoo: str,
         metadata: dict[str, str] | None = None,
     ) -> Instrument:
         identity = (
@@ -312,31 +361,17 @@ class Command(BaseCommand):
                 is_primary=True,
             )
         WorkspaceInstrument.objects.get_or_create(workspace=workspace, instrument=instrument)
-        if (
-            yahoo
-            and not InstrumentIdentifier.objects.filter(
-                scheme=InstrumentIdentifier.Scheme.YAHOO,
-                value=yahoo,
-                venue="",
-            ).exists()
-        ):
-            InstrumentIdentifier.objects.create(
-                instrument=instrument,
-                scheme=InstrumentIdentifier.Scheme.YAHOO,
-                value=yahoo,
-                venue="",
-            )
         return instrument
 
-    def _price(self, instrument: Instrument, value: str) -> None:
-        MarketPrice.objects.update_or_create(
+    def _price(self, workspace: Workspace, instrument: Instrument, value: str) -> None:
+        WorkspaceMarketPriceOverride.objects.update_or_create(
+            workspace=workspace,
             instrument=instrument,
-            granularity=MarketPrice.Granularity.SPOT,
-            source="demo",
             defaults={
                 "quoted_at": timezone.now(),
                 "close": money(value),
                 "currency": "EUR",
+                "source": "demo",
             },
         )
 
@@ -367,6 +402,13 @@ class Command(BaseCommand):
             net_amount=amount,
             fee=money("0"),
             currency="EUR",
+            base_currency="EUR",
+            base_unit_price=price,
+            base_net_amount=amount,
+            base_fee=money("0"),
+            fx_rate_to_base=Decimal("1"),
+            fx_rate_date=traded_at,
+            fx_source="identity",
             provider_operation_type=provider_type,
             raw_metadata={"legacy_name": instrument.name, "demo": True},
         )
@@ -375,9 +417,12 @@ class Command(BaseCommand):
         self,
         workspace: Workspace,
         providers: dict[str, FinancialProvider],
+        sections: dict[str, WorkspaceSection],
     ) -> None:
         funds = self._account(
             workspace,
+            section=sections["funds"],
+            tracking_mode=Account.TrackingMode.TRADED,
             kind=Account.Kind.FUNDS,
             legacy_id=1,
             name="Cartera indexada",
@@ -386,6 +431,8 @@ class Command(BaseCommand):
         )
         stocks = self._account(
             workspace,
+            section=sections["stocks_etfs"],
+            tracking_mode=Account.TrackingMode.TRADED,
             kind=Account.Kind.STOCKS,
             legacy_id=1,
             name="Broker principal",
@@ -394,6 +441,8 @@ class Command(BaseCommand):
         )
         crypto = self._account(
             workspace,
+            section=sections["crypto"],
+            tracking_mode=Account.TrackingMode.TRADED,
             kind=Account.Kind.CRYPTO,
             legacy_id=1,
             name="Cuenta crypto",
@@ -406,8 +455,7 @@ class Command(BaseCommand):
             kind=Instrument.Kind.FUND,
             name="Indexado global",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="IE00B03HCZ61",
-            yahoo="",
+            identifier="DEMO-FUND-GLOBAL",
             metadata={"asset_class": "Renta Variable", "subtype": "Global"},
         )
         bond_fund = self._instrument(
@@ -415,8 +463,7 @@ class Command(BaseCommand):
             kind=Instrument.Kind.FUND,
             name="Bonos euro",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="IE00B18GC888",
-            yahoo="",
+            identifier="DEMO-FUND-BOND",
             metadata={"asset_class": "Renta Fija", "subtype": "Euro"},
         )
         sp500_fund = self._instrument(
@@ -424,8 +471,7 @@ class Command(BaseCommand):
             kind=Instrument.Kind.FUND,
             name="Fidelity S&P 500",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="IE00BYX5MX67",
-            yahoo="0P0001CLDM.F",
+            identifier="DEMO-FUND-SP500",
             metadata={"asset_class": "Renta Variable", "subtype": "Estados Unidos"},
         )
         emerging_fund = self._instrument(
@@ -433,8 +479,7 @@ class Command(BaseCommand):
             kind=Instrument.Kind.FUND,
             name="Vanguard Mercados Emergentes",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="IE0031786142",
-            yahoo="0P000060MS.F",
+            identifier="DEMO-FUND-EMERGING",
             metadata={"asset_class": "Renta Variable", "subtype": "Emergentes"},
         )
         apple = self._instrument(
@@ -442,51 +487,45 @@ class Command(BaseCommand):
             kind=Instrument.Kind.STOCK,
             name="Apple",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="US0378331005",
-            yahoo="AAPL",
+            identifier="DEMO-STOCK-APPLE",
         )
         world_etf = self._instrument(
             workspace,
-            kind=Instrument.Kind.STOCK,
+            kind=Instrument.Kind.ETF,
             name="ETF MSCI World",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="IE00B4L5Y983",
-            yahoo="EUNL.DE",
+            identifier="DEMO-ETF-WORLD",
         )
         microsoft = self._instrument(
             workspace,
             kind=Instrument.Kind.STOCK,
             name="Microsoft",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="US5949181045",
-            yahoo="MSFT",
+            identifier="DEMO-STOCK-MICROSOFT",
         )
         inditex = self._instrument(
             workspace,
             kind=Instrument.Kind.STOCK,
             name="Inditex",
             scheme=InstrumentIdentifier.Scheme.ISIN,
-            identifier="ES0148396007",
-            yahoo="ITX.MC",
+            identifier="DEMO-STOCK-INDITEX",
         )
         bitcoin = self._instrument(
             workspace,
             kind=Instrument.Kind.CRYPTO,
             name="Bitcoin",
             scheme=InstrumentIdentifier.Scheme.CRYPTO_SYMBOL,
-            identifier="BTC",
-            yahoo="BTC-EUR",
+            identifier="DEMO-BTC",
         )
         ethereum = self._instrument(
             workspace,
             kind=Instrument.Kind.CRYPTO,
             name="Ethereum",
             scheme=InstrumentIdentifier.Scheme.CRYPTO_SYMBOL,
-            identifier="ETH",
-            yahoo="ETH-EUR",
+            identifier="DEMO-ETH",
         )
 
-        # Yahoo quotes from 2026-07-30, converted to EUR where needed.
+        # Example spot quotes in EUR.
         for instrument, value in [
             (global_fund, "61.4591"),
             (bond_fund, "99.3291"),
@@ -499,9 +538,9 @@ class Command(BaseCommand):
             (bitcoin, "56201.97"),
             (ethereum, "1670.35"),
         ]:
-            self._price(instrument, value)
+            self._price(workspace, instrument, value)
 
-        # Historical Yahoo closes in EUR. Apple uses the same day's USD/EUR rate.
+        # Example historical closes in EUR.
         # The amount stays round and determines the number of units.
         purchases = [
             (
@@ -708,9 +747,11 @@ class Command(BaseCommand):
         self,
         workspace: Workspace,
         providers: dict[str, FinancialProvider],
+        section: WorkspaceSection,
     ) -> None:
         active = RealEstateInvestment.objects.create(
             workspace=workspace,
+            section=section,
             provider=providers["real_estate"],
             name="Residencial Valencia",
             status=RealEstateInvestment.Status.ACTIVE,
@@ -724,6 +765,7 @@ class Command(BaseCommand):
         )
         completed = RealEstateInvestment.objects.create(
             workspace=workspace,
+            section=section,
             provider=providers["real_estate"],
             name="Rehabilitación Bilbao",
             status=RealEstateInvestment.Status.COMPLETED,

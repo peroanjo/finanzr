@@ -42,8 +42,11 @@ describe("overview components", () => {
       },
     });
 
-    expect(wrapper.find(".wt-total-line").exists()).toBe(true);
-    expect(wrapper.find(".wt-comp-area").exists()).toBe(false);
+    const initialPath = wrapper.get(".wt-total-line").attributes("d");
+    expect(wrapper.get(".wt-layer--total").classes()).toContain("is-active");
+    expect(wrapper.get(".wt-layer--composition").classes()).not.toContain(
+      "is-active",
+    );
 
     await wrapper.trigger("keydown", { key: "ArrowLeft" });
     expect(wrapper.emitted("hover")?.[0]).toEqual([1]);
@@ -53,6 +56,59 @@ describe("overview components", () => {
 
     await wrapper.setProps({ mode: "composition" });
     expect(wrapper.findAll(".wt-comp-area")).toHaveLength(2);
+    expect(wrapper.get(".wt-layer--composition").classes()).toContain(
+      "is-active",
+    );
+    expect(wrapper.get(".wt-total-line").attributes("d")).toBe(initialPath);
+
+    await wrapper.setProps({ highlightedKey: "savings" });
+    const bands = wrapper.findAll(".wt-comp-band");
+    expect(bands[0].classes()).toContain("is-highlighted");
+    expect(bands[1].classes()).toContain("is-dimmed");
+    wrapper.unmount();
+  });
+
+  it("clamps stacked overview composition curves so upper sources never cross below lower ones", () => {
+    const wrapper = mount(WealthTrajectoryChart, {
+      props: {
+        labels: ["dic 25", "ene 26", "feb 26", "mar 26", "abr 26"],
+        values: [5000, 4800, 2000, 2000, 2000],
+        series: [
+          {
+            key: "stocks",
+            label: "Acciones",
+            color: "#c6822c",
+            values: [3000, 2800, 0, 0, 0],
+          },
+          {
+            key: "savings",
+            label: "Ahorro",
+            color: "#148a62",
+            values: [2000, 2000, 2000, 2000, 2000],
+          },
+        ],
+        mode: "composition",
+        totalLabel: "Patrimonio total",
+        chartLabel: "Evolución",
+      },
+    });
+
+    const areas = wrapper.findAll(".wt-comp-area");
+    expect(areas).toHaveLength(2);
+    const firstY = (d: string) =>
+      Number(d.match(/^M\s+[\d.-]+\s+([\d.-]+)/)?.[1]);
+    const lowerTopY = firstY(areas[0].attributes("d") ?? "");
+    const upperYCoords = [
+      ...(areas[1].attributes("d") ?? "").matchAll(/[MLC]\s*([^MLCZ]+)/g),
+    ]
+      .flatMap((m) =>
+        m[1]
+          .trim()
+          .split(/[\s,]+/)
+          .map(Number),
+      )
+      .filter((_, idx) => idx % 2 === 1);
+    expect(Math.max(...upperYCoords)).toBeLessThanOrEqual(lowerTopY + 0.01);
     wrapper.unmount();
   });
 

@@ -2,6 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import ChartTooltip, { type ChartTooltipRow } from "../charts/ChartTooltip.vue";
+import {
+  activeBoundaryPath,
+  buildMonotonePath,
+  computeMonotoneSegments,
+  reverseSegmentsToPath,
+  segmentsToPath,
+} from "../charts/monotoneCurve";
 import { reportingCurrency } from "../../i18n";
 import { formatCompactCurrency, niceScale } from "../overview/overviewPalette";
 
@@ -28,6 +35,7 @@ const props = defineProps<{
   series?: AccountTrajectorySeries[];
   breakdown?: AccountCapitalBreakdown | null;
   mode?: "total" | "accounts" | "breakdown";
+  highlightedKey?: string | null;
   compact?: boolean;
   chartLabel: string;
   totalLabel: string;
@@ -75,12 +83,27 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
-const stackedLayers = computed(() => {
+const activeSeries = computed(() => {
   const count = props.values.length;
   const list = props.series ?? [];
   if (!count || !list.length) return [];
+  // Stack larger / steadier accounts at the bottom so top layers stay calm.
+  return list
+    .map((item, originalIndex) => ({
+      item,
+      originalIndex,
+      weight: item.values.reduce((sum, v) => sum + Math.max(0, v), 0),
+    }))
+    .filter(({ weight }) => weight > 0)
+    .sort((a, b) => b.weight - a.weight || a.originalIndex - b.originalIndex)
+    .map(({ item }) => item);
+});
+
+const stackedLayers = computed(() => {
+  const count = props.values.length;
+  if (!count || !activeSeries.value.length) return [];
   const running = new Array<number>(count).fill(0);
-  return list.map((item) => {
+  return activeSeries.value.map((item) => {
     const base = [...running];
     const top = item.values.map((val, idx) => {
       const next = running[idx] + Math.max(0, val);
@@ -91,28 +114,28 @@ const stackedLayers = computed(() => {
   });
 });
 
+const hasComposition = computed(
+  () =>
+    !props.compact &&
+    (stackedLayers.value.length > 0 || Boolean(props.breakdown)),
+);
+
 const scale = computed(() => {
   if (!props.values.length) {
     return { min: 0, max: 100, ticks: [0, 50, 100] };
   }
   const targetTicks = props.compact ? 3 : 4;
-  if (effectiveMode.value === "accounts" && stackedLayers.value.length) {
-    const maxTop = Math.max(
+  // Keep a single shared Y-axis scale across Total / By account / Breakdown so
+  // the total trajectory stays anchored in place while composition layers reveal beneath it.
+  if (hasComposition.value) {
+    const all = [
       ...props.values,
-      ...stackedLayers.value.at(-1)!.top,
-      0,
-    );
-    const minVal = Math.min(0, ...props.values);
-    return niceScale(minVal, maxTop, targetTicks);
-  }
-  if (effectiveMode.value === "breakdown" && props.breakdown) {
-    const all = [...props.values, ...props.breakdown.capitalValues];
-    const rawMin = Math.min(...all);
-    const rawMax = Math.max(...all);
-    const span = rawMax - rawMin || Math.max(Math.abs(rawMax) * 0.15, 10);
-    const paddedMin =
-      rawMin >= 0 ? Math.max(0, rawMin - span * 0.08) : rawMin - span * 0.08;
-    return niceScale(paddedMin, rawMax + span * 0.06, targetTicks);
+      ...(stackedLayers.value.length ? stackedLayers.value.at(-1)!.top : []),
+      ...(props.breakdown ? props.breakdown.capitalValues : []),
+    ];
+    const rawMin = Math.min(0, ...all);
+    const rawMax = Math.max(0, ...all);
+    return niceScale(rawMin, rawMax, targetTicks);
   }
   const rawMin = Math.min(...props.values);
   const rawMax = Math.max(...props.values);
@@ -169,35 +192,10 @@ const xTicks = computed(() => {
     .map((index) => ({ index, x: xFor(index), label: props.labels[index] }));
 });
 
-function buildSmoothCurveSegments(
-  points: Array<{ x: number; y: number }>,
-): string {
-  let segments = "";
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const tension = 0.16;
-    const cp1x = p1.x + (p2.x - p0.x) * tension;
-    const cp1y = p1.y + (p2.y - p0.y) * tension;
-    const cp2x = p2.x - (p3.x - p1.x) * tension;
-    const cp2y = p2.y - (p3.y - p1.y) * tension;
-    segments += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
-  }
-  return segments;
-}
-
-function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
-  if (!points.length) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  return `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}${buildSmoothCurveSegments(points)}`;
-}
-
 const totalPoints = computed(() =>
   props.values.map((value, index) => ({ x: xFor(index), y: yFor(value) })),
 );
-const totalLinePath = computed(() => buildSmoothPath(totalPoints.value));
+const totalLinePath = computed(() => buildMonotonePath(totalPoints.value));
 const totalAreaPath = computed(() => {
   const pts = totalPoints.value;
   if (pts.length < 2) return "";
@@ -214,32 +212,43 @@ const isNegativeTrend = computed(() => {
   return props.values.at(-1)! < props.values[0];
 });
 
-const stackedAreaPaths = computed(() =>
-  stackedLayers.value.map((layer) => {
+const stackedAreaPaths = computed(() => {
+  const count = props.values.length;
+  if (count < 2 || !stackedLayers.value.length) return [];
+  const zeroPts = props.values.map((_, i) => ({ x: xFor(i), y: yFor(0) }));
+  let prevSegments = computeMonotoneSegments(zeroPts);
+  const lastIdx = stackedLayers.value.length - 1;
+
+  return stackedLayers.value.map((layer, idx) => {
     const topPts = layer.top.map((v, i) => ({ x: xFor(i), y: yFor(v) }));
-    const basePts = [...layer.base]
-      .map((v, i) => ({ x: xFor(i), y: yFor(v) }))
-      .reverse();
-    if (topPts.length < 2) {
-      return { ...layer, areaPath: "", linePath: "" };
-    }
-    const topPath = buildSmoothPath(topPts);
-    const reverseBase = `L ${basePts[0].x.toFixed(2)} ${basePts[0].y.toFixed(2)}${buildSmoothCurveSegments(basePts)}`;
+    const topSegments = computeMonotoneSegments(topPts, prevSegments);
+    const areaPath = `${segmentsToPath(topSegments)} ${reverseSegmentsToPath(prevSegments)} Z`;
+    const activeTopPath = activeBoundaryPath(topSegments, layer.values);
+    const separatorPath = idx < lastIdx ? activeTopPath : "";
+    prevSegments = topSegments;
     return {
       ...layer,
-      linePath: topPath,
-      areaPath: `${topPath} ${reverseBase} Z`,
+      areaPath,
+      separatorPath,
+      highlightPath: activeTopPath,
+      gradientId: `atc-band-${chartId}-${idx}`,
     };
-  }),
+  });
+});
+
+const activeHighlightKey = computed(() =>
+  effectiveMode.value === "accounts" && props.highlightedKey
+    ? props.highlightedKey
+    : null,
 );
 
 const breakdownGeometry = computed(() => {
   const bd = props.breakdown;
-  if (effectiveMode.value !== "breakdown" || !bd || props.values.length < 2) {
+  if (!bd || props.values.length < 2) {
     return null;
   }
   const capPts = bd.capitalValues.map((v, i) => ({ x: xFor(i), y: yFor(v) }));
-  const capLine = buildSmoothPath(capPts);
+  const capLine = buildMonotonePath(capPts);
   const firstX = capPts[0].x.toFixed(2);
   const lastX = capPts.at(-1)!.x.toFixed(2);
   const topY = padTop.toFixed(2);
@@ -333,6 +342,7 @@ const tooltipLeftPercent = computed(() => {
 const chartId = Math.random().toString(36).slice(2, 8);
 const gradientId = `atc-fill-${chartId}`;
 const capGradientId = `atc-cap-${chartId}`;
+const underTotalClipId = `atc-under-total-${chartId}`;
 const aboveCapClipId = `atc-above-cap-${chartId}`;
 const belowCapClipId = `atc-below-cap-${chartId}`;
 
@@ -439,6 +449,21 @@ const signedMoney = (value: number) =>
             stop-opacity="0.01"
           />
         </linearGradient>
+        <linearGradient
+          v-for="layer in stackedAreaPaths"
+          :id="layer.gradientId"
+          :key="layer.gradientId"
+          x1="0"
+          y1="0"
+          x2="0"
+          y2="1"
+        >
+          <stop offset="0%" :stop-color="layer.color" stop-opacity="0.22" />
+          <stop offset="100%" :stop-color="layer.color" stop-opacity="0.08" />
+        </linearGradient>
+        <clipPath v-if="totalAreaPath" :id="underTotalClipId">
+          <path :d="totalAreaPath" />
+        </clipPath>
         <clipPath v-if="breakdownGeometry" :id="aboveCapClipId">
           <path :d="breakdownGeometry.aboveCapPath" />
         </clipPath>
@@ -469,41 +494,74 @@ const signedMoney = (value: number) =>
         </template>
       </g>
 
-      <!-- Baseline in total mode -->
-      <line
-        v-if="effectiveMode === 'total' && baselineY !== null"
-        :x1="padLeft"
-        :x2="padLeft + plotWidth"
-        :y1="baselineY"
-        :y2="baselineY"
-        class="atc-start-baseline"
-      />
-
-      <!-- Stacked accounts mode -->
-      <g v-if="effectiveMode === 'accounts' && stackedAreaPaths.length">
-        <path
-          v-for="layer in stackedAreaPaths"
-          :key="layer.key"
-          :d="layer.areaPath"
-          :fill="layer.color"
-          class="atc-comp-area"
+      <!-- Total mode baseline and gradient fill (cross-fades beneath the stationary total curve) -->
+      <g
+        class="atc-layer atc-layer--total"
+        :class="{
+          'is-active':
+            effectiveMode === 'total' ||
+            (effectiveMode === 'accounts' && !stackedAreaPaths.length) ||
+            (effectiveMode === 'breakdown' && !breakdownGeometry),
+        }"
+      >
+        <line
+          v-if="baselineY !== null"
+          :x1="padLeft"
+          :x2="padLeft + plotWidth"
+          :y1="baselineY"
+          :y2="baselineY"
+          class="atc-start-baseline"
         />
         <path
-          v-for="layer in stackedAreaPaths"
-          :key="`${layer.key}-line`"
-          :d="layer.linePath"
-          :stroke="layer.color"
-          class="atc-comp-line"
-        />
-        <path
-          v-if="totalPoints.length > 1"
-          :d="totalLinePath"
-          class="atc-total-overlay"
+          v-if="totalAreaPath"
+          :d="totalAreaPath"
+          :fill="`url(#${gradientId})`"
         />
       </g>
 
-      <!-- Capital vs Gains breakdown mode -->
-      <g v-else-if="effectiveMode === 'breakdown' && breakdownGeometry">
+      <!-- Editorial stacked account composition clipped cleanly beneath the stationary total line -->
+      <g
+        v-if="stackedAreaPaths.length"
+        class="atc-layer atc-layer--accounts"
+        :class="{ 'is-active': effectiveMode === 'accounts' }"
+        :clip-path="totalAreaPath ? `url(#${underTotalClipId})` : undefined"
+      >
+        <g
+          v-for="(layer, idx) in stackedAreaPaths"
+          :key="layer.key"
+          class="atc-comp-band"
+          :class="{
+            'is-highlighted': activeHighlightKey === layer.key,
+            'is-dimmed':
+              activeHighlightKey !== null && activeHighlightKey !== layer.key,
+          }"
+          :style="{ '--atc-layer-delay': `${Math.min(idx, 5) * 28}ms` }"
+        >
+          <path
+            :d="layer.areaPath"
+            :fill="`url(#${layer.gradientId})`"
+            class="atc-comp-area"
+          />
+          <path
+            v-if="layer.separatorPath"
+            :d="layer.separatorPath"
+            class="atc-comp-separator"
+          />
+          <path
+            v-if="layer.highlightPath"
+            :d="layer.highlightPath"
+            :stroke="layer.color"
+            class="atc-comp-highlight"
+          />
+        </g>
+      </g>
+
+      <!-- Capital vs Gains breakdown underneath the total line -->
+      <g
+        v-if="breakdownGeometry"
+        class="atc-layer atc-layer--breakdown"
+        :class="{ 'is-active': effectiveMode === 'breakdown' }"
+      >
         <path
           :d="breakdownGeometry.capAreaPath"
           :fill="`url(#${capGradientId})`"
@@ -525,29 +583,22 @@ const signedMoney = (value: number) =>
           :stroke="breakdownGeometry.capitalColor"
           class="atc-capital-line"
         />
-        <path :d="totalLinePath" class="atc-total-line" />
       </g>
 
-      <!-- Default Total curve -->
-      <g v-else>
-        <path
-          v-if="totalAreaPath"
-          :d="totalAreaPath"
-          :fill="`url(#${gradientId})`"
-        />
-        <path
-          v-if="totalPoints.length > 1"
-          :d="totalLinePath"
-          class="atc-total-line"
-        />
-        <circle
-          v-if="totalPoints.length === 1"
-          :cx="totalPoints[0].x"
-          :cy="totalPoints[0].y"
-          r="4.5"
-          class="atc-active-dot"
-        />
-      </g>
+      <!-- Persistent Total trajectory always anchored on top -->
+      <path
+        v-if="totalPoints.length > 1"
+        :d="totalLinePath"
+        class="atc-total-line"
+        :class="{ 'is-dimmed': activeHighlightKey !== null }"
+      />
+      <circle
+        v-else-if="totalPoints.length === 1"
+        :cx="totalPoints[0].x"
+        :cy="totalPoints[0].y"
+        r="4.5"
+        class="atc-active-dot"
+      />
 
       <!-- Crosshair on hover -->
       <g v-if="hoveredPoint">
@@ -653,31 +704,81 @@ const signedMoney = (value: number) =>
   font-variant-numeric: tabular-nums;
 }
 
+.atc-layer {
+  opacity: 0;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.atc-layer.is-active {
+  opacity: 1;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.atc-layer--accounts {
+  opacity: 1;
+}
+
+.atc-comp-band {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.atc-layer--accounts.is-active .atc-comp-band {
+  opacity: 1;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1)
+    var(--atc-layer-delay, 0ms);
+}
+
+.atc-layer--accounts.is-active .atc-comp-band.is-dimmed {
+  opacity: 0.22;
+  transition: opacity 180ms ease;
+}
+
+.atc-comp-area {
+  opacity: 0.9;
+  transition: opacity 180ms ease;
+}
+
+.atc-comp-band.is-highlighted .atc-comp-area {
+  opacity: 1;
+}
+
+.atc-comp-separator {
+  fill: none;
+  stroke: var(--fz-surface);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.atc-comp-highlight {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.atc-comp-band.is-highlighted .atc-comp-highlight {
+  opacity: 0.92;
+}
+
 .atc-total-line {
   fill: none;
   stroke: var(--atc-stroke);
   stroke-width: 2.2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  transition:
+    stroke 260ms ease,
+    stroke-width 260ms ease,
+    opacity 260ms ease;
 }
 
-.atc-total-overlay {
-  fill: none;
-  stroke: var(--fz-ink);
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.72;
-}
-
-.atc-comp-area {
-  opacity: 0.24;
-}
-
-.atc-comp-line {
-  fill: none;
-  stroke-width: 1.35;
-  opacity: 0.85;
+.atc-total-line.is-dimmed {
+  opacity: 0.45;
 }
 
 .atc-gain-band {
@@ -706,5 +807,17 @@ const signedMoney = (value: number) =>
   fill: var(--atc-stroke);
   stroke: var(--fz-surface);
   stroke-width: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atc-layer,
+  .atc-layer.is-active,
+  .atc-comp-band,
+  .atc-layer--accounts.is-active .atc-comp-band,
+  .atc-comp-area,
+  .atc-comp-highlight,
+  .atc-total-line {
+    transition: none;
+  }
 }
 </style>

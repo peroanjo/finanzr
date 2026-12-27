@@ -30,34 +30,6 @@ class TransactionRequestSerializer(StrictSerializer):
     market = serializers.CharField(required=False, allow_blank=True, max_length=80)
 
 
-class FundTransactionRequestSerializer(TransactionRequestSerializer):
-    isin = serializers.CharField(required=True)
-    unit_price = serializers.DecimalField(max_digits=24, decimal_places=8, required=True)
-
-
-class StockTransactionRequestSerializer(TransactionRequestSerializer):
-    isin = serializers.CharField(required=True)
-    unit_price = serializers.DecimalField(max_digits=24, decimal_places=8, required=True)
-    is_saveback = serializers.BooleanField(required=False)
-
-
-class CryptoTransactionRequestSerializer(TransactionRequestSerializer):
-    symbol = serializers.CharField(required=True)
-    unit_price = serializers.DecimalField(max_digits=24, decimal_places=8, required=True)
-
-
-class FundTransactionUpdateRequestSerializer(FundTransactionRequestSerializer):
-    pass
-
-
-class StockTransactionUpdateRequestSerializer(StockTransactionRequestSerializer):
-    pass
-
-
-class CryptoTransactionUpdateRequestSerializer(CryptoTransactionRequestSerializer):
-    pass
-
-
 class TransactionResponseSerializer(serializers.Serializer[dict[str, Any]]):
     id = serializers.UUIDField()
     account_id = serializers.UUIDField()
@@ -82,16 +54,3 @@ class TransactionResponseSerializer(serializers.Serializer[dict[str, Any]]):
     fx_source = serializers.CharField()
     market = serializers.CharField()
     provider_operation_type = serializers.CharField(allow_blank=True)
-
-
-class FundTransactionResponseSerializer(TransactionResponseSerializer):
-    isin = serializers.CharField()
-
-
-class StockTransactionResponseSerializer(TransactionResponseSerializer):
-    isin = serializers.CharField()
-    is_saveback = serializers.BooleanField()
-
-
-class CryptoTransactionResponseSerializer(TransactionResponseSerializer):
-    symbol = serializers.CharField()

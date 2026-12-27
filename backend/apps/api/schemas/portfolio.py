@@ -5,6 +5,7 @@ from typing import Any
 from rest_framework import serializers
 
 from apps.api.schemas.common import StrictSerializer
+from apps.api.schemas.sections import PREFERENCE_SCOPES, SectionBreakdownSerializer
 
 
 class ManualAssetRequestSerializer(StrictSerializer):
@@ -33,50 +34,6 @@ class ManualAssetResponseSerializer(serializers.Serializer[dict[str, Any]]):
     currency = serializers.CharField()
 
 
-class NativePositionResponseSerializer(serializers.Serializer[dict[str, Any]]):
-    """Common public DTO for a calculated traded position."""
-
-    instrument_id = serializers.UUIDField()
-    kind = serializers.ChoiceField(choices=("fund", "stock", "crypto"))
-    name = serializers.CharField()
-    quantity = serializers.FloatField()
-    cost = serializers.FloatField()
-    current_price = serializers.FloatField(allow_null=True)
-    current_value = serializers.FloatField(allow_null=True)
-    unrealized_pnl = serializers.FloatField(allow_null=True)
-    realized_pnl = serializers.FloatField(allow_null=True)
-    currency = serializers.CharField()
-    base_currency = serializers.CharField()
-
-
-class NativeFundPositionResponseSerializer(NativePositionResponseSerializer):
-    """Fund-only classification and NAV fields."""
-
-    kind = serializers.ChoiceField(choices=("fund",))
-    asset_class = serializers.CharField()
-    subtype = serializers.CharField()
-    average_price = serializers.FloatField()
-    return_percent = serializers.FloatField(allow_null=True)
-
-
-class FundAnalysisResponseSerializer(serializers.Serializer[dict[str, Any]]):
-    positions = NativeFundPositionResponseSerializer(many=True)
-    realized_pnl = serializers.FloatField()
-    base_currency = serializers.CharField()
-
-
-class NativeStockPositionResponseSerializer(NativePositionResponseSerializer):
-    """Stock position response with a literal discriminator."""
-
-    kind = serializers.ChoiceField(choices=("stock",))
-
-
-class NativeCryptoPositionResponseSerializer(NativePositionResponseSerializer):
-    """Crypto position response with a literal discriminator."""
-
-    kind = serializers.ChoiceField(choices=("crypto",))
-
-
 class PortfolioAnalysisItemSerializer(serializers.Serializer[dict[str, Any]]):
     id = serializers.CharField()
     nombre = serializers.CharField()
@@ -89,11 +46,24 @@ class PortfolioAnalysisItemSerializer(serializers.Serializer[dict[str, Any]]):
     valor = serializers.FloatField()
     peso = serializers.FloatField()
     origen = serializers.CharField()
+    section_id = serializers.UUIDField(required=False)
+    section_name = serializers.CharField(required=False)
+    currency = serializers.CharField(required=False)
 
 
 class PortfolioAnalysisResponseSerializer(serializers.Serializer[dict[str, Any]]):
     total = serializers.FloatField()
     items = PortfolioAnalysisItemSerializer(many=True)
+
+
+class SectionPortfolioFieldsSerializer(serializers.Serializer[dict[str, Any]]):
+    """Additional fields returned for section-based workspaces."""
+
+    portfolio_section_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    portfolio_include_manual_assets = serializers.BooleanField(required=False)
+    portfolio_preference_scope = serializers.ChoiceField(choices=PREFERENCE_SCOPES, required=False)
+    section_breakdown = SectionBreakdownSerializer(many=True, required=False)
+    manual_assets_value = serializers.FloatField(required=False)
 
 
 class InvestmentPerformancePointSerializer(serializers.Serializer[dict[str, Any]]):

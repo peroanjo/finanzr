@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ChartOperation } from "../domain/chartOperations";
+import type {
+  ChartAdjustment,
+  ChartOperation,
+} from "../domain/chartOperations";
 import { condenseCandlesticks } from "../domain/investments/candlestickDensity";
 import type { NormalizedCandlestickChartPoint } from "../domain/investments";
 import { reportingCurrency } from "../i18n";
@@ -14,10 +17,16 @@ const props = withDefaults(
     densityMode?: "auto" | "manual";
     /** Trade pins are kept explicit so consuming views can document their visual contract. */
     operationMarkerShape?: "pin";
+    formatPrice?: (value: number) => string;
+    formatUnitPrice?: (value: number) => string;
+    formatQuantity?: (value: number | string) => string;
   }>(),
   {
     densityMode: "auto",
     operationMarkerShape: "pin",
+    formatPrice: undefined,
+    formatUnitPrice: undefined,
+    formatQuantity: undefined,
   },
 );
 const { locale, t } = useI18n();
@@ -175,7 +184,9 @@ const domain = computed(() => {
   });
   const minimum = Math.min(...values);
   const maximum = Math.max(...values);
-  const span = Math.max(maximum - minimum, maximum * 0.025, 1);
+  const minSpan =
+    maximum > 0 && maximum < 1 ? Math.max(maximum * 0.05, 1e-12) : 1;
+  const span = Math.max(maximum - minimum, maximum * 0.025, minSpan);
   // Reserve outer padding so local trade pins at the chart extremes remain fully visible.
   const paddingFraction = markerDomainPadding / plotHeight;
   const valuePadding =
@@ -201,7 +212,7 @@ function xFor(timestamp: number) {
 }
 
 function yFor(value: number) {
-  const span = Math.max(domain.value.maximum - domain.value.minimum, 1);
+  const span = domain.value.maximum - domain.value.minimum || 1;
   return bounds.top + ((domain.value.maximum - value) / span) * plotHeight;
 }
 
@@ -340,9 +351,39 @@ const tooltip = computed(() => {
 });
 
 function formatCandlePrice(value: number) {
+  if (props.formatPrice) return props.formatPrice(value);
   return Math.abs(value) < 1000
     ? preciseMoney.value.format(value)
     : money.value.format(value);
+}
+
+function formatAxisPrice(value: number) {
+  if (props.formatPrice) return props.formatPrice(value);
+  return money.value.format(value);
+}
+
+function formatOperationUnitPrice(value: number) {
+  if (props.formatUnitPrice) return props.formatUnitPrice(value);
+  return money.value.format(value);
+}
+
+function formatOperationQuantity(operation: {
+  quantity: number;
+  quantity_exact?: string;
+}) {
+  if (props.formatQuantity)
+    return props.formatQuantity(operation.quantity_exact ?? operation.quantity);
+  return quantity.value.format(operation.quantity);
+}
+
+function formatChartAdjustment(adjustment: ChartAdjustment) {
+  if (adjustment.kind === "stock_splits" && adjustment.splits?.length) {
+    const details = adjustment.splits
+      .map((split) => `${split.ratio}:1 · ${split.effective_date}`)
+      .join(" · ");
+    return `${t("shared.candlestick.stockSplits")} · ${details}`;
+  }
+  return adjustment.label ?? "";
 }
 const yTicks = computed(() =>
   Array.from({ length: 5 }, (_, index) => {
@@ -415,6 +456,8 @@ const operationMarkers = computed(() => {
       ...firstOperation,
       id: group.map((item) => item.operation.id).join(":"),
       quantity: titles,
+      quantity_exact:
+        operationCount === 1 ? firstOperation.quantity_exact : undefined,
       net_amount: group.reduce(
         (total, item) => total + item.operation.net_amount,
         0,
@@ -628,7 +671,7 @@ function handlePointerLeave(event: PointerEvent) {
               :y2="tick.y"
             />
             <text :x="width - bounds.right + 10" :y="tick.y + 4">
-              {{ money.format(tick.value) }}
+              {{ formatAxisPrice(tick.value) }}
             </text>
           </template>
         </g>
@@ -702,7 +745,7 @@ function handlePointerLeave(event: PointerEvent) {
           <text :x="width - bounds.right - 6" :y="averageY - 7">
             {{
               t("shared.candlestick.averagePrice", {
-                value: money.format(averagePrice ?? 0),
+                value: formatAxisPrice(averagePrice ?? 0),
               })
             }}
           </text>
@@ -879,7 +922,7 @@ function handlePointerLeave(event: PointerEvent) {
                   :y="row.y + 34"
                 >
                   {{
-                    `${quantity.format(row.operation.quantity)} ${operationAssetId(row.operation)} · ${money.format(row.operation.unit_price)} / ${t("shared.candlestick.unit")} · ${t("shared.candlestick.fee", { value: preciseMoney.format(row.operation.fee) })}`
+                    `${formatOperationQuantity(row.operation)} ${operationAssetId(row.operation)} · ${formatOperationUnitPrice(row.operation.unit_price)} / ${t("shared.candlestick.unit")} · ${t("shared.candlestick.fee", { value: preciseMoney.format(row.operation.fee) })}`
                   }}
                 </text>
                 <text
@@ -890,7 +933,9 @@ function handlePointerLeave(event: PointerEvent) {
                 >
                   {{
                     t("shared.candlestick.chartAdjustment", {
-                      label: row.operation.chartAdjustment.label,
+                      label: formatChartAdjustment(
+                        row.operation.chartAdjustment,
+                      ),
                     })
                   }}
                 </text>
@@ -903,7 +948,7 @@ function handlePointerLeave(event: PointerEvent) {
                 :y="operationTooltip.y + 60"
               >
                 {{
-                  `${quantity.format(operationTooltip.marker.quantity)} ${operationAssetId(operationTooltip.marker)} · ${money.format(operationTooltip.marker.unit_price)} / ${t("shared.candlestick.unit")}`
+                  `${formatOperationQuantity(operationTooltip.marker)} ${operationAssetId(operationTooltip.marker)} · ${formatOperationUnitPrice(operationTooltip.marker.unit_price)} / ${t("shared.candlestick.unit")}`
                 }}
               </text>
               <text
@@ -928,7 +973,9 @@ function handlePointerLeave(event: PointerEvent) {
               >
                 {{
                   t("shared.candlestick.chartAdjustment", {
-                    label: operationTooltip.marker.chartAdjustment.label,
+                    label: formatChartAdjustment(
+                      operationTooltip.marker.chartAdjustment,
+                    ),
                   })
                 }}
               </text>

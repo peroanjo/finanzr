@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
-import { api, json } from "../api/client";
+import { api, isWorkspaceContextChangedError, json } from "../api/client";
 import { splitCurrencyParts } from "../components/overview/overviewPalette";
 import PortfolioDonut, {
   type PortfolioExposureItem,
@@ -10,6 +10,7 @@ import PortfolioDonut, {
 import { registerMessages, reportingCurrency } from "../i18n";
 import { balanceChartMessages } from "../i18n/balanceChartMessages";
 import { portfolioMessages } from "../i18n/portfolioMessages";
+import { useOptionalSessionStore } from "../stores/session";
 import type {
   ManualAsset,
   ManualAssetRequest,
@@ -24,6 +25,11 @@ type Grouping = "asset" | "class" | "subtype" | "account" | "platform";
 type Sort = "value" | "name" | "weight";
 
 const { t, n, locale } = useI18n();
+const session = useOptionalSessionStore();
+const refreshEvents = [
+  "finanzr:sections-updated",
+  "finanzr:portfolio-preferences-updated",
+] as const;
 
 interface GroupedExposure {
   rawKey: string;
@@ -58,14 +64,16 @@ const palette = [
   "#4c7b9b",
 ];
 
-const sourceRoutes: Record<
+const fallbackSourceRoutes: Record<
   Exclude<PortfolioAnalysisItem["origen"], "manual">,
   string
 > = {
   fund: "/fondos",
   stock: "/acciones",
+  etf: "/acciones",
   crypto: "/crypto",
   real_estate: "/inmobiliario",
+  balance_account: "/ahorro",
 };
 
 const groupings = computed<
@@ -102,8 +110,10 @@ const sourceLabels = computed<Record<PortfolioAnalysisItem["origen"], string>>(
   () => ({
     fund: t("portfolio.sources.fund"),
     stock: t("portfolio.sources.stock"),
+    etf: t("portfolio.sources.etf"),
     crypto: t("portfolio.sources.crypto"),
     real_estate: t("portfolio.sources.realEstate"),
+    balance_account: t("portfolio.sources.balanceAccount"),
     manual: t("portfolio.sources.manual"),
   }),
 );
@@ -372,19 +382,70 @@ function clearFilters() {
   platformFilter.value = "all";
 }
 
+const sectionSlugById = computed(() => {
+  const map = new Map<string, string>();
+  for (const section of session?.activeSections ?? []) {
+    map.set(section.id, section.slug);
+  }
+  for (const section of portfolio.value?.section_breakdown ?? []) {
+    map.set(section.section_id, section.slug);
+  }
+  return map;
+});
+
+function itemRoute(item: PortfolioAnalysisItem): string {
+  if (item.section_id) {
+    const slug = sectionSlugById.value.get(item.section_id);
+    if (slug) return `/s/${slug}`;
+  }
+  if (item.origen === "manual") return "/portfolio";
+  return fallbackSourceRoutes[item.origen];
+}
+
+function itemSubtitle(item: PortfolioAnalysisItem): string {
+  if (item.identificador) return item.identificador;
+  if (item.origen === "balance_account" && item.section_name) {
+    return `${sourceLabels.value.balance_account} · ${item.section_name}`;
+  }
+  return sourceLabels.value[item.origen];
+}
+
+function openPortfolioSections() {
+  window.dispatchEvent(
+    new CustomEvent("finanzr:open-settings", {
+      detail: { area: "sections", tab: "portfolio" },
+    }),
+  );
+}
+
+let activeLoadId = 0;
+
 async function load() {
+  const loadId = ++activeLoadId;
   loading.value = true;
   error.value = "";
+  let superseded = false;
   try {
-    portfolio.value = await api<PortfolioAnalysisResponse>(
-      "/portfolio-analysis",
-    );
+    const next = await api<PortfolioAnalysisResponse>("/portfolio-analysis");
+    if (loadId !== activeLoadId) return;
+    portfolio.value = next;
   } catch (reason) {
+    if (loadId !== activeLoadId) return;
+    if (isWorkspaceContextChangedError(reason)) {
+      superseded = true;
+      return;
+    }
     error.value =
       reason instanceof Error ? reason.message : t("portfolio.errors.load");
   } finally {
-    loading.value = false;
+    if (loadId === activeLoadId && !superseded) {
+      loading.value = false;
+    }
   }
+}
+
+function refreshAfterPreferenceChange() {
+  void load();
 }
 
 function openManualCreate() {
@@ -480,7 +541,19 @@ watch([sourceFilter, classFilter, accountFilter, platformFilter], () => {
   }
 });
 
-onMounted(load);
+onMounted(() => {
+  for (const eventName of refreshEvents) {
+    window.addEventListener(eventName, refreshAfterPreferenceChange);
+  }
+  void load();
+});
+
+onBeforeUnmount(() => {
+  activeLoadId += 1;
+  for (const eventName of refreshEvents) {
+    window.removeEventListener(eventName, refreshAfterPreferenceChange);
+  }
+});
 </script>
 
 <template>
@@ -502,6 +575,13 @@ onMounted(load);
     <template v-else-if="portfolio">
       <Teleport to="#app-topbar-page-actions">
         <div class="pf-topbar-actions">
+          <button
+            class="pf-configure-action"
+            type="button"
+            @click="openPortfolioSections"
+          >
+            {{ t("portfolio.actions.configureSections") }}
+          </button>
           <button
             class="pf-manual-action"
             type="button"
@@ -797,14 +877,16 @@ onMounted(load);
               <span class="pf-cell-stack">
                 <strong>{{ item.nombre }}</strong>
                 <small :class="{ 'is-mono': Boolean(item.identificador) }">
-                  {{ item.identificador || sourceLabels[item.origen] }}
+                  {{ itemSubtitle(item) }}
                 </small>
               </span>
             </div>
 
             <div class="pf-cell-stack">
               <strong>{{ classificationLabel(item.clase) }}</strong>
-              <small>{{ classificationLabel(item.subtipo) }}</small>
+              <small>{{
+                classificationLabel(item.subtipo) || sourceLabels[item.origen]
+              }}</small>
             </div>
 
             <div class="pf-cell-stack">
@@ -830,11 +912,7 @@ onMounted(load);
               >
                 {{ t("common.edit") }}
               </button>
-              <RouterLink
-                v-else
-                :to="sourceRoutes[item.origen]"
-                class="pf-source-link"
-              >
+              <RouterLink v-else :to="itemRoute(item)" class="pf-source-link">
                 {{ t("portfolio.automatic") }}
                 <span aria-hidden="true">›</span>
               </RouterLink>

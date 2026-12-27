@@ -3,13 +3,17 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { registerMessages } from "../../i18n";
 import { workspaceMessages } from "../../i18n/workspaceMessages";
-registerMessages(workspaceMessages);
+import type { WorkspaceSection } from "../../types/api";
 import {
+  compatibleSectionsForResource,
   resourceKey,
-  type ShareResource,
   type ResourceShare,
+  type ShareResource,
   type WorkspaceShares,
 } from "./workspaceSharing";
+
+registerMessages(workspaceMessages);
+
 const props = defineProps<{
   data: WorkspaceShares;
   workspaceId: string;
@@ -18,72 +22,39 @@ const props = defineProps<{
   error: string;
   status: string;
 }>();
+
 const emit = defineEmits<{
-  share: [items: ShareResource[], access: string];
+  share: [
+    items: ShareResource[],
+    access: string,
+    targetSections?: Record<string, string | null>,
+  ];
   revoke: [share: ResourceShare];
   permission: [share: ResourceShare, access: string];
+  targetSection: [share: ResourceShare, targetSectionId: string];
 }>();
+
 const { t } = useI18n();
 const board = ref<HTMLElement>();
 let focusKey = "";
 let focusPending = false;
-let focusAction: "share" | "revoke" | "permission" | "all" = "all";
-function requestShare(items: ShareResource[]) {
-  focusPending = true;
-  focusKey = items.length === 1 ? resourceKey(items[0]) : "";
-  focusAction = items.length === 1 ? "share" : "all";
-  emit("share", items, access.value);
-}
-function requestRevoke(share: ResourceShare) {
-  focusPending = true;
-  focusKey = `${share.kind}:${share.resource_id}`;
-  focusAction = "revoke";
-  emit("revoke", share);
-}
-function requestPermission(share: ResourceShare, value: string) {
-  focusPending = true;
-  focusKey = `${share.kind}:${share.resource_id}`;
-  focusAction = "permission";
-  emit("permission", share, value);
-}
-watch(
-  () => props.busy,
-  async (busy, wasBusy) => {
-    if (busy || !wasBusy || !focusPending) return;
-    focusPending = false;
-    if (
-      document.activeElement !== document.body &&
-      !board.value?.contains(document.activeElement)
-    )
-      return;
-    await nextTick();
-    const controls = [
-      ...(board.value?.querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
-        "[data-resource-key]",
-      ) ?? []),
-    ].filter(
-      (element) =>
-        element.dataset.resourceKey === focusKey && !element.disabled,
-    );
-    const target =
-      controls.find((element) =>
-        focusAction === "permission"
-          ? element.tagName === "SELECT"
-          : element.classList.contains(
-              focusAction === "revoke" ? "sharing-add" : "sharing-remove",
-            ),
-      ) ??
-      controls[0] ??
-      board.value?.querySelector<HTMLElement>(".sharing-status") ??
-      board.value?.querySelector<HTMLElement>("input[type=search]");
-    target?.focus({ preventScroll: true });
-  },
-);
+let focusAction: "share" | "revoke" | "permission" | "section" | "all" = "all";
+
 const access = ref("read");
 const search = ref("");
-const canShare = computed(() =>
-  props.data.targets.some((item) => item.id === props.workspaceId),
+const selectedTargetSections = ref<Record<string, string>>({});
+
+const activeTarget = computed(() =>
+  props.data.targets.find((item) => item.id === props.workspaceId),
 );
+const canShare = computed(() => Boolean(activeTarget.value));
+const targetHasSectionsContract = computed(
+  () => activeTarget.value?.sections !== undefined,
+);
+const targetSections = computed<WorkspaceSection[]>(
+  () => activeTarget.value?.sections ?? [],
+);
+
 const incoming = computed(() =>
   props.data.incoming.filter((item) => item.target_id === props.workspaceId),
 );
@@ -117,6 +88,139 @@ const shownNative = computed(() =>
   native.value.filter((item) => matches(item.name)),
 );
 const total = computed(() => incoming.value.length + native.value.length);
+
+function needsTargetSection(kind: string): boolean {
+  return targetHasSectionsContract.value && kind !== "manual_asset";
+}
+
+function compatibleForAvailable(item: ShareResource): WorkspaceSection[] {
+  return compatibleSectionsForResource(item, targetSections.value);
+}
+
+function compatibleForShare(share: ResourceShare): WorkspaceSection[] {
+  return compatibleSectionsForResource(share, targetSections.value);
+}
+
+function effectiveSelectedSectionId(item: ShareResource): string | null {
+  if (!needsTargetSection(item.kind)) return null;
+  const options = compatibleForAvailable(item);
+  if (!options.length) return null;
+  const chosen = selectedTargetSections.value[resourceKey(item)];
+  if (chosen && options.some((section) => section.id === chosen)) {
+    return chosen;
+  }
+  return options[0].id;
+}
+
+function isResourceShareable(item: ShareResource): boolean {
+  if (!canShare.value) return false;
+  if (!needsTargetSection(item.kind)) return true;
+  return compatibleForAvailable(item).length > 0;
+}
+
+const shareableAvailable = computed(() =>
+  available.value.filter((item) => isResourceShareable(item)),
+);
+
+watch(
+  () => [props.workspaceId, props.data.resources, targetSections.value],
+  () => {
+    const next: Record<string, string> = {};
+    for (const item of available.value) {
+      const id = effectiveSelectedSectionId(item);
+      if (id) next[resourceKey(item)] = id;
+    }
+    selectedTargetSections.value = next;
+  },
+  { deep: true, immediate: true },
+);
+
+function setSelectedTargetSection(item: ShareResource, sectionId: string) {
+  selectedTargetSections.value = {
+    ...selectedTargetSections.value,
+    [resourceKey(item)]: sectionId,
+  };
+}
+
+function requestShare(items: ShareResource[]) {
+  const validItems = items.filter((item) => isResourceShareable(item));
+  if (!validItems.length) return;
+  focusPending = true;
+  focusKey = validItems.length === 1 ? resourceKey(validItems[0]) : "";
+  focusAction = validItems.length === 1 ? "share" : "all";
+  if (targetHasSectionsContract.value) {
+    const sectionMap: Record<string, string | null> = {};
+    for (const item of validItems) {
+      sectionMap[resourceKey(item)] = effectiveSelectedSectionId(item);
+    }
+    emit("share", validItems, access.value, sectionMap);
+  } else {
+    emit("share", validItems, access.value);
+  }
+}
+
+function requestRevoke(share: ResourceShare) {
+  focusPending = true;
+  focusKey = `${share.kind}:${share.resource_id}`;
+  focusAction = "revoke";
+  emit("revoke", share);
+}
+
+function requestPermission(share: ResourceShare, value: string) {
+  focusPending = true;
+  focusKey = `${share.kind}:${share.resource_id}`;
+  focusAction = "permission";
+  emit("permission", share, value);
+}
+
+function requestTargetSection(share: ResourceShare, sectionId: string) {
+  if (!sectionId) return;
+  focusPending = true;
+  focusKey = `${share.kind}:${share.resource_id}`;
+  focusAction = "section";
+  emit("targetSection", share, sectionId);
+}
+
+watch(
+  () => props.busy,
+  async (busy, wasBusy) => {
+    if (busy || !wasBusy || !focusPending) return;
+    focusPending = false;
+    if (
+      document.activeElement !== document.body &&
+      !board.value?.contains(document.activeElement)
+    )
+      return;
+    await nextTick();
+    const controls = [
+      ...(board.value?.querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
+        "[data-resource-key]",
+      ) ?? []),
+    ].filter(
+      (element) =>
+        element.dataset.resourceKey === focusKey && !element.disabled,
+    );
+    const target =
+      controls.find((element) => {
+        if (focusAction === "permission") {
+          return (
+            element.tagName === "SELECT" &&
+            !element.classList.contains("sharing-section-select")
+          );
+        }
+        if (focusAction === "section") {
+          return element.classList.contains("sharing-section-select");
+        }
+        return element.classList.contains(
+          focusAction === "revoke" ? "sharing-add" : "sharing-remove",
+        );
+      }) ??
+      controls[0] ??
+      board.value?.querySelector<HTMLElement>(".sharing-status") ??
+      board.value?.querySelector<HTMLElement>("input[type=search]");
+    target?.focus({ preventScroll: true });
+  },
+);
 </script>
 
 <template>
@@ -168,33 +272,78 @@ const total = computed(() => incoming.value.length + native.value.length);
           <button
             class="share-all"
             type="button"
-            :disabled="busy || !canShare || !available.length"
-            @click="requestShare(available)"
+            :disabled="busy || !canShare || !shareableAvailable.length"
+            @click="requestShare(shareableAvailable)"
           >
             {{ t("workspace.shareAll") }} <span aria-hidden="true">→</span>
           </button>
         </header>
         <ul :aria-label="t('workspace.yourAssets')" class="sharing-list">
-          <li v-for="item in shownAvailable" :key="resourceKey(item)">
-            <button
-              class="sharing-add"
-              :data-resource-key="resourceKey(item)"
-              type="button"
-              :disabled="busy || !canShare"
-              :aria-label="t('workspace.shareAsset', { name: item.name })"
-              @click="requestShare([item])"
-            >
-              <span class="sharing-resource"
-                ><strong>{{ item.name }}</strong
-                ><small
-                  >{{ t(`workspace.kinds.${item.kind}`)
-                  }}<template v-if="item.workspace_name">
-                    · {{ item.workspace_name }}</template
-                  ></small
-                ></span
+          <li
+            v-for="item in shownAvailable"
+            :key="resourceKey(item)"
+            class="sharing-available-item"
+          >
+            <div class="sharing-available-row">
+              <button
+                class="sharing-add"
+                :data-resource-key="resourceKey(item)"
+                type="button"
+                :disabled="busy || !isResourceShareable(item)"
+                :aria-label="t('workspace.shareAsset', { name: item.name })"
+                @click="requestShare([item])"
               >
-              <span class="sharing-arrow" aria-hidden="true">→</span>
-            </button>
+                <span class="sharing-resource"
+                  ><strong>{{ item.name }}</strong
+                  ><small
+                    >{{ t(`workspace.kinds.${item.kind}`)
+                    }}<template v-if="item.workspace_name">
+                      · {{ item.workspace_name }}</template
+                    ></small
+                  ></span
+                >
+                <span class="sharing-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
+            <div
+              v-if="canShare && needsTargetSection(item.kind)"
+              class="sharing-target-section-bar"
+            >
+              <label
+                v-if="compatibleForAvailable(item).length"
+                class="sharing-target-label"
+              >
+                <span>{{ t("workspace.chooseTargetSection") }}</span>
+                <select
+                  class="sharing-section-select"
+                  :data-resource-key="resourceKey(item)"
+                  :value="effectiveSelectedSectionId(item) ?? ''"
+                  :disabled="busy"
+                  :aria-label="
+                    t('workspace.assetTargetSection', { name: item.name })
+                  "
+                  @change="
+                    setSelectedTargetSection(
+                      item,
+                      ($event.target as HTMLSelectElement).value,
+                    )
+                  "
+                >
+                  <option
+                    v-for="section in compatibleForAvailable(item)"
+                    :key="section.id"
+                    :value="section.id"
+                  >
+                    {{ section.name }}
+                  </option>
+                </select>
+              </label>
+              <p v-else class="sharing-incompatible-notice" role="note">
+                {{
+                  t("workspace.noCompatibleSection", { name: workspaceName })
+                }}
+              </p>
+            </div>
           </li>
           <li v-if="!shownAvailable.length" class="sharing-empty">
             {{
@@ -242,33 +391,89 @@ const total = computed(() => incoming.value.length + native.value.length);
             <span v-else class="sharing-other-mark" aria-hidden="true">↳</span>
             <span class="sharing-resource"
               ><strong>{{ share.name }}</strong
-              ><small>{{
-                t(
-                  ownedShares.has(share.id)
-                    ? `workspace.kinds.${share.kind}`
-                    : "workspace.fromMember",
-                )
-              }}</small></span
+              ><small
+                >{{
+                  t(
+                    ownedShares.has(share.id)
+                      ? `workspace.kinds.${share.kind}`
+                      : "workspace.fromMember",
+                  )
+                }}<template v-if="share.target_section_name">
+                  ·
+                  {{
+                    t("workspace.targetSectionBadge", {
+                      section: share.target_section_name,
+                    })
+                  }}</template
+                ></small
+              ></span
             >
-            <select
-              v-if="ownedShares.has(share.id)"
-              :data-resource-key="`${share.kind}:${share.resource_id}`"
-              :value="share.access"
-              :disabled="busy || !canShare"
-              :aria-label="t('workspace.assetPermission', { name: share.name })"
-              @change="
-                requestPermission(
-                  share,
-                  ($event.target as HTMLSelectElement).value,
-                )
-              "
-            >
-              <option value="read">{{ t("workspace.read") }}</option>
-              <option value="edit">{{ t("workspace.edit") }}</option>
-            </select>
-            <small v-else class="sharing-access">{{
-              t(`workspace.${share.access}`)
-            }}</small>
+            <div class="sharing-row-controls">
+              <select
+                v-if="
+                  ownedShares.has(share.id) &&
+                  canShare &&
+                  needsTargetSection(share.kind) &&
+                  compatibleForShare(share).length
+                "
+                class="sharing-section-select"
+                :data-resource-key="`${share.kind}:${share.resource_id}`"
+                :value="share.target_section_id ?? ''"
+                :disabled="busy"
+                :aria-label="
+                  t('workspace.assetTargetSection', { name: share.name })
+                "
+                @change="
+                  requestTargetSection(
+                    share,
+                    ($event.target as HTMLSelectElement).value,
+                  )
+                "
+              >
+                <option v-if="!share.target_section_id" value="" disabled>
+                  {{ t("workspace.chooseTargetSection") }}
+                </option>
+                <option
+                  v-if="
+                    share.target_section_id &&
+                    !compatibleForShare(share).some(
+                      (section) => section.id === share.target_section_id,
+                    )
+                  "
+                  :value="share.target_section_id"
+                >
+                  {{ share.target_section_name ?? share.target_section_id }}
+                </option>
+                <option
+                  v-for="section in compatibleForShare(share)"
+                  :key="section.id"
+                  :value="section.id"
+                >
+                  {{ section.name }}
+                </option>
+              </select>
+              <select
+                v-if="ownedShares.has(share.id)"
+                :data-resource-key="`${share.kind}:${share.resource_id}`"
+                :value="share.access"
+                :disabled="busy || !canShare"
+                :aria-label="
+                  t('workspace.assetPermission', { name: share.name })
+                "
+                @change="
+                  requestPermission(
+                    share,
+                    ($event.target as HTMLSelectElement).value,
+                  )
+                "
+              >
+                <option value="read">{{ t("workspace.read") }}</option>
+                <option value="edit">{{ t("workspace.edit") }}</option>
+              </select>
+              <small v-else class="sharing-access">{{
+                t(`workspace.${share.access}`)
+              }}</small>
+            </div>
           </li>
           <li
             v-for="item in shownNative"
@@ -423,7 +628,7 @@ h5 {
 }
 .sharing-list {
   min-height: 180px;
-  max-height: 340px;
+  max-height: 360px;
   overflow-y: auto;
   margin: 0;
   padding: 5px;
@@ -434,6 +639,30 @@ h5 {
 }
 .sharing-list li:last-child {
   border: 0;
+}
+.sharing-available-item {
+  display: grid;
+}
+.sharing-target-section-bar {
+  padding: 0 7px 9px;
+}
+.sharing-target-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--fz-muted);
+}
+.sharing-target-label select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 10px;
+}
+.sharing-incompatible-notice {
+  margin: 0;
+  font-size: 10px;
+  color: var(--fz-negative);
 }
 .sharing-add,
 .sharing-included-row {
@@ -498,9 +727,16 @@ h5 {
   color: var(--fz-muted);
   text-align: center;
 }
+.sharing-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .sharing-included-row select {
-  max-width: 104px;
-  padding: 5px 3px;
+  max-width: 114px;
+  padding: 5px 4px;
   font-size: 10px;
 }
 .sharing-access {

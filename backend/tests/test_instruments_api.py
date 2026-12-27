@@ -18,28 +18,49 @@ from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
+SECTION_INSTRUMENT_KEYS = {
+    "id",
+    "kind",
+    "name",
+    "quote_currency",
+    "identifiers",
+    "asset_class",
+    "subtype",
+    "is_active",
+    "isin",
+    "symbol",
+    "ticker",
+    "provider",
+}
+
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    ("collection", "identity_scheme", "identifier", "ticker"),
+    ("template_key", "kind", "identity_scheme", "identifier", "ticker"),
     [
-        ("/api/stocks", "isin", "US0378331005", "AAPL"),
-        ("/api/cryptos", "crypto_symbol", "SOL", "SOL-EUR"),
+        ("stocks_etfs", "stock", "isin", "US0378331005", "AAPL"),
+        ("crypto", "crypto", "crypto_symbol", "SOL", "SOL-EUR"),
     ],
 )
 def test_stock_and_crypto_assets_can_be_created_and_edit_their_ticker(
     traded_context: tuple[APIClient, User],
-    collection: str,
+    template_key: str,
+    kind: str,
     identity_scheme: str,
     identifier: str,
     ticker: str,
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    section = section_for(user.memberships.get().workspace, template_key)
+    collection = section_url(section, "instruments")
     transaction_count = Transaction.objects.count()
 
     created = client.post(
         collection,
         {
+            "kind": kind,
             "name": "Activo manual",
             "quote_currency": "EUR",
             "identifiers": [
@@ -51,7 +72,7 @@ def test_stock_and_crypto_assets_can_be_created_and_edit_their_ticker(
     )
 
     assert created.status_code == 201
-    assert created.json()["kind"] == ("crypto" if identity_scheme == "crypto_symbol" else "stock")
+    assert created.json()["kind"] == kind
     assert created.json()["name"] == "Activo manual"
     assert created.json()["id"]
     assert {(row["scheme"], row["value"]) for row in created.json()["identifiers"]} == {
@@ -71,7 +92,7 @@ def test_stock_and_crypto_assets_can_be_created_and_edit_their_ticker(
         for row in client.get(collection).json()
     )
 
-    updated = client.put(
+    updated = client.patch(
         f"{collection}/{created.json()['id']}",
         {
             "name": "Activo editado",
@@ -97,7 +118,15 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
 ) -> None:
     client, owner = traded_context
     workspace = Workspace.objects.get(pk=client.session["active_workspace_id"])
+    stocks_section = section_for(workspace, "stocks_etfs")
+    funds_section = section_for(workspace, "funds")
+    crypto_section = section_for(workspace, "crypto")
+    stocks_url = section_url(stocks_section, "instruments")
+    funds_url = section_url(funds_section, "instruments")
+    crypto_url = section_url(crypto_section, "instruments")
+
     body = {
+        "kind": "stock",
         "name": "Native contract stock",
         "quote_currency": "eur",
         "identifiers": [
@@ -109,19 +138,10 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
         "is_active": True,
     }
 
-    created = client.post("/api/stocks", body, format="json")
+    created = client.post(stocks_url, body, format="json")
     assert created.status_code == 201
     row = created.json()
-    assert set(row) == {
-        "id",
-        "kind",
-        "name",
-        "quote_currency",
-        "identifiers",
-        "asset_class",
-        "subtype",
-        "is_active",
-    }
+    assert set(row) == SECTION_INSTRUMENT_KEYS
     UUID(row["id"])
     assert row["kind"] == "stock"
     assert row["quote_currency"] == "EUR"
@@ -129,7 +149,7 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
 
     assert (
         client.post(
-            "/api/stocks",
+            stocks_url,
             {"nombre": "Legacy", "isin": "NATIVE-STOCK-002", "ticker": "OLD"},
             format="json",
         ).status_code
@@ -137,8 +157,9 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
     )
     assert (
         client.post(
-            "/api/stocks",
+            stocks_url,
             {
+                "kind": "stock",
                 "name": "Wrong scheme",
                 "identifiers": [{"scheme": "crypto_symbol", "value": "BTC"}],
             },
@@ -148,8 +169,9 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
     )
     assert (
         client.post(
-            "/api/cryptos",
+            crypto_url,
             {
+                "kind": "crypto",
                 "name": "Missing crypto identity",
                 "identifiers": [{"scheme": "yahoo", "value": "BTC-EUR"}],
             },
@@ -157,23 +179,14 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
         ).status_code
         == 400
     )
-    listed_funds = client.get("/api/funds")
+    listed_funds = client.get(funds_url)
     assert listed_funds.status_code == 200
     assert listed_funds.json()
     assert listed_funds.json()[0]["kind"] == "fund"
-    assert set(listed_funds.json()[0]) == {
-        "id",
-        "kind",
-        "name",
-        "quote_currency",
-        "identifiers",
-        "asset_class",
-        "subtype",
-        "is_active",
-    }
+    assert set(listed_funds.json()[0]) == SECTION_INSTRUMENT_KEYS
 
-    updated = client.put(
-        f"/api/stocks/{row['id']}",
+    updated = client.patch(
+        f"{stocks_url}/{row['id']}",
         {
             "name": "Native contract stock edited",
             "identifiers": [
@@ -201,7 +214,9 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
     net_worth_res = client.get("/api/net-worth-history")
     assert net_worth_res.status_code == 200
 
-    wrong_kind_res = client.put(f"/api/cryptos/{row['id']}", {"name": "Wrong kind"}, format="json")
+    wrong_kind_res = client.patch(
+        f"{crypto_url}/{row['id']}", {"name": "Wrong kind"}, format="json"
+    )
     assert wrong_kind_res.status_code == 404
 
     isolated_workspace = Workspace.objects.create(
@@ -210,6 +225,7 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
         base_currency="EUR",
         timezone="Europe/Madrid",
     )
+    isolated_stocks = section_for(isolated_workspace, "stocks_etfs")
     WorkspaceMembership.objects.create(
         workspace=isolated_workspace,
         user=owner,
@@ -218,10 +234,10 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
     session = client.session
     session["active_workspace_id"] = str(isolated_workspace.pk)
     session.save()
-    assert client.get("/api/stocks").json() == []
+    assert client.get(section_url(isolated_stocks, "instruments")).json() == []
     assert (
-        client.put(
-            f"/api/stocks/{row['id']}",
+        client.patch(
+            section_url(isolated_stocks, f"instruments/{row['id']}"),
             {"name": "Should not cross workspaces"},
             format="json",
         ).status_code
@@ -240,8 +256,8 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
     viewer_session["active_workspace_id"] = str(workspace.pk)
     viewer_session.save()
     assert (
-        viewer_client.put(
-            f"/api/stocks/{row['id']}", {"name": "Viewer edit"}, format="json"
+        viewer_client.patch(
+            f"{stocks_url}/{row['id']}", {"name": "Viewer edit"}, format="json"
         ).status_code
         == 403
     )
@@ -251,15 +267,16 @@ def test_native_instrument_contract_is_strict_uuid_scoped_and_preserves_identiti
 def test_instrument_name_only_update_keeps_currency_seen_after_lock(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    stocks_section = section_for(user.memberships.get().workspace, "stocks_etfs")
     instrument = Instrument.objects.get(kind=Instrument.Kind.STOCK)
 
     def change_currency_during_lock(_keys: object) -> None:
         Instrument.objects.filter(pk=instrument.pk).update(quote_currency="USD")
 
     monkeypatch.setattr(catalog_services, "lock_logical_keys", change_currency_during_lock)
-    response = client.put(
-        f"/api/stocks/{instrument.pk}",
+    response = client.patch(
+        section_url(stocks_section, f"instruments/{instrument.pk}"),
         {"name": "Currency-safe edit"},
         format="json",
     )
@@ -277,6 +294,8 @@ def test_identifier_selection_matches_public_projection_and_market_consumers(
 ) -> None:
     client, owner = traded_context
     workspace = Workspace.objects.get(memberships__user=owner)
+    stocks_section = section_for(workspace, "stocks_etfs")
+    stocks_url = section_url(stocks_section, "instruments")
     instrument = Instrument.objects.create(
         kind=Instrument.Kind.STOCK,
         name="Identifier selection stock",
@@ -305,9 +324,7 @@ def test_identifier_selection_matches_public_projection_and_market_consumers(
     )
     WorkspaceInstrument.objects.create(workspace=workspace, instrument=instrument)
 
-    public = next(
-        row for row in client.get("/api/stocks").json() if row["id"] == str(instrument.pk)
-    )
+    public = next(row for row in client.get(stocks_url).json() if row["id"] == str(instrument.pk))
     assert {row["value"] for row in public["identifiers"]} == {
         "SELECT-001",
         "SELECT.STALE",
@@ -316,8 +333,8 @@ def test_identifier_selection_matches_public_projection_and_market_consumers(
     assert market_queries.yahoo_ticker(instrument) == "SELECT.LIVE"
     assert instrument_calculation_row(instrument)["ticker"] == "SELECT.LIVE"
 
-    switched = client.put(
-        f"/api/stocks/{instrument.pk}",
+    switched = client.patch(
+        f"{stocks_url}/{instrument.pk}",
         {
             "identifiers": [
                 {"scheme": "isin", "value": "SELECT-001", "is_primary": False},
@@ -371,12 +388,8 @@ def test_identifier_selection_matches_public_projection_and_market_consumers(
             ],
         )
 
-    monkeypatch.setattr(
-        market_views,
-        "yahoo_chart",
-        fake_chart,
-    )
-    chart = client.get(f"/api/stock-chart/{instrument.pk}")
+    monkeypatch.setattr(market_views, "yahoo_chart", fake_chart)
+    chart = client.get(section_url(stocks_section, f"chart/{instrument.pk}"))
     assert chart.status_code == 200
     assert chart.json()["ticker"] == "SELECT.STALE"
     assert chart_tickers == ["SELECT.STALE"]
@@ -387,12 +400,8 @@ def test_identifier_selection_matches_public_projection_and_market_consumers(
         fetch_tickers.append(ticker)
         return 10.0, "EUR"
 
-    monkeypatch.setattr(
-        market_views,
-        "quote_price",
-        fake_quote,
-    )
-    fetched = client.post("/api/stock-prices/fetch", format="json")
+    monkeypatch.setattr(market_views, "quote_price", fake_quote)
+    fetched = client.post(section_url(stocks_section, "prices/fetch"), format="json")
     assert fetched.status_code == 200
     selected_result = next(
         row for row in fetched.json()["results"] if row["instrument_id"] == str(instrument.id)
@@ -405,11 +414,14 @@ def test_identifier_selection_matches_public_projection_and_market_consumers(
 def test_canonical_identity_resolvers_ignore_nondefault_aliases(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    stocks_section = section_for(user.memberships.get().workspace, "stocks_etfs")
+    stocks_url = section_url(stocks_section, "instruments")
     canonical = "SHARED-VALUE-001"
     first = client.post(
-        "/api/stocks",
+        stocks_url,
         {
+            "kind": "stock",
             "name": "Canonical owner",
             "quote_currency": "EUR",
             "identifiers": [
@@ -420,8 +432,9 @@ def test_canonical_identity_resolvers_ignore_nondefault_aliases(
         format="json",
     )
     second = client.post(
-        "/api/stocks",
+        stocks_url,
         {
+            "kind": "stock",
             "name": "Alias owner",
             "quote_currency": "EUR",
             "identifiers": [
@@ -461,13 +474,17 @@ def test_canonical_identity_resolvers_ignore_nondefault_aliases(
             ],
         ),
     )
-    chart = client.get(f"/api/stock-chart/{first_instrument.pk}")
+    chart = client.get(section_url(stocks_section, f"chart/{first_instrument.pk}"))
     assert chart.status_code == 200
     assert chart.json()["ticker"] == "OWNER.MC"
-    legacy_chart = client.get(f"/api/stock-chart/{canonical}")
+    legacy_chart = client.get(section_url(stocks_section, f"chart/{canonical}"))
     assert legacy_chart.status_code == 404
 
-    price = client.put(f"/api/stock-prices/{first_instrument.pk}", {"close": 123}, format="json")
+    price = client.post(
+        section_url(stocks_section, "prices"),
+        {"instrument_id": str(first_instrument.pk), "close": 123},
+        format="json",
+    )
     assert price.status_code == 200
     override = WorkspaceMarketPriceOverride.objects.get(instrument=first_instrument)
     assert override.close == Decimal("123")
@@ -475,10 +492,10 @@ def test_canonical_identity_resolvers_ignore_nondefault_aliases(
 
     account = Account.objects.get(kind=Account.Kind.STOCKS)
     order = client.post(
-        "/api/stock-orders",
+        section_url(stocks_section, "transactions"),
         {
             "account_id": str(account.pk),
-            "isin": canonical,
+            "instrument_id": str(first_instrument.pk),
             "trade_date": "2026-07-25",
             "operation_type": "buy",
             "quantity": 1,
@@ -489,15 +506,22 @@ def test_canonical_identity_resolvers_ignore_nondefault_aliases(
         format="json",
     )
     assert order.status_code == 201
-    assert Transaction.objects.get(pk=order.json()["id"]).instrument_id == (first_instrument.pk)
+    assert Transaction.objects.get(pk=order.json()["id"]).instrument_id == first_instrument.pk
 
 
 @pytest.mark.django_db(transaction=True)
 def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
+    funds_section = section_for(workspace, "funds")
+    stocks_url = section_url(stocks_section, "instruments")
+    funds_url = section_url(funds_section, "instruments")
+
     body = {
+        "kind": "stock",
         "name": "Primary venue stock",
         "quote_currency": "EUR",
         "identifiers": [
@@ -518,7 +542,7 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
         "asset_class": "Equity",
         "subtype": "Large cap",
     }
-    created = client.post("/api/stocks", body, format="json")
+    created = client.post(stocks_url, body, format="json")
     assert created.status_code == 201
     item_id = created.json()["id"]
 
@@ -539,6 +563,7 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
     before = state()
     malformed_requests = [
         {
+            "kind": "stock",
             "name": "Duplicate slot",
             "identifiers": [
                 {"scheme": "isin", "value": "DUP-001", "is_primary": True},
@@ -547,6 +572,7 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
             ],
         },
         {
+            "kind": "stock",
             "name": "Multiple primary",
             "identifiers": [
                 {"scheme": "isin", "value": "MULTI-001", "is_primary": True},
@@ -556,11 +582,12 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
         },
     ]
     for malformed in malformed_requests:
-        malformed_res = client.post("/api/stocks", malformed, format="json")
+        malformed_res = client.post(stocks_url, malformed, format="json")
         assert malformed_res.status_code == 400
     noncanon_res = client.post(
-        "/api/stocks",
+        stocks_url,
         {
+            "kind": "stock",
             "name": "Noncanonical",
             "identifiers": [{"scheme": "isin", "value": "NONCANON", "venue": "BME"}],
         },
@@ -568,8 +595,8 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
     )
     assert noncanon_res.status_code == 400
 
-    rejected_identity = client.put(
-        f"/api/stocks/{item_id}",
+    rejected_identity = client.patch(
+        f"{stocks_url}/{item_id}",
         {
             "name": "Must not persist",
             "quote_currency": "USD",
@@ -582,8 +609,8 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
     assert rejected_identity.status_code == 400
     assert state() == before
 
-    primary_conflict = client.put(
-        f"/api/stocks/{item_id}",
+    primary_conflict = client.patch(
+        f"{stocks_url}/{item_id}",
         {
             "name": "Must not persist primary conflict",
             "identifiers": [
@@ -601,8 +628,9 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
     assert state() == before
 
     conflict = client.post(
-        "/api/stocks",
+        stocks_url,
         {
+            "kind": "stock",
             "name": "Conflicting stock",
             "identifiers": [
                 {"scheme": "isin", "value": "CONFLICT-001", "is_primary": True},
@@ -612,8 +640,8 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
         format="json",
     )
     assert conflict.status_code == 201
-    conflicting_update = client.put(
-        f"/api/stocks/{item_id}",
+    conflicting_update = client.patch(
+        f"{stocks_url}/{item_id}",
         {
             "name": "Must not persist conflict",
             "identifiers": [
@@ -643,8 +671,8 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
     assert conflicting_update.status_code == 400
     assert state() == before
 
-    transitioned = client.put(
-        f"/api/stocks/{item_id}",
+    transitioned = client.patch(
+        f"{stocks_url}/{item_id}",
         {
             "identifiers": [
                 {"scheme": "isin", "value": "PRIMARY-001", "is_primary": True},
@@ -681,11 +709,11 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
         ("yahoo", "PRIMARY.NEW", "NASDAQ", True),
     ]
 
-    fund = client.get("/api/funds").json()[0]
+    fund = client.get(funds_url).json()[0]
     fund_id = fund["id"]
     fund_before_metadata = dict(Instrument.objects.get(pk=fund_id).metadata)
-    cleared = client.put(
-        f"/api/funds/{fund_id}",
+    cleared = client.patch(
+        f"{funds_url}/{fund_id}",
         {"identifiers": [{"scheme": "yahoo", "value": "", "venue": "", "is_primary": True}]},
         format="json",
     )
@@ -696,8 +724,8 @@ def test_native_identifier_sets_validate_before_writes_and_support_fund_clear(
         instrument_id=fund_id, scheme=InstrumentIdentifier.Scheme.ISIN
     ).exists()
     assert (
-        client.put(
-            f"/api/stocks/{item_id}",
+        client.patch(
+            f"{stocks_url}/{item_id}",
             {
                 "identifiers": [
                     {"scheme": "isin", "value": "PRIMARY-001", "is_primary": True},
