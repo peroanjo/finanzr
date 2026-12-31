@@ -33,6 +33,10 @@ const props = defineProps<{
   totalInvested?: number;
 }>();
 
+const emit = defineEmits<{
+  viewPositions: [];
+}>();
+
 const { t, n } = useI18n();
 const hoveredKey = ref<string | null>(null);
 
@@ -214,6 +218,16 @@ const signedMoney = (value: number) =>
       }}</span>
       <span class="ca-chevron" aria-hidden="true">›</span>
     </RouterLink>
+
+    <button
+      v-if="rows.length"
+      type="button"
+      class="ca-positions-bridge"
+      @click="emit('viewPositions')"
+    >
+      <span>{{ t("overview.viewPositions") }}</span>
+      <span class="ca-chevron" aria-hidden="true">›</span>
+    </button>
   </section>
 </template>
 
@@ -511,6 +525,40 @@ const signedMoney = (value: number) =>
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--fz-ink);
+}
+
+.ca-positions-bridge {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--fz-line) 82%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fz-surface-soft) 45%, var(--fz-surface));
+  color: var(--fz-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.ca-positions-bridge:hover {
+  border-color: color-mix(in srgb, var(--fz-accent) 42%, var(--fz-line));
+  background: color-mix(in srgb, var(--fz-accent) 6%, var(--fz-surface));
+}
+
+.ca-positions-bridge:hover .ca-chevron {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.ca-maturity + .ca-positions-bridge {
+  margin-top: 0;
 }
 
 @media (max-width: 600px) {

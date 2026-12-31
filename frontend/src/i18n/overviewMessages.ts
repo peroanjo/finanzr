@@ -15,6 +15,20 @@ export const overviewMessages = defineMessageCatalog(
       activeSourcesBadge: "{count} sources | 1 source | {count} sources",
       activeSourcesCount:
         "{count} active sources | 1 active source | {count} active sources",
+      configureSources: "Configure sources",
+      manualPosition: "Manual position",
+      viewPositions: "View positions breakdown",
+      tabs: {
+        aria: "Overview views",
+        evolution: "Evolution",
+        positions: "Positions",
+      },
+      scope: {
+        aria: "Patrimony scope",
+        all: "All",
+        invested: "Invested",
+        liquid: "Liquid",
+      },
       latestClose: "As of {month}",
       startOfPeriod: "Start of period",
       lastMonthDelta: "Last month {amount}",
@@ -106,6 +120,20 @@ export const overviewMessages = defineMessageCatalog(
       activeSourcesBadge: "{count} fuentes | 1 fuente | {count} fuentes",
       activeSourcesCount:
         "{count} fuentes activas | 1 fuente activa | {count} fuentes activas",
+      configureSources: "Configurar fuentes",
+      manualPosition: "Posición manual",
+      viewPositions: "Ver detalle por posiciones",
+      tabs: {
+        aria: "Vistas del resumen",
+        evolution: "Evolución",
+        positions: "Posiciones",
+      },
+      scope: {
+        aria: "Ámbito patrimonial",
+        all: "Todo",
+        invested: "Invertido",
+        liquid: "Liquidez",
+      },
       latestClose: "Cierre {month}",
       startOfPeriod: "Inicio del periodo",
       lastMonthDelta: "Último mes {amount}",

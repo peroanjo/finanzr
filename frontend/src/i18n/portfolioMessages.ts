@@ -70,6 +70,8 @@ export const portfolioMessages = defineMessageCatalog(
           "Change the lens to understand what you own, where it is held and how concentrated it is.",
         filteredValue: "Filtered value",
         portfolioValue: "Portfolio value",
+        investedValue: "Invested capital",
+        liquidValue: "Liquid capital",
         ofConsolidated: "of {total} consolidated",
         positionsWithValue:
           "No positions with a current value | {count} position with a current value | {count} positions with a current value",
@@ -102,7 +104,7 @@ export const portfolioMessages = defineMessageCatalog(
       },
       actions: {
         manualPosition: "Manual position",
-        configureSections: "Configure sections",
+        configureSections: "Configure sources",
         clearFilters: "Clear filters",
         savePosition: "Save position",
       },
@@ -111,7 +113,7 @@ export const portfolioMessages = defineMessageCatalog(
         showAll: "Show the whole portfolio",
       },
       manualDialog: {
-        eyebrow: "Portfolio",
+        eyebrow: "Overview · Positions",
         createTitle: "New manual position",
         editTitle: "Edit manual position",
         assetType: "Asset type",
@@ -199,6 +201,8 @@ export const portfolioMessages = defineMessageCatalog(
           "Cambia la lente para entender qué posees, dónde está y cuánto concentra.",
         filteredValue: "Valor filtrado",
         portfolioValue: "Valor de cartera",
+        investedValue: "Capital invertido",
+        liquidValue: "Liquidez",
         ofConsolidated: "de {total} consolidados",
         positionsWithValue:
           "Ninguna posición con valor actual | {count} posición con valor actual | {count} posiciones con valor actual",
@@ -231,7 +235,7 @@ export const portfolioMessages = defineMessageCatalog(
       },
       actions: {
         manualPosition: "Posición manual",
-        configureSections: "Configurar secciones",
+        configureSections: "Configurar fuentes",
         clearFilters: "Limpiar filtros",
         savePosition: "Guardar posición",
       },
@@ -240,7 +244,7 @@ export const portfolioMessages = defineMessageCatalog(
         showAll: "Mostrar toda la cartera",
       },
       manualDialog: {
-        eyebrow: "Portfolio",
+        eyebrow: "Resumen · Posiciones",
         createTitle: "Nueva posición manual",
         editTitle: "Editar posición manual",
         assetType: "Tipo de activo",

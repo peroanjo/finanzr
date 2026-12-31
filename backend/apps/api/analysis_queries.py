@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from django.db.models import QuerySet
@@ -47,7 +47,10 @@ from apps.api.transaction_projection import (
     calculation_row,
 )
 from apps.api.transaction_queries import transaction_calculation_rows_for_workspace
-from apps.common.section_preferences import effective_portfolio_sections
+from apps.common.section_preferences import (
+    effective_overview_sections,
+    effective_portfolio_sections,
+)
 from apps.market_data.fx import CurrencyConversionError, normalize_currency
 from apps.market_data.models import (
     Instrument,
@@ -57,7 +60,7 @@ from apps.portfolio.models import ManualAsset
 from apps.transactions.models import Transaction
 from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceSection
-from apps.workspaces.section_templates import SectionEngine
+from apps.workspaces.section_templates import PatrimonyBucket, SectionEngine
 from finanzr.domain.crypto import calculate_crypto_positions
 from finanzr.domain.funds import calculate_fund_positions, calculate_fund_realized_pnl
 from finanzr.domain.real_estate import live_capital
@@ -206,6 +209,7 @@ def _manual_portfolio_items(manual_assets: Iterable[ManualAsset]) -> list[dict[s
                 "plataforma": platform or "Manual",
                 "valor": value,
                 "origen": "manual",
+                "patrimony_bucket": PatrimonyBucket.INVESTED,
             }
         )
 
@@ -228,6 +232,7 @@ def _project_portfolio_item(project: dict[str, Any]) -> dict[str, Any] | None:
         "plataforma": platform,
         "valor": value,
         "origen": "real_estate",
+        "patrimony_bucket": PatrimonyBucket.INVESTED,
     }
 
 
@@ -255,6 +260,7 @@ def _traded_portfolio_item(
         "plataforma": provider_name(account),
         "valor": value,
         "origen": kind,
+        "patrimony_bucket": PatrimonyBucket.INVESTED,
     }
 
 
@@ -312,6 +318,7 @@ def portfolio_report(
     user: User | None = None,
     ignore_savebacks: bool = False,
     stock_calculator: StockPositionCalculator = calculate_stock_positions,
+    scope: Literal["portfolio", "overview"] = "portfolio",
 ) -> dict[str, Any]:
     sections = active_report_sections(current_workspace)
     if sections is not None:
@@ -321,10 +328,16 @@ def portfolio_report(
             user,
             ignore_savebacks=ignore_savebacks,
             stock_calculator=stock_calculator,
+            scope=scope,
         )
+    include_manual = (
+        effective_overview_sections(user, current_workspace).include_manual_assets
+        if scope == "overview" and user is not None
+        else effective_portfolio_sections(user, current_workspace).include_manual_assets
+    )
     result = (
         _manual_portfolio_items(summary_manual_assets_for_workspace(current_workspace))
-        if effective_portfolio_sections(user, current_workspace).include_manual_assets
+        if include_manual
         else []
     )
     for project in real_estate_records_for_workspace(current_workspace):
@@ -497,6 +510,9 @@ def section_traded_items(
                 {
                     **item,
                     "origen": instrument.kind,
+                    "patrimony_bucket": (
+                        section.patrimony_bucket if section else PatrimonyBucket.INVESTED
+                    ),
                     **(
                         {"section_id": str(section.pk), "section_name": section.name}
                         if section
@@ -517,8 +533,13 @@ def _section_portfolio_report(
     *,
     ignore_savebacks: bool,
     stock_calculator: StockPositionCalculator,
+    scope: Literal["portfolio", "overview"] = "portfolio",
 ) -> dict[str, Any]:
-    preference = effective_portfolio_sections(user, workspace)
+    preference = (
+        effective_overview_sections(user, workspace)
+        if scope == "overview" and user is not None
+        else effective_portfolio_sections(user, workspace)
+    )
     selected_ids = set(preference.included_section_ids)
     selected = [section for section in sections if section.pk in selected_ids]
     selected_by_id = {section.pk: section for section in selected}
@@ -544,6 +565,7 @@ def _section_portfolio_report(
                 "plataforma": provider_name(account),
                 "valor": float(value),
                 "origen": "balance_account",
+                "patrimony_bucket": section.patrimony_bucket,
                 "section_id": str(section.pk),
                 "section_name": section.name,
             }
@@ -552,8 +574,11 @@ def _section_portfolio_report(
         item = _project_portfolio_item(project)
         if item is not None:
             if section_id is not None:
+                section = selected_by_id[section_id]
                 item.update(
-                    section_id=str(section_id), section_name=selected_by_id[section_id].name
+                    section_id=str(section_id),
+                    section_name=section.name,
+                    patrimony_bucket=section.patrimony_bucket,
                 )
             result.append(item)
     result.extend(

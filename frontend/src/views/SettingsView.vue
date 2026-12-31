@@ -21,7 +21,6 @@ import SettingsImporterDocument from "../components/settings/SettingsImporterDoc
 import SettingsImporterGuide from "../components/settings/SettingsImporterGuide.vue";
 import SettingsInstallationPreferencesPanel from "../components/settings/SettingsInstallationPreferencesPanel.vue";
 import SettingsLanguagePanel from "../components/settings/SettingsLanguagePanel.vue";
-import SettingsPortfolioSourcesPanel from "../components/settings/SettingsPortfolioSourcesPanel.vue";
 import SettingsSectionsPanel from "../components/settings/SettingsSectionsPanel.vue";
 import SettingsSummarySourcesPanel from "../components/settings/SettingsSummarySourcesPanel.vue";
 import { useSessionStore } from "../stores/session";
@@ -107,10 +106,9 @@ const activeSection = ref<(typeof settingsAreas.value)[number]["key"]>(
   props.initialArea ?? "importers",
 );
 const content = ref<HTMLElement>();
-type SectionsSubTab = "manage" | "summary" | "portfolio" | "crowdfunding";
+type SectionsSubTab = "manage" | "summary" | "crowdfunding";
 function normalizeSectionsTab(tab?: string): SectionsSubTab {
-  if (tab === "summary") return "summary";
-  if (tab === "portfolio") return "portfolio";
+  if (tab === "summary" || tab === "portfolio") return "summary";
   if (tab === "crowdfunding" || tab === "installation") return "crowdfunding";
   return "manage";
 }
@@ -180,8 +178,6 @@ const activeSettingsPanel = computed(() => {
     if (activeProductSection.value === "manage") return SettingsSectionsPanel;
     if (activeProductSection.value === "summary")
       return SettingsSummarySourcesPanel;
-    if (activeProductSection.value === "portfolio")
-      return SettingsPortfolioSourcesPanel;
     return SettingsInstallationPreferencesPanel;
   }
   if (activeSection.value === "workspace" && canManageAccount.value)
@@ -208,19 +204,6 @@ const activeSettingsPanelProps = computed(() => {
       busy: summarySourcesBusy.value,
       error: summarySourcesError.value,
       success: summarySourcesSuccess.value,
-    };
-  }
-  if (activeSettingsPanel.value === SettingsPortfolioSourcesPanel) {
-    return {
-      sections: session.activeSections,
-      includedSectionIds: session.user?.portfolio_section_ids ?? [],
-      includeManualAssets:
-        session.user?.portfolio_include_manual_assets ?? true,
-      scope: session.user?.portfolio_preference_scope ?? "workspace_default",
-      canManage: canManageAccount.value,
-      busy: portfolioSourcesBusy.value,
-      error: portfolioSourcesError.value,
-      success: portfolioSourcesSuccess.value,
     };
   }
   if (activeSettingsPanel.value === SettingsLanguagePanel) {
@@ -290,9 +273,6 @@ const summarySources = ref<SummarySourceKey[]>([]);
 const summarySourcesBusy = ref(false);
 const summarySourcesError = ref("");
 const summarySourcesSuccess = ref("");
-const portfolioSourcesBusy = ref(false);
-const portfolioSourcesError = ref("");
-const portfolioSourcesSuccess = ref("");
 const summarySourceKeys: SummarySourceKey[] = [
   "savings",
   "manual_investments",
@@ -557,54 +537,8 @@ async function resetOverviewSections() {
   }
 }
 
-async function savePortfolioSections(
-  sectionIds: string[],
-  includeManualAssets: boolean,
-) {
-  if (portfolioSourcesBusy.value || !canManageAccount.value) return;
-  portfolioSourcesBusy.value = true;
-  portfolioSourcesError.value = "";
-  portfolioSourcesSuccess.value = "";
-  try {
-    await session.updatePortfolioPreferences(sectionIds, includeManualAssets);
-    portfolioSourcesSuccess.value = t("settings.portfolioSourcesSaved");
-  } catch (reason) {
-    portfolioSourcesError.value =
-      reason instanceof Error
-        ? reason.message
-        : t("settings.portfolioSourcesError");
-  } finally {
-    portfolioSourcesBusy.value = false;
-  }
-}
-
-async function resetPortfolioSections() {
-  if (portfolioSourcesBusy.value || !canManageAccount.value) return;
-  portfolioSourcesBusy.value = true;
-  portfolioSourcesError.value = "";
-  portfolioSourcesSuccess.value = "";
-  try {
-    await session.updatePortfolioPreferences(null);
-    portfolioSourcesSuccess.value = t("settings.portfolioSourcesResetSaved");
-  } catch (reason) {
-    portfolioSourcesError.value =
-      reason instanceof Error
-        ? reason.message
-        : t("settings.portfolioSourcesError");
-  } finally {
-    portfolioSourcesBusy.value = false;
-  }
-}
-
-function handlePanelSave(
-  first: SummarySourceKey[] | string[],
-  second?: boolean,
-) {
-  if (activeSettingsPanel.value === SettingsPortfolioSourcesPanel) {
-    void savePortfolioSections(first as string[], Boolean(second));
-    return;
-  }
-  void saveSummarySources(first as SummarySourceKey[]);
+function handlePanelSave(first: SummarySourceKey[]) {
+  void saveSummarySources(first);
 }
 
 function updateSummarySources(nextSources: SummarySourceKey[]) {
@@ -788,19 +722,6 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            :class="{ active: activeProductSection === 'portfolio' }"
-            :aria-current="
-              activeProductSection === 'portfolio' ? 'page' : undefined
-            "
-            @click="activeProductSection = 'portfolio'"
-          >
-            <p>
-              <strong>{{ t("settings.portfolioSection") }}</strong
-              ><small>{{ t("settings.portfolioSources") }}</small>
-            </p>
-          </button>
-          <button
-            type="button"
             :class="{ active: activeProductSection === 'crowdfunding' }"
             :aria-current="
               activeProductSection === 'crowdfunding' ? 'page' : undefined
@@ -823,7 +744,6 @@ onBeforeUnmount(() => {
               @save="handlePanelSave"
               @save-sections="saveOverviewSections"
               @reset-sections="resetOverviewSections"
-              @reset="resetPortfolioSections"
               @save-language="saveLanguage"
               @save-installation-language="saveInstallationLanguage"
               @save-starter-kit="saveStarterKit"

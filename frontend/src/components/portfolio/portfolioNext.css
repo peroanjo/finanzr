@@ -10,6 +10,12 @@
   gap: 20px;
 }
 
+.pf-shell.is-embedded {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
 /* Teleported Topbar Action */
 .pf-topbar-actions {
   display: inline-flex;
@@ -700,6 +706,24 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.pf-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pf-empty button.pf-empty-primary {
+  border-color: transparent;
+  background: var(--fz-accent);
+  color: #ffffff;
+}
+
+.app-shell[data-theme="dark"] .pf-empty button.pf-empty-primary {
+  color: #0d1511;
 }
 
 /* Manual Position Dialog */

@@ -169,7 +169,7 @@ export const settingsMessages = defineMessageCatalog(
       withholdings: "Withholdings",
       summarySources: "Overview sources",
       summarySourcesDescription:
-        "Choose which balances belong in your net worth overview.",
+        "Choose which sections and manual assets belong in your Overview (evolution and positions).",
       summarySourcesAria: "Overview source preference",
       summarySourcesOptionsAria: "Overview source options",
       summarySourcesAvailable: "Available sources",
@@ -187,12 +187,12 @@ export const settingsMessages = defineMessageCatalog(
       summarySourcesHint:
         "Select one or more sources and use the arrows to move them between lists.",
       summarySectionsHint:
-        "Toggle which active workspace sections and manual assets count toward your personal Overview.",
+        "Toggle which active workspace sections and manual assets count toward your Overview evolution and position breakdown.",
       summarySectionsReset: "Reset to workspace defaults",
       summarySectionsResetSaved: "Overview reset to workspace defaults",
       manualAssetsLabel: "Manual assets",
       manualAssetsDescription:
-        "Manual positions managed directly in the Portfolio view.",
+        "Manual positions managed from the Overview Positions tab.",
       workspaceDefaultBadge: "Workspace default",
       portfolioSources: "Portfolio sections",
       portfolioSourcesDescription:
@@ -465,7 +465,7 @@ export const settingsMessages = defineMessageCatalog(
       withholdings: "Retenciones",
       summarySources: "Fuentes del resumen",
       summarySourcesDescription:
-        "Elige qué saldos forman parte de tu resumen patrimonial.",
+        "Elige qué secciones y activos manuales forman parte de tu Resumen (evolución y posiciones).",
       summarySourcesAria: "Preferencia de fuentes del resumen",
       summarySourcesOptionsAria: "Opciones de fuentes del resumen",
       summarySourcesAvailable: "Fuentes disponibles",
@@ -485,13 +485,13 @@ export const settingsMessages = defineMessageCatalog(
       summarySourcesHint:
         "Selecciona una o varias fuentes y usa las flechas para moverlas entre las listas.",
       summarySectionsHint:
-        "Activa qué secciones del espacio y activos manuales forman parte de tu Resumen personal.",
+        "Activa qué secciones del espacio y activos manuales forman parte de la evolución y el desglose de posiciones en tu Resumen.",
       summarySectionsReset: "Restablecer predeterminados del espacio",
       summarySectionsResetSaved:
         "Resumen restablecido a los predeterminados del espacio",
       manualAssetsLabel: "Activos manuales",
       manualAssetsDescription:
-        "Posiciones manuales gestionadas directamente desde la vista Portfolio.",
+        "Posiciones manuales gestionadas desde la pestaña Posiciones del Resumen.",
       workspaceDefaultBadge: "Predeterminado del espacio",
       portfolioSources: "Secciones de Portfolio",
       portfolioSourcesDescription:

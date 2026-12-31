@@ -395,12 +395,6 @@ onMounted(() => {
                 >
                   {{ t("sections.manage.includedInOverview") }}
                 </span>
-                <span
-                  v-if="section.include_in_portfolio"
-                  class="section-badge inclusion"
-                >
-                  {{ t("sections.manage.includedInPortfolio") }}
-                </span>
                 <span class="section-counts">
                   <template v-if="isEmptySection(section)">
                     {{ t("sections.manage.emptyResources") }}

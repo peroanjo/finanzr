@@ -116,6 +116,9 @@ describe("legacy bookmark redirects", () => {
     await router.push("/inmobiliario/");
     expect(router.currentRoute.value.fullPath).toBe("/");
 
+    await router.push("/portfolio");
+    expect(router.currentRoute.value.fullPath).toBe("/?tab=positions");
+
     router.options.history.destroy();
   });
 

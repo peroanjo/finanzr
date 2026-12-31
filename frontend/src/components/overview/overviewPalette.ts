@@ -56,7 +56,7 @@ export const OVERVIEW_SOURCE_META: Record<
   },
   manual_assets: {
     key: "manual_assets",
-    route: "/portfolio",
+    route: "/?tab=positions",
     colorVar: "var(--ov-src-manual-assets)",
     fallbackColor: "#687882",
     bucket: "invested",

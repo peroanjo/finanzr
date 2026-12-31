@@ -279,7 +279,6 @@ describe("AppShell", () => {
 
     const toolLinks = wrapper.findAll(".app-nav-tools a");
     expect(toolLinks.map((link) => link.text())).toEqual([
-      "Portfolio",
       "Divisas",
       "Análisis",
     ]);
@@ -353,8 +352,9 @@ describe("AppShell", () => {
     expect(
       wrapper.get(".app-nav-manage-sections").attributes("aria-label"),
     ).toBe("Edit sections");
-    expect(wrapper.get(".app-nav").text()).toContain("Portfolio");
+    expect(wrapper.get(".app-nav").text()).not.toContain("Portfolio");
     expect(wrapper.get(".app-nav").text()).toContain("Currencies");
+    expect(wrapper.get(".app-nav").text()).toContain("Analytics");
     expect(wrapper.get(".logout-button").text()).toContain("Sign out");
   });
 

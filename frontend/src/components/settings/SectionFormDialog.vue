@@ -100,7 +100,6 @@ const patrimonyBucket = ref<PatrimonyBucket>("invested");
 const icon = ref("");
 const color = ref("");
 const includeInNetWorth = ref(true);
-const includeInPortfolio = ref(false);
 
 // Engine-specific config state
 const balancePreset = ref<BalanceTerminologyPreset>("generic");
@@ -210,14 +209,12 @@ function applyEngineDefaults(nextEngine: SectionEngine) {
   if (nextEngine === "balance_accounts") {
     patrimonyBucket.value = "liquid";
     includeInNetWorth.value = true;
-    includeInPortfolio.value = false;
     balancePreset.value = "generic";
     allowContributions.value = true;
     defaultSubtype.value = "";
   } else if (nextEngine === "traded_portfolio") {
     patrimonyBucket.value = "invested";
-    includeInNetWorth.value = false;
-    includeInPortfolio.value = true;
+    includeInNetWorth.value = true;
     tradedPreset.value = "mixed";
     allowedInstrumentKinds.value = ["stock", "etf"];
     enableTransfers.value = false;
@@ -228,7 +225,6 @@ function applyEngineDefaults(nextEngine: SectionEngine) {
   } else {
     patrimonyBucket.value = "invested";
     includeInNetWorth.value = true;
-    includeInPortfolio.value = true;
     cashflowPreset.value = "projects";
     defaultTaxRate.value = "";
   }
@@ -245,7 +241,6 @@ function applyTemplate(templateKey: string) {
   icon.value = templateIcon(tpl.key, tpl.engine);
   color.value = "";
   includeInNetWorth.value = tpl.include_in_net_worth;
-  includeInPortfolio.value = tpl.include_in_portfolio;
   applyConfig(tpl.engine, tpl.config);
 }
 
@@ -294,7 +289,6 @@ function initializeForm() {
     icon.value = props.section.icon;
     color.value = props.section.color;
     includeInNetWorth.value = props.section.include_in_net_worth;
-    includeInPortfolio.value = props.section.include_in_portfolio;
     applyConfig(props.section.engine, props.section.config);
   } else if (props.templates.length > 0) {
     creationMode.value = "template";
@@ -392,7 +386,7 @@ async function submit() {
         icon: icon.value.trim(),
         color: color.value.trim(),
         include_in_net_worth: includeInNetWorth.value,
-        include_in_portfolio: includeInPortfolio.value,
+        include_in_portfolio: includeInNetWorth.value,
         config,
       };
       if (slug.value.trim() && slug.value.trim() !== props.section.slug) {
@@ -410,7 +404,7 @@ async function submit() {
         icon: icon.value.trim(),
         color: color.value.trim(),
         include_in_net_worth: includeInNetWorth.value,
-        include_in_portfolio: includeInPortfolio.value,
+        include_in_portfolio: includeInNetWorth.value,
         config,
       };
       if (creationMode.value === "template" && selectedTemplateKey.value) {
@@ -665,14 +659,6 @@ async function submit() {
               :disabled="busy"
             />
             <span>{{ t("sections.form.includeInNetWorth") }}</span>
-          </label>
-          <label class="section-checkbox">
-            <input
-              v-model="includeInPortfolio"
-              type="checkbox"
-              :disabled="busy"
-            />
-            <span>{{ t("sections.form.includeInPortfolio") }}</span>
           </label>
         </fieldset>
 

@@ -332,6 +332,7 @@ export interface PortfolioAnalysisItem {
   valor: number;
   peso: number;
   origen: PortfolioItemOrigin;
+  patrimony_bucket?: PatrimonyBucket;
   section_id?: string;
   section_name?: string;
   currency?: string;

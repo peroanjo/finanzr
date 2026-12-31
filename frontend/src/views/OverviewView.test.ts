@@ -1008,7 +1008,7 @@ describe("OverviewView", () => {
     expect(links.map((link) => link.props("to"))).toEqual([
       "/s/etf-globales",
       "/s/colchon",
-      "/portfolio",
+      "/?tab=positions",
     ]);
     expect(normalizeSpace(wrapper.get(".ca-buckets").text())).toContain(
       "1000,00 €",
@@ -1395,6 +1395,103 @@ describe("OverviewView", () => {
     await session.updateOverviewPreferences(["sec-1"], true);
     await flushPromises();
     expect(overviewCalls).toBe(3);
+    wrapper.unmount();
+  });
+
+  it("switches between Evolution and Positions tabs, loads overview-scoped positions lazily, and opens summary sources settings", async () => {
+    const portfolioPayload = {
+      total: 2700,
+      items: [
+        {
+          id: "balance:1",
+          nombre: "Cuenta ahorro",
+          identificador: "",
+          clase: "Ahorro",
+          subtipo: "Ahorro",
+          cuenta: "Cuenta ahorro",
+          cuenta_id: "balance:1",
+          plataforma: "Synthetic Bank",
+          valor: 1800,
+          peso: 1800 / 2700,
+          origen: "balance_account",
+          patrimony_bucket: "liquid",
+        },
+        {
+          id: "fund:1:AAA",
+          nombre: "Fondo global",
+          identificador: "AAA",
+          clase: "Fondos",
+          subtipo: "Fondo de inversión",
+          cuenta: "Cartera",
+          cuenta_id: "fund:1",
+          plataforma: "MyInvestor",
+          valor: 900,
+          peso: 900 / 2700,
+          origen: "fund",
+          patrimony_bucket: "invested",
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/overview") {
+        return okResponse({ summary: defaultSummary, history });
+      }
+      if (path === "/api/portfolio-analysis?scope=overview") {
+        return okResponse(portfolioPayload);
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const settingsEvents: Array<unknown> = [];
+    const onOpenSettings = (event: Event) => {
+      settingsEvents.push((event as CustomEvent).detail);
+    };
+    window.addEventListener("finanzr:open-settings", onOpenSettings);
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { stubs: chartStubs },
+    });
+    await flushPromises();
+
+    // Evolution tab active by default; portfolio-analysis not called yet
+    expect(wrapper.get("#ov-tab-evolution").attributes("aria-selected")).toBe(
+      "true",
+    );
+    expect(fetchMock.mock.calls.map(([p]) => p)).toEqual(["/api/overview"]);
+
+    // Click Configure sources inside popover -> opens unified sections -> summary
+    await wrapper.get(".ov-sources-trigger").trigger("click");
+    await wrapper.get(".ov-sources-config-link").trigger("click");
+    expect(settingsEvents).toEqual([{ area: "sections", tab: "summary" }]);
+
+    // Bridge button in CapitalAllocationCard switches to Positions tab
+    await wrapper.get(".ca-positions-bridge").trigger("click");
+    await vi.dynamicImportSettled();
+    await flushPromises();
+
+    expect(wrapper.get("#ov-tab-positions").attributes("aria-selected")).toBe(
+      "true",
+    );
+    expect(
+      fetchMock.mock.calls.some(
+        ([p]) => p === "/api/portfolio-analysis?scope=overview",
+      ),
+    ).toBe(true);
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toBe("2700,00 €");
+
+    // Scope toggle appears because both liquid & invested buckets exist
+    const scopeButtons = wrapper.findAll(".ov-scope-group button");
+    expect(scopeButtons.map((b) => b.text())).toEqual([
+      "Todo",
+      "Invertido",
+      "Liquidez",
+    ]);
+    await scopeButtons[1].trigger("click");
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toBe("900,00 €");
+
+    window.removeEventListener("finanzr:open-settings", onOpenSettings);
     wrapper.unmount();
   });
 });

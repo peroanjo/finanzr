@@ -141,7 +141,7 @@ function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
       history: [],
     };
   }
-  if (path === "/portfolio-analysis") return { total: 0, items: [] };
+  if (path.startsWith("/portfolio-analysis")) return { total: 0, items: [] };
   if (/^\/sections\/[^/]+\/analysis/.test(path))
     return {
       positions: [],
@@ -323,7 +323,6 @@ const DIRECT_ROUTES: readonly [string, string, string, string, boolean?][] = [
     "Crowdfunding",
     "Crowdfunding",
   ],
-  ["/portfolio", "portfolio.loading", "Portfolio", "Portfolio"],
   ["/divisas", "currencies.title", "Divisas", "Currencies"],
   ["/analisis", "analytics.title", "Análisis", "Analytics"],
 ];

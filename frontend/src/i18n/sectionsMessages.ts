@@ -66,7 +66,7 @@ export const sectionsMessages = defineMessageCatalog(
         eyebrow: "Workspace structure",
         title: "Workspace sections",
         description:
-          "Organize your navigation, engines, and default inclusion rules for Overview and Portfolio.",
+          "Organize your navigation, engines, and default inclusion rules for Overview.",
         activeCount:
           "No active sections | 1 active section | {count} active sections",
         newSection: "+ New section",
@@ -260,7 +260,7 @@ export const sectionsMessages = defineMessageCatalog(
         eyebrow: "Estructura del espacio",
         title: "Secciones del espacio",
         description:
-          "Organiza la navegación, los motores y las inclusiones predeterminadas en Resumen y Portfolio.",
+          "Organiza la navegación, los motores y las inclusiones predeterminadas en el Resumen.",
         activeCount:
           "Sin secciones activas | 1 sección activa | {count} secciones activas",
         newSection: "+ Nueva sección",

@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { useI18n } from "vue-i18n";
+import { routeLocationKey, routerKey } from "vue-router";
 import { api, isWorkspaceContextChangedError } from "../api/client";
 import CapitalAllocationCard, {
   type CapitalSourceRow,
@@ -9,6 +18,7 @@ import CapitalAllocationCard, {
 import MonthlyPulseChart, {
   type MonthlyPulseSeries,
 } from "../components/overview/MonthlyPulseChart.vue";
+import type { PositionsBucketScope } from "../components/overview/OverviewPositionsPanel.vue";
 import WealthTrajectoryChart, {
   type TrajectorySeries,
 } from "../components/overview/WealthTrajectoryChart.vue";
@@ -36,6 +46,11 @@ import type {
 registerMessages(overviewMessages);
 registerMessages(balanceChartMessages);
 
+const OverviewPositionsPanel = defineAsyncComponent(
+  () => import("../components/overview/OverviewPositionsPanel.vue"),
+);
+
+type OverviewTab = "evolution" | "positions";
 type Period = "6m" | "1y" | "2y" | "all";
 type ChartMode = "total" | "composition";
 type MonthlyComponentKey = "savings" | "interest" | "pnl";
@@ -52,11 +67,38 @@ type MaturityProject = Pick<
 
 const { t, n, d, locale } = useI18n();
 const session = useOptionalSessionStore();
+const route = inject(routeLocationKey, null);
+const router = inject(routerKey, null);
 const refreshEvents = [
   "finanzr:summary-sources-updated",
   "finanzr:overview-preferences-updated",
   "finanzr:sections-updated",
 ] as const;
+
+function parseTabQuery(raw: unknown): OverviewTab {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value === "positions" ? "positions" : "evolution";
+}
+
+function initialTabFromLocation(): OverviewTab {
+  if (route) return parseTabQuery(route.query?.tab);
+  if (typeof window !== "undefined") {
+    return parseTabQuery(
+      new URLSearchParams(window.location.search).get("tab"),
+    );
+  }
+  return "evolution";
+}
+
+const activeTab = ref<OverviewTab>(initialTabFromLocation());
+const positionsMounted = ref(activeTab.value === "positions");
+const positionsBucketScope = ref<PositionsBucketScope>("all");
+const positionsHasBothBuckets = ref(false);
+const positionsPanelRef = ref<{
+  openManualCreate: () => void;
+  reload: () => Promise<void>;
+} | null>(null);
+const hasTopbarActionsSlot = ref(false);
 
 const summary = ref<Summary | null>(null);
 const history = ref<NetWorthPoint[]>([]);
@@ -75,6 +117,72 @@ const monthlyVisibility = ref<Record<MonthlyComponentKey, boolean>>({
 });
 const selectedVariationMonth = ref<string | null>(null);
 const previewVariationIndex = ref<number | null>(null);
+
+const bucketScopeOptions = computed<
+  Array<{ key: PositionsBucketScope; label: string }>
+>(() => [
+  { key: "all", label: t("overview.scope.all") },
+  { key: "invested", label: t("overview.scope.invested") },
+  { key: "liquid", label: t("overview.scope.liquid") },
+]);
+
+if (route) {
+  watch(
+    () => route.query?.tab,
+    (next) => {
+      const parsed = parseTabQuery(next);
+      activeTab.value = parsed;
+      if (parsed === "positions") {
+        positionsMounted.value = true;
+      }
+    },
+  );
+}
+
+function selectTab(next: OverviewTab) {
+  if (activeTab.value === next) return;
+  activeTab.value = next;
+  if (next === "positions") {
+    positionsMounted.value = true;
+  }
+  if (router && route) {
+    const query = { ...route.query };
+    if (next === "positions") {
+      query.tab = "positions";
+    } else {
+      delete query.tab;
+    }
+    void router.replace({ query });
+  }
+}
+
+function onTabKeydown(event: KeyboardEvent) {
+  if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    event.preventDefault();
+    selectTab(activeTab.value === "evolution" ? "positions" : "evolution");
+  }
+}
+
+function onSourcesFocusOut(event: FocusEvent) {
+  const container = event.currentTarget as HTMLElement | null;
+  const next = event.relatedTarget as Node | null;
+  if (!container || !next || !container.contains(next)) {
+    sourcePopoverOpen.value = false;
+  }
+}
+
+function openOverviewSources() {
+  sourcePopoverOpen.value = false;
+  window.dispatchEvent(
+    new CustomEvent("finanzr:open-settings", {
+      detail: { area: "sections", tab: "summary" },
+    }),
+  );
+}
+
+function openManualPosition() {
+  positionsPanelRef.value?.openManualCreate();
+}
 
 const periods = computed<
   Array<{
@@ -658,10 +766,12 @@ async function loadCashflowSectionProjects(
   return lists.flat();
 }
 
-async function load() {
+async function load(options: { silent?: boolean } = {}) {
   const loadId = ++activeLoadId;
-  loading.value = true;
-  error.value = "";
+  if (!options.silent) {
+    loading.value = true;
+    error.value = "";
+  }
   let supersededByContextChange = false;
   try {
     const overview = await api<OverviewResponse>("/overview");
@@ -677,10 +787,12 @@ async function load() {
       supersededByContextChange = true;
       return;
     }
-    error.value =
-      reason instanceof Error && reason.message
-        ? reason.message
-        : t("overview.errors.load");
+    if (!options.silent) {
+      error.value =
+        reason instanceof Error && reason.message
+          ? reason.message
+          : t("overview.errors.load");
+    }
   } finally {
     if (loadId === activeLoadId && !supersededByContextChange) {
       loading.value = false;
@@ -692,7 +804,14 @@ function refreshAfterSummarySourcesChange() {
   void load();
 }
 
+function handleManualAssetUpdated() {
+  void load({ silent: true });
+}
+
 onMounted(() => {
+  hasTopbarActionsSlot.value = Boolean(
+    document.getElementById("app-topbar-page-actions"),
+  );
   for (const eventName of refreshEvents) {
     window.addEventListener(eventName, refreshAfterSummarySourcesChange);
   }
@@ -725,7 +844,7 @@ onBeforeUnmount(() => {
         <strong>{{ t("overview.errors.title") }}</strong>
         <p>{{ error }}</p>
       </div>
-      <button type="button" @click="load">{{ t("common.retry") }}</button>
+      <button type="button" @click="load()">{{ t("common.retry") }}</button>
     </div>
 
     <!-- Empty workspace Starter Kit onboarding -->
@@ -733,428 +852,571 @@ onBeforeUnmount(() => {
 
     <!-- Loaded Overview -->
     <template v-else-if="summary">
-      <!-- Top command bar: active sources disclosure + global period lens -->
-      <div class="ov-toolbar">
-        <div
-          class="ov-sources-wrap"
-          @mouseenter="sourcePopoverOpen = true"
-          @mouseleave="sourcePopoverOpen = false"
-          @keydown.esc.stop="sourcePopoverOpen = false"
-        >
+      <Teleport v-if="hasTopbarActionsSlot" to="#app-topbar-page-actions">
+        <div class="ov-topbar-actions">
           <button
+            class="ov-topbar-secondary"
             type="button"
-            class="ov-sources-trigger"
-            :aria-label="t('overview.netWorthInfo')"
-            :aria-expanded="sourcePopoverOpen"
-            aria-describedby="ov-sources-popover"
-            @focus="sourcePopoverOpen = true"
-            @blur="sourcePopoverOpen = false"
-            @click="sourcePopoverOpen = !sourcePopoverOpen"
+            @click="openOverviewSources"
           >
-            <span
-              v-if="activeToolbarSources.length"
-              class="ov-sources-dots"
-              aria-hidden="true"
-            >
-              <i
-                v-for="item in activeToolbarSources.slice(0, 5)"
-                :key="item.key"
-                :style="{ background: item.color }"
-              />
-            </span>
-            <span>{{
-              t("overview.activeSourcesBadge", activeToolbarSources.length)
-            }}</span>
+            {{ t("overview.configureSources") }}
           </button>
-          <div
-            v-show="sourcePopoverOpen"
-            id="ov-sources-popover"
-            class="ov-sources-popover"
-            role="tooltip"
+          <button
+            v-if="activeTab === 'positions'"
+            class="ov-topbar-primary"
+            type="button"
+            @click="openManualPosition"
           >
-            {{ netWorthSourceCopy }}
+            + {{ t("overview.manualPosition") }}
+          </button>
+        </div>
+      </Teleport>
+
+      <!-- Unified command bar: view tabs + shared sources + contextual lens -->
+      <div class="ov-toolbar">
+        <div class="ov-toolbar-left">
+          <div
+            class="ov-view-tabs"
+            role="tablist"
+            :aria-label="t('overview.tabs.aria')"
+            @keydown="onTabKeydown"
+          >
+            <button
+              id="ov-tab-evolution"
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'evolution'"
+              aria-controls="ov-panel-evolution"
+              :class="{ active: activeTab === 'evolution' }"
+              @click="selectTab('evolution')"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2 11.5 6 7.5 9 10l5-5.5" />
+                <path d="M11 4.5h3v3" />
+              </svg>
+              <span>{{ t("overview.tabs.evolution") }}</span>
+            </button>
+            <button
+              id="ov-tab-positions"
+              type="button"
+              role="tab"
+              :aria-selected="activeTab === 'positions'"
+              aria-controls="ov-panel-positions"
+              :class="{ active: activeTab === 'positions' }"
+              @click="selectTab('positions')"
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M8 2.25a5.75 5.75 0 1 0 5.75 5.75H8V2.25Z" />
+                <path d="M10.25 2.75A5.75 5.75 0 0 1 13.25 5.75h-3v-3Z" />
+              </svg>
+              <span>{{ t("overview.tabs.positions") }}</span>
+            </button>
+          </div>
+
+          <div
+            class="ov-sources-wrap"
+            @mouseenter="sourcePopoverOpen = true"
+            @mouseleave="sourcePopoverOpen = false"
+            @focusout="onSourcesFocusOut"
+            @keydown.esc.stop="sourcePopoverOpen = false"
+          >
+            <button
+              type="button"
+              class="ov-sources-trigger"
+              :aria-label="t('overview.netWorthInfo')"
+              :aria-expanded="sourcePopoverOpen"
+              aria-describedby="ov-sources-popover"
+              @focus="sourcePopoverOpen = true"
+              @click="sourcePopoverOpen = !sourcePopoverOpen"
+            >
+              <span
+                v-if="activeToolbarSources.length"
+                class="ov-sources-dots"
+                aria-hidden="true"
+              >
+                <i
+                  v-for="item in activeToolbarSources.slice(0, 5)"
+                  :key="item.key"
+                  :style="{ background: item.color }"
+                />
+              </span>
+              <span>{{
+                t("overview.activeSourcesBadge", activeToolbarSources.length)
+              }}</span>
+            </button>
+            <div
+              v-show="sourcePopoverOpen"
+              id="ov-sources-popover"
+              class="ov-sources-popover"
+              role="tooltip"
+            >
+              <p>{{ netWorthSourceCopy }}</p>
+              <button
+                type="button"
+                class="ov-sources-config-link"
+                @click="openOverviewSources"
+              >
+                <span>{{ t("overview.configureSources") }}</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div
-          class="ov-period-group"
-          role="group"
-          :aria-label="t('overview.periodAria')"
-        >
-          <button
-            v-for="item in periods"
-            :key="item.key"
-            type="button"
-            :class="{ active: period === item.key }"
-            :aria-pressed="period === item.key"
-            :title="item.label"
-            @click="period = item.key"
+        <div class="ov-toolbar-right">
+          <div
+            v-if="activeTab === 'evolution'"
+            class="ov-period-group"
+            role="group"
+            :aria-label="t('overview.periodAria')"
           >
-            {{ item.shortLabel }}
-          </button>
+            <button
+              v-for="item in periods"
+              :key="item.key"
+              type="button"
+              :class="{ active: period === item.key }"
+              :aria-pressed="period === item.key"
+              :title="item.label"
+              @click="period = item.key"
+            >
+              {{ item.shortLabel }}
+            </button>
+          </div>
+
+          <template v-else>
+            <div
+              v-if="positionsHasBothBuckets"
+              class="ov-period-group ov-scope-group"
+              role="group"
+              :aria-label="t('overview.scope.aria')"
+            >
+              <button
+                v-for="option in bucketScopeOptions"
+                :key="option.key"
+                type="button"
+                :class="{ active: positionsBucketScope === option.key }"
+                :aria-pressed="positionsBucketScope === option.key"
+                @click="positionsBucketScope = option.key"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+            <button
+              v-if="!hasTopbarActionsSlot"
+              type="button"
+              class="ov-topbar-primary"
+              @click="openManualPosition"
+            >
+              + {{ t("overview.manualPosition") }}
+            </button>
+          </template>
         </div>
       </div>
 
-      <!-- Zone 1: Net Worth Statement + Trajectory + Period Attribution -->
-      <article class="ov-hero" aria-labelledby="ov-net-worth-title">
-        <header class="ov-hero-top">
-          <div class="ov-hero-statement">
-            <div class="ov-hero-eyebrow">
-              <h2 id="ov-net-worth-title">{{ t("overview.netWorth") }}</h2>
-              <span
-                v-if="displayedDateLabel"
-                class="ov-date-pill"
-                :class="{ 'is-scrubbing': hoveredTrajectoryIndex !== null }"
-              >
-                {{ displayedDateLabel }}
-              </span>
-            </div>
-
-            <p class="ov-net-worth">
-              <span v-if="displayedNetWorthParts.prefix">{{
-                displayedNetWorthParts.prefix
-              }}</span
-              ><span>{{ displayedNetWorthParts.integer }}</span
-              ><span
-                v-if="displayedNetWorthParts.decimal"
-                class="ov-net-worth-frac"
-                >{{ displayedNetWorthParts.decimal }}</span
-              ><span
-                v-if="displayedNetWorthParts.suffix"
-                class="ov-net-worth-frac"
-                >{{ displayedNetWorthParts.suffix }}</span
-              >
-            </p>
-
-            <div class="ov-delta-row">
-              <template v-if="displayedDelta.isStart">
-                <span class="ov-delta-badge is-neutral">
-                  {{ t("overview.startOfPeriod") }}
-                </span>
-              </template>
-              <template v-else>
+      <!-- Tab 1: Evolution -->
+      <div
+        v-show="activeTab === 'evolution'"
+        id="ov-panel-evolution"
+        class="ov-tab-panel"
+        role="tabpanel"
+        aria-labelledby="ov-tab-evolution"
+      >
+        <!-- Zone 1: Net Worth Statement + Trajectory + Period Attribution -->
+        <article class="ov-hero" aria-labelledby="ov-net-worth-title">
+          <header class="ov-hero-top">
+            <div class="ov-hero-statement">
+              <div class="ov-hero-eyebrow">
+                <h2 id="ov-net-worth-title">{{ t("overview.netWorth") }}</h2>
                 <span
-                  class="ov-delta-badge"
-                  :class="{
-                    'is-negative': displayedDelta.amount < 0,
-                    'is-neutral': displayedDelta.amount === 0,
-                  }"
+                  v-if="displayedDateLabel"
+                  class="ov-date-pill"
+                  :class="{ 'is-scrubbing': hoveredTrajectoryIndex !== null }"
                 >
-                  {{ signedMoney(displayedDelta.amount) }}
-                  ({{ signedPercent(displayedDelta.percent) }})
+                  {{ displayedDateLabel }}
                 </span>
-                <span class="ov-delta-context">
-                  {{ periodContextLabel }}
-                </span>
-              </template>
+              </div>
 
-              <template
-                v-if="
-                  hoveredTrajectoryIndex === null &&
-                  latestMonthDelta !== null &&
-                  visibleHistory.length > 1
-                "
-              >
-                <span class="ov-delta-divider" aria-hidden="true">·</span>
-                <span class="ov-delta-month">
-                  {{
-                    t("overview.lastMonthDelta", {
-                      amount: signedMoney(latestMonthDelta),
-                    })
-                  }}
-                </span>
-              </template>
-            </div>
-          </div>
-
-          <div
-            v-if="visibleHistory.length && trendSeries.length > 1"
-            class="ov-mode-toggle"
-            role="group"
-            :aria-label="t('overview.chartModes.aria')"
-          >
-            <button
-              type="button"
-              :class="{ active: chartMode === 'total' }"
-              :aria-pressed="chartMode === 'total'"
-              @click="chartMode = 'total'"
-            >
-              {{ t("overview.chartModes.total") }}
-            </button>
-            <button
-              type="button"
-              :class="{ active: chartMode === 'composition' }"
-              :aria-pressed="chartMode === 'composition'"
-              @click="chartMode = 'composition'"
-            >
-              {{ t("overview.chartModes.composition") }}
-            </button>
-          </div>
-        </header>
-
-        <div
-          class="ov-hero-chart"
-          :aria-label="t('overview.netWorthEvolution')"
-        >
-          <WealthTrajectoryChart
-            v-if="visibleHistory.length"
-            :labels="chartLabels"
-            :values="visibleHistory.map((item) => item.total)"
-            :series="trendSeries"
-            :mode="chartMode"
-            :highlighted-key="highlightedSeriesKey"
-            :total-label="t('overview.totalNetWorth')"
-            :chart-label="t('overview.compositionHistoryAria')"
-            @hover="hoveredTrajectoryIndex = $event"
-          />
-          <div v-else class="ov-empty-chart">
-            <strong>{{ t("overview.noHistory.title") }}</strong>
-            <p>{{ t("overview.noHistory.description") }}</p>
-          </div>
-
-          <div
-            v-if="visibleHistory.length && trendSeries.length"
-            class="ov-chart-legend-slot"
-          >
-            <ul
-              v-if="chartMode === 'composition'"
-              key="composition"
-              class="ov-composition-legend"
-            >
-              <li v-for="series in trendSeries" :key="series.key">
-                <button
-                  type="button"
-                  class="ov-legend-btn"
-                  :class="{
-                    'is-active': highlightedSeriesKey === series.key,
-                    'is-dimmed':
-                      highlightedSeriesKey !== null &&
-                      highlightedSeriesKey !== series.key,
-                  }"
-                  @mouseenter="highlightedSeriesKey = series.key"
-                  @mouseleave="highlightedSeriesKey = null"
-                  @focus="highlightedSeriesKey = series.key"
-                  @blur="highlightedSeriesKey = null"
+              <p class="ov-net-worth">
+                <span v-if="displayedNetWorthParts.prefix">{{
+                  displayedNetWorthParts.prefix
+                }}</span
+                ><span>{{ displayedNetWorthParts.integer }}</span
+                ><span
+                  v-if="displayedNetWorthParts.decimal"
+                  class="ov-net-worth-frac"
+                  >{{ displayedNetWorthParts.decimal }}</span
+                ><span
+                  v-if="displayedNetWorthParts.suffix"
+                  class="ov-net-worth-frac"
+                  >{{ displayedNetWorthParts.suffix }}</span
                 >
-                  <i :style="{ background: series.color }" aria-hidden="true" />
-                  <span>{{ series.label }}</span>
-                </button>
-              </li>
-            </ul>
-          </div>
-        </div>
+              </p>
 
-        <!-- Integrated Growth Attribution Rail -->
-        <dl
-          v-if="monthlyVariationPoints.length"
-          class="ov-attribution-rail"
-          :aria-label="t('overview.attribution.aria')"
-        >
-          <div class="ov-attr-cell">
-            <dt>{{ t("overview.attribution.contributions") }}</dt>
-            <dd class="ov-attr-value">
-              {{ signedMoney(periodContributions) }}
-            </dd>
-            <dd class="ov-attr-sub">
-              {{ t("overview.attribution.contributionsHint") }}
-            </dd>
-          </div>
-
-          <div class="ov-attr-cell">
-            <dt>{{ t("overview.attribution.interest") }}</dt>
-            <dd class="ov-attr-value" :class="{ positive: periodInterest > 0 }">
-              {{ signedMoney(periodInterest) }}
-            </dd>
-            <dd class="ov-attr-sub">
-              {{
-                t("overview.attribution.interestAllTime", {
-                  amount: money(summary.total_interest),
-                })
-              }}
-            </dd>
-          </div>
-
-          <div class="ov-attr-cell">
-            <dt>{{ t("overview.attribution.pnl") }}</dt>
-            <dd
-              class="ov-attr-value"
-              :class="{
-                positive: periodPnlImpact > 0,
-                negative: periodPnlImpact < 0,
-              }"
-            >
-              {{ signedMoney(periodPnlImpact) }}
-            </dd>
-            <dd class="ov-attr-sub">
-              {{ t("overview.attribution.pnlHint") }}
-            </dd>
-          </div>
-
-          <div class="ov-attr-cell">
-            <dt>{{ t("overview.attribution.monthlyPace") }}</dt>
-            <dd
-              class="ov-attr-value"
-              :class="{
-                positive: periodMonthlyAverage > 0,
-                negative: periodMonthlyAverage < 0,
-              }"
-            >
-              {{ signedMoney(periodMonthlyAverage) }}
-            </dd>
-            <dd class="ov-attr-sub">
-              {{
-                t("overview.monthly.positiveMonths", {
-                  positive: periodPositiveMonths,
-                  count: monthlyVariationPoints.length,
-                })
-              }}
-            </dd>
-          </div>
-        </dl>
-      </article>
-
-      <!-- Zone 2: Capital Allocation Ledger + Monthly Pulse -->
-      <div class="ov-workspace">
-        <CapitalAllocationCard
-          :rows="capitalRows"
-          :total-net-worth="summary.net_worth"
-          :period-label="periodLabel"
-          :upcoming-maturity="upcomingMaturity"
-          :total-liquid="summary.total_liquid"
-          :total-invested="summary.total_invested"
-        />
-
-        <article class="ov-pulse-card" aria-labelledby="ov-monthly-pulse-title">
-          <header class="ov-pulse-header">
-            <div class="ov-pulse-heading">
-              <h2 id="ov-monthly-pulse-title">
-                {{ t("overview.monthly.title") }}
-              </h2>
-              <div
-                v-if="visibleMonthlyBreakdown && selectedMonthlyBreakdown"
-                class="ov-pulse-month-row"
-              >
-                <h3 id="ov-monthly-breakdown-title">
-                  {{ visibleMonthlyBreakdown.month }}
-                </h3>
-                <div class="ov-stepper">
-                  <button
-                    type="button"
-                    :aria-label="t('overview.monthly.previousMonth')"
-                    :disabled="selectedVariationIndex === 0"
-                    @click="selectVariationMonth(selectedVariationIndex - 1)"
+              <div class="ov-delta-row">
+                <template v-if="displayedDelta.isStart">
+                  <span class="ov-delta-badge is-neutral">
+                    {{ t("overview.startOfPeriod") }}
+                  </span>
+                </template>
+                <template v-else>
+                  <span
+                    class="ov-delta-badge"
+                    :class="{
+                      'is-negative': displayedDelta.amount < 0,
+                      'is-neutral': displayedDelta.amount === 0,
+                    }"
                   >
-                    ‹
-                  </button>
-                  <button
-                    type="button"
-                    :aria-label="t('overview.monthly.nextMonth')"
-                    :disabled="
-                      selectedVariationIndex ===
-                      monthlyVariationPoints.length - 1
-                    "
-                    @click="selectVariationMonth(selectedVariationIndex + 1)"
-                  >
-                    ›
-                  </button>
-                </div>
+                    {{ signedMoney(displayedDelta.amount) }}
+                    ({{ signedPercent(displayedDelta.percent) }})
+                  </span>
+                  <span class="ov-delta-context">
+                    {{ periodContextLabel }}
+                  </span>
+                </template>
+
+                <template
+                  v-if="
+                    hoveredTrajectoryIndex === null &&
+                    latestMonthDelta !== null &&
+                    visibleHistory.length > 1
+                  "
+                >
+                  <span class="ov-delta-divider" aria-hidden="true">·</span>
+                  <span class="ov-delta-month">
+                    {{
+                      t("overview.lastMonthDelta", {
+                        amount: signedMoney(latestMonthDelta),
+                      })
+                    }}
+                  </span>
+                </template>
               </div>
             </div>
 
             <div
-              v-if="visibleMonthlyBreakdown"
-              class="ov-pulse-total"
-              :class="{
-                muted: !hasMonthlySeries,
-                positive: hasMonthlySeries && visibleMonthlyBreakdown.total > 0,
-                negative: hasMonthlySeries && visibleMonthlyBreakdown.total < 0,
-              }"
+              v-if="visibleHistory.length && trendSeries.length > 1"
+              class="ov-mode-toggle"
+              role="group"
+              :aria-label="t('overview.chartModes.aria')"
             >
-              {{
-                hasMonthlySeries
-                  ? signedMoney(visibleMonthlyBreakdown.total)
-                  : "—"
-              }}
+              <button
+                type="button"
+                :class="{ active: chartMode === 'total' }"
+                :aria-pressed="chartMode === 'total'"
+                @click="chartMode = 'total'"
+              >
+                {{ t("overview.chartModes.total") }}
+              </button>
+              <button
+                type="button"
+                :class="{ active: chartMode === 'composition' }"
+                :aria-pressed="chartMode === 'composition'"
+                @click="chartMode = 'composition'"
+              >
+                {{ t("overview.chartModes.composition") }}
+              </button>
             </div>
           </header>
 
-          <template v-if="visibleMonthlyBreakdown && selectedMonthlyBreakdown">
-            <!-- Interactive component breakdown & toggle chips -->
-            <div class="ov-series-strip">
-              <button
-                v-for="component in monthlyComponents"
-                :key="component.key"
-                type="button"
-                role="switch"
-                class="ov-series-chip"
-                :data-series="component.key"
-                :aria-checked="monthlyVisibility[component.key]"
-                :class="{ 'is-off': !monthlyVisibility[component.key] }"
-                :style="{
-                  '--chip-color': chipColor(
-                    component.key,
-                    visibleMonthlyBreakdown[component.key],
-                  ),
-                }"
-                @click="toggleMonthlySeries(component.key)"
+          <div
+            class="ov-hero-chart"
+            :aria-label="t('overview.netWorthEvolution')"
+          >
+            <WealthTrajectoryChart
+              v-if="visibleHistory.length"
+              :labels="chartLabels"
+              :values="visibleHistory.map((item) => item.total)"
+              :series="trendSeries"
+              :mode="chartMode"
+              :highlighted-key="highlightedSeriesKey"
+              :total-label="t('overview.totalNetWorth')"
+              :chart-label="t('overview.compositionHistoryAria')"
+              @hover="hoveredTrajectoryIndex = $event"
+            />
+            <div v-else class="ov-empty-chart">
+              <strong>{{ t("overview.noHistory.title") }}</strong>
+              <p>{{ t("overview.noHistory.description") }}</p>
+            </div>
+
+            <div
+              v-if="visibleHistory.length && trendSeries.length"
+              class="ov-chart-legend-slot"
+            >
+              <ul
+                v-if="chartMode === 'composition'"
+                key="composition"
+                class="ov-composition-legend"
               >
-                <span class="ov-series-chip-label">
-                  <i aria-hidden="true" />
-                  <span>{{ t(component.labelKey) }}</span>
-                </span>
-                <strong class="ov-series-chip-value">
-                  {{ signedMoney(visibleMonthlyBreakdown[component.key]) }}
-                </strong>
-              </button>
+                <li v-for="series in trendSeries" :key="series.key">
+                  <button
+                    type="button"
+                    class="ov-legend-btn"
+                    :class="{
+                      'is-active': highlightedSeriesKey === series.key,
+                      'is-dimmed':
+                        highlightedSeriesKey !== null &&
+                        highlightedSeriesKey !== series.key,
+                    }"
+                    @mouseenter="highlightedSeriesKey = series.key"
+                    @mouseleave="highlightedSeriesKey = null"
+                    @focus="highlightedSeriesKey = series.key"
+                    @blur="highlightedSeriesKey = null"
+                  >
+                    <i
+                      :style="{ background: series.color }"
+                      aria-hidden="true"
+                    />
+                    <span>{{ series.label }}</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- Integrated Growth Attribution Rail -->
+          <dl
+            v-if="monthlyVariationPoints.length"
+            class="ov-attribution-rail"
+            :aria-label="t('overview.attribution.aria')"
+          >
+            <div class="ov-attr-cell">
+              <dt>{{ t("overview.attribution.contributions") }}</dt>
+              <dd class="ov-attr-value">
+                {{ signedMoney(periodContributions) }}
+              </dd>
+              <dd class="ov-attr-sub">
+                {{ t("overview.attribution.contributionsHint") }}
+              </dd>
             </div>
 
-            <!-- Vector stacked bar chart -->
-            <div class="ov-pulse-plot">
-              <MonthlyPulseChart
-                v-if="hasMonthlySeries"
-                :labels="monthlyVariationLabels"
-                :values="monthlyVariationValues"
-                :series="monthlyVariationSeries"
-                :selected-index="selectedVariationIndex"
-                :selected-month="selectedMonthlyBreakdown.month"
-                :chart-label="t('overview.monthly.chartLabel')"
-                :average-prefix="t('overview.attribution.averagePrefix')"
-                @select="selectVariationMonth"
-                @preview="previewVariationIndex = $event"
-              />
-              <div v-else class="ov-pulse-empty-selection">
-                {{ t("overview.monthly.selectSeries") }}
-              </div>
+            <div class="ov-attr-cell">
+              <dt>{{ t("overview.attribution.interest") }}</dt>
+              <dd
+                class="ov-attr-value"
+                :class="{ positive: periodInterest > 0 }"
+              >
+                {{ signedMoney(periodInterest) }}
+              </dd>
+              <dd class="ov-attr-sub">
+                {{
+                  t("overview.attribution.interestAllTime", {
+                    amount: money(summary.total_interest),
+                  })
+                }}
+              </dd>
             </div>
 
-            <footer v-if="hasMonthlySeries" class="ov-pulse-footer">
-              <span>
+            <div class="ov-attr-cell">
+              <dt>{{ t("overview.attribution.pnl") }}</dt>
+              <dd
+                class="ov-attr-value"
+                :class="{
+                  positive: periodPnlImpact > 0,
+                  negative: periodPnlImpact < 0,
+                }"
+              >
+                {{ signedMoney(periodPnlImpact) }}
+              </dd>
+              <dd class="ov-attr-sub">
+                {{ t("overview.attribution.pnlHint") }}
+              </dd>
+            </div>
+
+            <div class="ov-attr-cell">
+              <dt>{{ t("overview.attribution.monthlyPace") }}</dt>
+              <dd
+                class="ov-attr-value"
+                :class="{
+                  positive: periodMonthlyAverage > 0,
+                  negative: periodMonthlyAverage < 0,
+                }"
+              >
+                {{ signedMoney(periodMonthlyAverage) }}
+              </dd>
+              <dd class="ov-attr-sub">
                 {{
                   t("overview.monthly.positiveMonths", {
-                    positive: visiblePositiveMonths,
+                    positive: periodPositiveMonths,
                     count: monthlyVariationPoints.length,
                   })
                 }}
-              </span>
-              <span v-if="monthlyVisibility.pnl">
-                {{ t("overview.monthly.pnlEffect") }}:
-                <strong
-                  :class="{
-                    positive: periodPnlImpact > 0,
-                    negative: periodPnlImpact < 0,
-                  }"
-                >
-                  {{ signedMoney(periodPnlImpact) }}
-                </strong>
-              </span>
-            </footer>
-          </template>
-
-          <div v-else class="ov-empty-chart">
-            <strong>{{ t("overview.monthly.emptyTitle") }}</strong>
-            <p>{{ t("overview.monthly.emptyDescription") }}</p>
-          </div>
+              </dd>
+            </div>
+          </dl>
         </article>
+
+        <!-- Zone 2: Capital Allocation Ledger + Monthly Pulse -->
+        <div class="ov-workspace">
+          <CapitalAllocationCard
+            :rows="capitalRows"
+            :total-net-worth="summary.net_worth"
+            :period-label="periodLabel"
+            :upcoming-maturity="upcomingMaturity"
+            :total-liquid="summary.total_liquid"
+            :total-invested="summary.total_invested"
+            @view-positions="selectTab('positions')"
+          />
+
+          <article
+            class="ov-pulse-card"
+            aria-labelledby="ov-monthly-pulse-title"
+          >
+            <header class="ov-pulse-header">
+              <div class="ov-pulse-heading">
+                <h2 id="ov-monthly-pulse-title">
+                  {{ t("overview.monthly.title") }}
+                </h2>
+                <div
+                  v-if="visibleMonthlyBreakdown && selectedMonthlyBreakdown"
+                  class="ov-pulse-month-row"
+                >
+                  <h3 id="ov-monthly-breakdown-title">
+                    {{ visibleMonthlyBreakdown.month }}
+                  </h3>
+                  <div class="ov-stepper">
+                    <button
+                      type="button"
+                      :aria-label="t('overview.monthly.previousMonth')"
+                      :disabled="selectedVariationIndex === 0"
+                      @click="selectVariationMonth(selectedVariationIndex - 1)"
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      :aria-label="t('overview.monthly.nextMonth')"
+                      :disabled="
+                        selectedVariationIndex ===
+                        monthlyVariationPoints.length - 1
+                      "
+                      @click="selectVariationMonth(selectedVariationIndex + 1)"
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                v-if="visibleMonthlyBreakdown"
+                class="ov-pulse-total"
+                :class="{
+                  muted: !hasMonthlySeries,
+                  positive:
+                    hasMonthlySeries && visibleMonthlyBreakdown.total > 0,
+                  negative:
+                    hasMonthlySeries && visibleMonthlyBreakdown.total < 0,
+                }"
+              >
+                {{
+                  hasMonthlySeries
+                    ? signedMoney(visibleMonthlyBreakdown.total)
+                    : "—"
+                }}
+              </div>
+            </header>
+
+            <template
+              v-if="visibleMonthlyBreakdown && selectedMonthlyBreakdown"
+            >
+              <!-- Interactive component breakdown & toggle chips -->
+              <div class="ov-series-strip">
+                <button
+                  v-for="component in monthlyComponents"
+                  :key="component.key"
+                  type="button"
+                  role="switch"
+                  class="ov-series-chip"
+                  :data-series="component.key"
+                  :aria-checked="monthlyVisibility[component.key]"
+                  :class="{ 'is-off': !monthlyVisibility[component.key] }"
+                  :style="{
+                    '--chip-color': chipColor(
+                      component.key,
+                      visibleMonthlyBreakdown[component.key],
+                    ),
+                  }"
+                  @click="toggleMonthlySeries(component.key)"
+                >
+                  <span class="ov-series-chip-label">
+                    <i aria-hidden="true" />
+                    <span>{{ t(component.labelKey) }}</span>
+                  </span>
+                  <strong class="ov-series-chip-value">
+                    {{ signedMoney(visibleMonthlyBreakdown[component.key]) }}
+                  </strong>
+                </button>
+              </div>
+
+              <!-- Vector stacked bar chart -->
+              <div class="ov-pulse-plot">
+                <MonthlyPulseChart
+                  v-if="hasMonthlySeries"
+                  :labels="monthlyVariationLabels"
+                  :values="monthlyVariationValues"
+                  :series="monthlyVariationSeries"
+                  :selected-index="selectedVariationIndex"
+                  :selected-month="selectedMonthlyBreakdown.month"
+                  :chart-label="t('overview.monthly.chartLabel')"
+                  :average-prefix="t('overview.attribution.averagePrefix')"
+                  @select="selectVariationMonth"
+                  @preview="previewVariationIndex = $event"
+                />
+                <div v-else class="ov-pulse-empty-selection">
+                  {{ t("overview.monthly.selectSeries") }}
+                </div>
+              </div>
+
+              <footer v-if="hasMonthlySeries" class="ov-pulse-footer">
+                <span>
+                  {{
+                    t("overview.monthly.positiveMonths", {
+                      positive: visiblePositiveMonths,
+                      count: monthlyVariationPoints.length,
+                    })
+                  }}
+                </span>
+                <span v-if="monthlyVisibility.pnl">
+                  {{ t("overview.monthly.pnlEffect") }}:
+                  <strong
+                    :class="{
+                      positive: periodPnlImpact > 0,
+                      negative: periodPnlImpact < 0,
+                    }"
+                  >
+                    {{ signedMoney(periodPnlImpact) }}
+                  </strong>
+                </span>
+              </footer>
+            </template>
+
+            <div v-else class="ov-empty-chart">
+              <strong>{{ t("overview.monthly.emptyTitle") }}</strong>
+              <p>{{ t("overview.monthly.emptyDescription") }}</p>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- Tab 2: Positions & Composition -->
+      <div
+        v-if="positionsMounted"
+        v-show="activeTab === 'positions'"
+        id="ov-panel-positions"
+        class="ov-tab-panel"
+        role="tabpanel"
+        aria-labelledby="ov-tab-positions"
+      >
+        <OverviewPositionsPanel
+          ref="positionsPanelRef"
+          scope="overview"
+          :bucket-scope="positionsBucketScope"
+          embedded
+          @update:bucket-scope="positionsBucketScope = $event"
+          @buckets-available="positionsHasBothBuckets = $event"
+          @configure-sources="openOverviewSources"
+          @manual-updated="handleManualAssetUpdated"
+        />
       </div>
     </template>
   </section>

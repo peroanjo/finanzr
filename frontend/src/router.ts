@@ -44,8 +44,7 @@ export const router = createRouter({
         },
         {
           path: "portfolio",
-          component: () => import("./views/PortfolioView.vue"),
-          meta: { titleKey: "navigation.portfolio" },
+          redirect: { path: "/", query: { tab: "positions" } },
         },
         {
           path: "divisas",

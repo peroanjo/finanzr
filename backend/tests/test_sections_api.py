@@ -1443,3 +1443,86 @@ def test_session_needs_onboarding_reflects_workspace_state(
     shared_ws, _ = make_workspace("incoming-only")
     AssetShare.objects.create(target=shared_ws, account=donor_account, access="read")
     assert client.get("/api/auth/me").json()["needs_onboarding"] is False
+
+
+def test_portfolio_analysis_overview_scope_matches_overview_and_tags_buckets(
+    api_session: tuple[APIClient, User],
+) -> None:
+    client, user = api_session
+    workspace = user.memberships.get().workspace
+    savings = _section(client, "savings", include_in_net_worth=True, include_in_portfolio=False)
+    crowdfunding = _section(
+        client, "real_estate_crowdfunding", include_in_net_worth=True, include_in_portfolio=True
+    )
+    excluded = _section(client, "deposits", include_in_net_worth=False, include_in_portfolio=True)
+
+    savings_account = Account.objects.create(
+        workspace=workspace,
+        section_id=savings["id"],
+        name="Synthetic liquid reserve",
+        kind=Account.Kind.SAVINGS,
+    )
+    _balance(savings_account, "1200.00")
+
+    excluded_account = Account.objects.create(
+        workspace=workspace,
+        section_id=excluded["id"],
+        name="Synthetic excluded deposit",
+        kind=Account.Kind.SAVINGS,
+    )
+    _balance(excluded_account, "500.00")
+
+    assert (
+        client.post(
+            f"{SECTIONS}/{crowdfunding['id']}/projects",
+            {
+                "name": "Synthetic build",
+                "platform": "Synthetic Crowd",
+                "initial_capital": 800,
+                "start_date": "2026-01-10",
+                "status": "active",
+            },
+            format="json",
+        ).status_code
+        == 201
+    )
+    ManualAsset.objects.create(
+        workspace=workspace,
+        name="Synthetic bullion",
+        asset_class="Other",
+        value=Decimal("300.00"),
+        currency="EUR",
+        valued_at=JAN,
+    )
+
+    # Enable manual assets in overview preferences
+    assert (
+        client.patch(
+            "/api/auth/preferences",
+            {
+                "overview_section_ids": [savings["id"], crowdfunding["id"]],
+                "overview_include_manual_assets": True,
+            },
+            format="json",
+        ).status_code
+        == 200
+    )
+
+    overview = client.get("/api/overview").json()
+    unified = client.get("/api/portfolio-analysis?scope=overview").json()
+    legacy = client.get("/api/portfolio-analysis").json()
+
+    assert unified["total"] == overview["summary"]["net_worth"] == 2300.0
+    buckets_by_name = {item["nombre"]: item["patrimony_bucket"] for item in unified["items"]}
+    assert buckets_by_name == {
+        "Synthetic liquid reserve": "liquid",
+        "Synthetic build": "invested",
+        "Synthetic bullion": "invested",
+    }
+    # Default scope without query param remains backwards compatible
+    assert legacy["total"] == 1600.0
+    assert {item["nombre"] for item in legacy["items"]} == {
+        "Synthetic excluded deposit",
+        "Synthetic build",
+        "Synthetic bullion",
+    }

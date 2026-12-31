@@ -2,32 +2,56 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
-import { api, isWorkspaceContextChangedError, json } from "../api/client";
-import { splitCurrencyParts } from "../components/overview/overviewPalette";
+import { api, isWorkspaceContextChangedError, json } from "../../api/client";
+import { splitCurrencyParts } from "./overviewPalette";
 import PortfolioDonut, {
   type PortfolioExposureItem,
-} from "../components/portfolio/PortfolioDonut.vue";
-import { registerMessages, reportingCurrency } from "../i18n";
-import { balanceChartMessages } from "../i18n/balanceChartMessages";
-import { portfolioMessages } from "../i18n/portfolioMessages";
-import { useOptionalSessionStore } from "../stores/session";
+} from "../portfolio/PortfolioDonut.vue";
+import { registerMessages, reportingCurrency } from "../../i18n";
+import { balanceChartMessages } from "../../i18n/balanceChartMessages";
+import { portfolioMessages } from "../../i18n/portfolioMessages";
+import { useOptionalSessionStore } from "../../stores/session";
 import type {
   ManualAsset,
   ManualAssetRequest,
+  PatrimonyBucket,
   PortfolioAnalysisItem,
   PortfolioAnalysisResponse,
-} from "../types/api";
+} from "../../types/api";
 
 registerMessages(portfolioMessages);
 registerMessages(balanceChartMessages);
 
+export type PositionsBucketScope = "all" | "invested" | "liquid";
 type Grouping = "asset" | "class" | "subtype" | "account" | "platform";
 type Sort = "value" | "name" | "weight";
+
+const props = withDefaults(
+  defineProps<{
+    scope?: "overview" | "portfolio";
+    bucketScope?: PositionsBucketScope;
+    embedded?: boolean;
+  }>(),
+  {
+    scope: "overview",
+    bucketScope: "all",
+    embedded: true,
+  },
+);
+
+const emit = defineEmits<{
+  manualUpdated: [];
+  bucketsAvailable: [available: boolean];
+  configureSources: [];
+  "update:bucketScope": [value: PositionsBucketScope];
+}>();
 
 const { t, n, locale } = useI18n();
 const session = useOptionalSessionStore();
 const refreshEvents = [
   "finanzr:sections-updated",
+  "finanzr:overview-preferences-updated",
+  "finanzr:summary-sources-updated",
   "finanzr:portfolio-preferences-updated",
 ] as const;
 
@@ -144,20 +168,68 @@ const manualForm = ref<ManualForm>({
 });
 
 const items = computed(() => portfolio.value?.items ?? []);
-const sourceOptions = computed(() => [
-  ...new Set(items.value.map((item) => item.origen)),
-]);
-const classOptions = computed(() =>
-  [...new Set(items.value.map((item) => item.clase))].sort(),
-);
-const accountOptions = computed(() =>
-  [...new Set(items.value.map((item) => item.cuenta))].sort(),
-);
-const platformOptions = computed(() =>
-  [...new Set(items.value.map((item) => item.plataforma))].sort(),
+
+const sectionBucketById = computed(() => {
+  const map = new Map<string, PatrimonyBucket>();
+  for (const section of session?.activeSections ?? []) {
+    map.set(section.id, section.patrimony_bucket);
+  }
+  for (const section of portfolio.value?.section_breakdown ?? []) {
+    map.set(section.section_id, section.patrimony_bucket);
+  }
+  return map;
+});
+
+function itemBucket(item: PortfolioAnalysisItem): PatrimonyBucket {
+  if (item.patrimony_bucket) return item.patrimony_bucket;
+  if (item.section_id) {
+    const fromSection = sectionBucketById.value.get(item.section_id);
+    if (fromSection) return fromSection;
+  }
+  return "invested";
+}
+
+const hasBothBuckets = computed(() => {
+  let hasLiquid = false;
+  let hasInvested = false;
+  for (const item of items.value) {
+    if (itemBucket(item) === "liquid") hasLiquid = true;
+    else hasInvested = true;
+    if (hasLiquid && hasInvested) return true;
+  }
+  return false;
+});
+
+watch(
+  hasBothBuckets,
+  (available) => {
+    emit("bucketsAvailable", available);
+    if (!available && props.bucketScope !== "all") {
+      emit("update:bucketScope", "all");
+    }
+  },
+  { immediate: true },
 );
 
-const hasFilters = computed(() =>
+const scopedItems = computed(() => {
+  if (props.bucketScope === "all") return items.value;
+  return items.value.filter((item) => itemBucket(item) === props.bucketScope);
+});
+
+const sourceOptions = computed(() => [
+  ...new Set(scopedItems.value.map((item) => item.origen)),
+]);
+const classOptions = computed(() =>
+  [...new Set(scopedItems.value.map((item) => item.clase))].sort(),
+);
+const accountOptions = computed(() =>
+  [...new Set(scopedItems.value.map((item) => item.cuenta))].sort(),
+);
+const platformOptions = computed(() =>
+  [...new Set(scopedItems.value.map((item) => item.plataforma))].sort(),
+);
+
+const hasExplicitFilters = computed(() =>
   Boolean(
     search.value ||
     sourceFilter.value !== "all" ||
@@ -167,9 +239,13 @@ const hasFilters = computed(() =>
   ),
 );
 
+const isSubSelection = computed(
+  () => hasExplicitFilters.value || props.bucketScope !== "all",
+);
+
 const filteredItems = computed(() => {
   const query = search.value.trim().toLocaleLowerCase(locale.value);
-  const filtered = items.value.filter(
+  const filtered = scopedItems.value.filter(
     (item) =>
       (!query ||
         [
@@ -199,6 +275,14 @@ const filteredItems = computed(() => {
 const filteredTotal = computed(() =>
   filteredItems.value.reduce((sum, item) => sum + item.valor, 0),
 );
+
+const heroHeading = computed(() => {
+  if (hasExplicitFilters.value) return t("portfolio.hero.filteredValue");
+  if (props.bucketScope === "invested")
+    return t("portfolio.hero.investedValue");
+  if (props.bucketScope === "liquid") return t("portfolio.hero.liquidValue");
+  return t("portfolio.hero.portfolioValue");
+});
 
 const displayedTotalParts = computed(() =>
   splitCurrencyParts(
@@ -242,6 +326,10 @@ const groupingLabel = computed(
   () =>
     groupings.value.find((item) => item.key === grouping.value)?.label ??
     t("portfolio.groupings.class.label"),
+);
+
+const hasExcludedSections = computed(() =>
+  (portfolio.value?.section_breakdown ?? []).some((item) => !item.included),
 );
 
 function classificationLabel(value: string) {
@@ -398,7 +486,7 @@ function itemRoute(item: PortfolioAnalysisItem): string {
     const slug = sectionSlugById.value.get(item.section_id);
     if (slug) return `/s/${slug}`;
   }
-  if (item.origen === "manual") return "/portfolio";
+  if (item.origen === "manual") return "/?tab=positions";
   return fallbackSourceRoutes[item.origen];
 }
 
@@ -410,14 +498,6 @@ function itemSubtitle(item: PortfolioAnalysisItem): string {
   return sourceLabels.value[item.origen];
 }
 
-function openPortfolioSections() {
-  window.dispatchEvent(
-    new CustomEvent("finanzr:open-settings", {
-      detail: { area: "sections", tab: "portfolio" },
-    }),
-  );
-}
-
 let activeLoadId = 0;
 
 async function load() {
@@ -425,8 +505,12 @@ async function load() {
   loading.value = true;
   error.value = "";
   let superseded = false;
+  const endpoint =
+    props.scope === "overview"
+      ? "/portfolio-analysis?scope=overview"
+      : "/portfolio-analysis";
   try {
-    const next = await api<PortfolioAnalysisResponse>("/portfolio-analysis");
+    const next = await api<PortfolioAnalysisResponse>(endpoint);
     if (loadId !== activeLoadId) return;
     portfolio.value = next;
   } catch (reason) {
@@ -481,9 +565,22 @@ function openManualEdit(item: PortfolioAnalysisItem) {
   manualDialog.value?.showModal();
 }
 
+async function ensureManualAssetsIncludedInOverview() {
+  if (props.scope !== "overview") return;
+  const user = session?.user;
+  if (!user || user.role === "demo") return;
+  if (
+    user.overview_include_manual_assets === false &&
+    Array.isArray(user.overview_section_ids)
+  ) {
+    await session.updateOverviewPreferences(user.overview_section_ids, true);
+  }
+}
+
 async function saveManual() {
   manualBusy.value = true;
   manualError.value = "";
+  const isCreate = manualId.value === null;
   const payload: ManualAssetRequest = {
     name: manualForm.value.name,
     asset_class: manualForm.value.asset_class,
@@ -492,12 +589,15 @@ async function saveManual() {
     value: Number(manualForm.value.value),
   };
   try {
-    const path =
-      manualId.value === null ? "/portfolio" : `/portfolio/${manualId.value}`;
-    const method = manualId.value === null ? "POST" : "PUT";
+    const path = isCreate ? "/portfolio" : `/portfolio/${manualId.value}`;
+    const method = isCreate ? "POST" : "PUT";
     await api<ManualAsset>(path, json(method, payload));
+    if (isCreate) {
+      await ensureManualAssetsIncludedInOverview();
+    }
     manualDialog.value?.close();
     await load();
+    emit("manualUpdated");
   } catch (reason) {
     manualError.value =
       reason instanceof Error
@@ -520,6 +620,7 @@ async function removeManual() {
     await api(`/portfolio/${manualId.value}`, { method: "DELETE" });
     manualDialog.value?.close();
     await load();
+    emit("manualUpdated");
   } catch (reason) {
     manualError.value =
       reason instanceof Error
@@ -530,16 +631,43 @@ async function removeManual() {
   }
 }
 
-watch([sourceFilter, classFilter, accountFilter, platformFilter], () => {
-  if (
-    sourceFilter.value !== "all" &&
-    !sourceOptions.value.includes(
-      sourceFilter.value as PortfolioAnalysisItem["origen"],
-    )
-  ) {
-    sourceFilter.value = "all";
-  }
-});
+watch(
+  [
+    sourceFilter,
+    classFilter,
+    accountFilter,
+    platformFilter,
+    () => props.bucketScope,
+  ],
+  () => {
+    if (
+      sourceFilter.value !== "all" &&
+      !sourceOptions.value.includes(
+        sourceFilter.value as PortfolioAnalysisItem["origen"],
+      )
+    ) {
+      sourceFilter.value = "all";
+    }
+    if (
+      classFilter.value !== "all" &&
+      !classOptions.value.includes(classFilter.value)
+    ) {
+      classFilter.value = "all";
+    }
+    if (
+      accountFilter.value !== "all" &&
+      !accountOptions.value.includes(accountFilter.value)
+    ) {
+      accountFilter.value = "all";
+    }
+    if (
+      platformFilter.value !== "all" &&
+      !platformOptions.value.includes(platformFilter.value)
+    ) {
+      platformFilter.value = "all";
+    }
+  },
+);
 
 onMounted(() => {
   for (const eventName of refreshEvents) {
@@ -554,10 +682,19 @@ onBeforeUnmount(() => {
     window.removeEventListener(eventName, refreshAfterPreferenceChange);
   }
 });
+
+defineExpose({
+  openManualCreate,
+  reload: load,
+});
 </script>
 
 <template>
-  <section class="pf-shell" aria-live="polite">
+  <div
+    class="pf-shell"
+    :class="{ 'is-embedded': props.embedded }"
+    aria-live="polite"
+  >
     <div v-if="loading" class="pf-loading" :aria-label="t('portfolio.loading')">
       <div class="pf-skeleton pf-skeleton-hero" />
       <div class="pf-skeleton pf-skeleton-table" />
@@ -573,26 +710,7 @@ onBeforeUnmount(() => {
     </article>
 
     <template v-else-if="portfolio">
-      <Teleport to="#app-topbar-page-actions">
-        <div class="pf-topbar-actions">
-          <button
-            class="pf-configure-action"
-            type="button"
-            @click="openPortfolioSections"
-          >
-            {{ t("portfolio.actions.configureSections") }}
-          </button>
-          <button
-            class="pf-manual-action"
-            type="button"
-            @click="openManualCreate"
-          >
-            + {{ t("portfolio.actions.manualPosition") }}
-          </button>
-        </div>
-      </Teleport>
-
-      <!-- Slim Global Filter Bar -->
+      <!-- Global Filter Bar -->
       <section class="pf-toolbar" :aria-label="t('portfolio.redesign.filters')">
         <div class="pf-filters">
           <label class="pf-search">
@@ -677,7 +795,7 @@ onBeforeUnmount(() => {
           </label>
 
           <button
-            v-if="hasFilters"
+            v-if="hasExplicitFilters"
             class="pf-clear-btn"
             type="button"
             @click="clearFilters"
@@ -687,23 +805,19 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- Zone 1: Portfolio Hero + Interactive Composition + 4-Column Risk/Diversification Rail -->
+      <!-- Zone 1: Composition Hero + Interactive Donut + 4-Column Concentration Rail -->
       <article class="pf-hero" aria-labelledby="portfolio-value-title">
         <header class="pf-hero-top">
           <div class="pf-hero-statement">
             <div class="pf-hero-eyebrow">
               <h2 id="portfolio-value-title">
-                {{
-                  hasFilters
-                    ? t("portfolio.hero.filteredValue")
-                    : t("portfolio.hero.portfolioValue")
-                }}
+                {{ heroHeading }}
               </h2>
               <span
                 class="pf-scope-pill"
-                :class="{ 'is-filtered': hasFilters }"
+                :class="{ 'is-filtered': isSubSelection }"
               >
-                <template v-if="hasFilters">
+                <template v-if="isSubSelection">
                   {{
                     t("portfolio.hero.ofConsolidated", {
                       total: money(portfolio.total),
@@ -922,15 +1036,39 @@ onBeforeUnmount(() => {
           <div v-if="!filteredItems.length" class="pf-empty">
             <strong>
               {{
-                hasFilters
+                hasExplicitFilters
                   ? t("portfolio.empty.title")
                   : t("portfolio.redesign.emptyTitle")
               }}
             </strong>
-            <p v-if="!hasFilters">{{ t("portfolio.redesign.emptyHint") }}</p>
-            <button v-if="hasFilters" type="button" @click="clearFilters">
-              {{ t("portfolio.empty.showAll") }}
-            </button>
+            <p v-if="!hasExplicitFilters">
+              {{ t("portfolio.redesign.emptyHint") }}
+            </p>
+            <div class="pf-empty-actions">
+              <button
+                v-if="hasExplicitFilters"
+                type="button"
+                @click="clearFilters"
+              >
+                {{ t("portfolio.empty.showAll") }}
+              </button>
+              <template v-else>
+                <button
+                  v-if="hasExcludedSections"
+                  type="button"
+                  @click="emit('configureSources')"
+                >
+                  {{ t("portfolio.actions.configureSections") }}
+                </button>
+                <button
+                  type="button"
+                  class="pf-empty-primary"
+                  @click="openManualCreate"
+                >
+                  + {{ t("portfolio.actions.manualPosition") }}
+                </button>
+              </template>
+            </div>
           </div>
         </div>
       </article>
@@ -1023,7 +1161,7 @@ onBeforeUnmount(() => {
         </footer>
       </form>
     </dialog>
-  </section>
+  </div>
 </template>
 
-<style src="../components/portfolio/portfolioNext.css"></style>
+<style src="../portfolio/portfolioNext.css"></style>

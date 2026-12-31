@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from apps.api.schemas.common import StrictSerializer
 from apps.api.schemas.sections import PREFERENCE_SCOPES, SectionBreakdownSerializer
+from apps.workspaces.section_templates import PatrimonyBucket
 
 
 class ManualAssetRequestSerializer(StrictSerializer):
@@ -46,6 +47,7 @@ class PortfolioAnalysisItemSerializer(serializers.Serializer[dict[str, Any]]):
     valor = serializers.FloatField()
     peso = serializers.FloatField()
     origen = serializers.CharField()
+    patrimony_bucket = serializers.ChoiceField(choices=PatrimonyBucket.values, required=False)
     section_id = serializers.UUIDField(required=False)
     section_name = serializers.CharField(required=False)
     currency = serializers.CharField(required=False)

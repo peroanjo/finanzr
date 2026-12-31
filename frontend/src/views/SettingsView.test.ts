@@ -603,7 +603,7 @@ describe("SettingsView", () => {
     wrapper.unmount();
   });
 
-  it("honors initialTab='portfolio' and saves dynamic portfolio preferences", async () => {
+  it("routes initialTab='portfolio' to the unified Overview sources panel and saves preferences", async () => {
     const session = useSessionStore();
     session.user = {
       ...session.user!,
@@ -627,12 +627,12 @@ describe("SettingsView", () => {
           config: { terminology_preset: "savings", allow_contributions: true },
         },
       ],
-      portfolio_section_ids: [],
-      portfolio_include_manual_assets: true,
-      portfolio_preference_scope: "workspace_default",
+      overview_section_ids: [],
+      overview_include_manual_assets: true,
+      overview_preference_scope: "workspace_default",
     };
-    const updatePortfolio = vi
-      .spyOn(session, "updatePortfolioPreferences")
+    const updateOverview = vi
+      .spyOn(session, "updateOverviewPreferences")
       .mockResolvedValue(session.user);
     vi.stubGlobal(
       "fetch",
@@ -649,13 +649,16 @@ describe("SettingsView", () => {
     await flushPromises();
 
     expect(wrapper.get(".settings-secondary .active strong").text()).toBe(
+      "Resumen",
+    );
+    expect(wrapper.get(".settings-secondary").text()).not.toContain(
       "Portfolio",
     );
     await wrapper.findAll('input[type="checkbox"]')[0].setValue(true);
-    await wrapper.get(".section-prefs-save").trigger("click");
+    await wrapper.get(".summary-sources-save").trigger("click");
     await flushPromises();
 
-    expect(updatePortfolio).toHaveBeenCalledWith(["sec-1"], true);
+    expect(updateOverview).toHaveBeenCalledWith(["sec-1"], true);
     wrapper.unmount();
   });
   it.each(["user", "demo"] as const)(
