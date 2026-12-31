@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
@@ -26,6 +27,7 @@ from apps.api.context import active_membership
 from apps.api.request_data import payload, percentage_rate
 from apps.api.schemas.auth import InstallationPreferencesRequestSerializer
 from apps.api.session_projection import user_payload
+from apps.audit.models import AuditEvent
 from apps.common.i18n import (
     activate_request_language,
     effective_language,
@@ -41,6 +43,7 @@ from apps.common.section_preferences import (
     save_portfolio_section_preference,
 )
 from apps.common.summary_preferences import normalize_summary_sources
+from apps.market_data.locking import lock_logical_keys
 from apps.users.models import User
 from apps.workspaces import services
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -52,6 +55,103 @@ from apps.workspaces.section_templates import STARTER_KITS
 @permission_classes([AllowAny])
 def csrf(request: Request) -> Response:
     return Response({"csrfToken": get_token(request)})
+
+
+@api_view(["GET", "POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@csrf_protect
+def setup_view(request: Request) -> Response:
+    if request.method == "GET":
+        return Response({"needs_setup": not User.objects.exists()})
+
+    data = payload(request)
+    with transaction.atomic():
+        lock_logical_keys(("installation:initial_setup",))
+        installation_row = InstallationSettings.load()
+        installation = InstallationSettings.objects.select_for_update().get(pk=installation_row.pk)
+        if User.objects.exists():
+            return Response(
+                {"error": _("Initial setup has already been completed")},
+                status=409,
+            )
+
+        display_name = str(data.get("display_name", "")).strip()
+        if not display_name:
+            return Response({"error": _("Enter a name")}, status=400)
+        if len(display_name) > 120:
+            return Response(
+                {"error": _("The display name cannot exceed 120 characters")},
+                status=400,
+            )
+
+        email = str(data.get("email", "")).strip().lower()
+        try:
+            validate_email(email)
+        except ValidationError:
+            return Response({"error": _("Enter a valid email address")}, status=400)
+
+        raw_currency = data.get("base_currency", "EUR")
+        base_currency = (
+            "EUR"
+            if raw_currency is None or str(raw_currency).strip() == ""
+            else str(raw_currency).strip().upper()
+        )
+        if not re.fullmatch(r"[A-Z]{3}", base_currency):
+            return Response(
+                {"error": _("Currency codes must contain exactly three letters")},
+                status=400,
+            )
+
+        language: str | None = None
+        if "language" in data and data.get("language") not in (None, ""):
+            language = normalize_language(data.get("language"))
+            if language is None:
+                return Response({"error": _("The language is not valid")}, status=400)
+
+        password = str(data.get("password", ""))
+        confirmation = str(data.get("password_confirmation", ""))
+        if password != confirmation:
+            return Response({"error": _("The passwords do not match")}, status=400)
+        if len(password) < 12:
+            return Response(
+                {"error": _("The password must be at least 12 characters long")},
+                status=400,
+            )
+        candidate = User(email=email, display_name=display_name, role=User.Role.ADMIN)
+        try:
+            validate_password(password, user=candidate)
+        except ValidationError as exc:
+            return Response({"error": " ".join(exc.messages)}, status=400)
+
+        if language is not None and installation.default_language != language:
+            installation.default_language = language
+            installation.save(update_fields=("default_language", "updated_at"))
+            request.finanzr_default_language = language  # type: ignore[attr-defined]
+
+        user = User.objects.create_user(
+            email=email,
+            password=password,
+            display_name=display_name,
+            role=User.Role.ADMIN,
+        )
+        membership = services.provision_personal_workspace(user, base_currency=base_currency)
+        AuditEvent.objects.create(
+            workspace=membership.workspace,
+            actor=user,
+            event_type="installation.setup_completed",
+            object_type="user",
+            object_id=user.id,
+            metadata={
+                "email": user.email,
+                "base_currency": membership.workspace.base_currency,
+            },
+        )
+
+    login(request, user)
+    activate_request_language(request, effective_language(user, request))
+    request.session["active_workspace_id"] = str(membership.workspace_id)
+    return Response({**user_payload(user, request), "csrfToken": get_token(request)}, status=201)
 
 
 @api_view(["POST"])

@@ -134,6 +134,31 @@ describe("legacy bookmark redirects", () => {
     const { router } = await import("./router");
     await router.push("/ahorro");
     expect(router.currentRoute.value.fullPath).toBe("/login");
+
+    await router.push("/setup");
+    expect(router.currentRoute.value.fullPath).toBe("/login");
+    router.options.history.destroy();
+  });
+
+  it("redirects every route to /setup on a fresh installation with no users", async () => {
+    vi.resetModules();
+    setActivePinia(createPinia());
+    const { useSessionStore: freshSessionStore } =
+      await import("./stores/session");
+    const session = freshSessionStore();
+    session.user = null;
+    session.needsSetup = true;
+    session.loading = false;
+
+    const { router } = await import("./router");
+    await router.push("/");
+    expect(router.currentRoute.value.fullPath).toBe("/setup");
+
+    await router.push("/login");
+    expect(router.currentRoute.value.fullPath).toBe("/setup");
+
+    await router.push("/ahorro");
+    expect(router.currentRoute.value.fullPath).toBe("/setup");
     router.options.history.destroy();
   });
 });

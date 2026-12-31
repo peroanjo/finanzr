@@ -178,6 +178,7 @@ function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
         instruments: [],
       },
     };
+  if (path === "/auth/setup") return { needs_setup: false };
   if (path === "/analytics/boards") return [];
   return [];
 }
@@ -220,6 +221,7 @@ async function bootRoute(
   multiWs = false,
   lang: Locale = "es-ES",
   expectedPath = path,
+  needsSetup = false,
 ) {
   vi.resetModules();
   const res = (body: unknown, status = 200) => ({
@@ -242,9 +244,10 @@ async function bootRoute(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const apiPath = String(input).replace(/^\/api/, "");
-      return apiPath === "/auth/me" && !auth
-        ? res({ detail: "Unauthenticated" }, 401)
-        : res(apiPayload(apiPath, multiWs, lang));
+      if (apiPath === "/auth/me" && !auth)
+        return res({ detail: "Unauthenticated" }, 401);
+      if (apiPath === "/auth/setup") return res({ needs_setup: needsSetup });
+      return res(apiPayload(apiPath, multiWs, lang));
     }),
   );
 
@@ -306,7 +309,22 @@ const DIALOG_KEYS: Record<string, readonly string[]> = {
   ],
 };
 
-const DIRECT_ROUTES: readonly [string, string, string, string, boolean?][] = [
+const DIRECT_ROUTES: readonly [
+  string,
+  string,
+  string,
+  string,
+  boolean?,
+  boolean?,
+][] = [
+  [
+    "/setup",
+    "setup.heading",
+    "Crear cuenta de administrador",
+    "Create administrator account",
+    false,
+    true,
+  ],
   ["/login", "login.netWorth", "Entrar", "Sign in", false],
   ["/design-preview", "shared.designPreview.now", "Resumen", "Overview", false],
   ["/", "overview.netWorth", "Patrimonio neto", "Net worth"],
@@ -361,8 +379,8 @@ describe("route i18n catalogs on direct entry", () => {
 
   it.each(DIRECT_ROUTES)(
     "boots %s directly, isolates catalogs, checks dialog keys, and switches es-ES <-> en",
-    async (path, ownKey, es, en, auth = true) => {
-      const app = await bootRoute(path, auth);
+    async (path, ownKey, es, en, auth = true, needsSetup = false) => {
+      const app = await bootRoute(path, auth, false, "es-ES", path, needsSetup);
       app.expectKeys(true, ownKey, ...(DIALOG_KEYS[path] ?? []));
       app.expectKeys(
         false,

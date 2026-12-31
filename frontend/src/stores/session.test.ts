@@ -237,3 +237,75 @@ it("exposes section getters and updates overview/portfolio preferences and start
     }
   }
 });
+
+it("detects first-run setup on restore and signs in after completeSetup", async () => {
+  vi.resetModules();
+  setActivePinia(createPinia());
+  const createdSession: UserSession = {
+    id: "admin-1",
+    email: "admin@example.test",
+    display_name: "Ada Lovelace",
+    role: "admin",
+    active_workspace_id: "ws-personal",
+    workspaces: [
+      {
+        id: "ws-personal",
+        name: "Ada Lovelace",
+        slug: "personal-admin",
+        base_currency: "USD",
+        role: "owner",
+      },
+    ],
+    language: "en",
+    preferred_language: null,
+    default_language: "en",
+  };
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    if (url === "/api/auth/me")
+      return Promise.resolve(
+        new Response(JSON.stringify({ detail: "Unauthenticated" }), {
+          status: 401,
+        }),
+      );
+    if (url === "/api/auth/csrf")
+      return Promise.resolve(
+        new Response(JSON.stringify({ csrfToken: "synthetic-csrf" }), {
+          status: 200,
+        }),
+      );
+    if (url === "/api/auth/setup" && (init?.method ?? "GET") === "GET")
+      return Promise.resolve(
+        new Response(JSON.stringify({ needs_setup: true }), { status: 200 }),
+      );
+    if (url === "/api/auth/setup" && init?.method === "POST")
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ ...createdSession, csrfToken: "fresh-csrf" }),
+          { status: 201 },
+        ),
+      );
+    return Promise.resolve(new Response(JSON.stringify({}), { status: 200 }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const { useSessionStore } = await import("./session");
+  const { reportingCurrency } = await import("../i18n");
+  const session = useSessionStore();
+
+  await session.restore();
+  expect(session.user).toBeNull();
+  expect(session.needsSetup).toBe(true);
+
+  await session.completeSetup({
+    display_name: "Ada Lovelace",
+    email: "admin@example.test",
+    base_currency: "USD",
+    password: "a-very-safe-admin-password-2026",
+    password_confirmation: "a-very-safe-admin-password-2026",
+    language: "en",
+  });
+
+  expect(session.needsSetup).toBe(false);
+  expect(session.user?.email).toBe("admin@example.test");
+  expect(reportingCurrency.value).toBe("USD");
+});

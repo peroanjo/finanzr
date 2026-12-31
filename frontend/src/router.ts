@@ -14,6 +14,11 @@ export const router = createRouter({
   history: createWebHistory("/app/"),
   routes: [
     {
+      path: "/setup",
+      component: () => import("./views/SetupView.vue"),
+      meta: { public: true },
+    },
+    {
       path: "/login",
       component: () => import("./views/LoginView.vue"),
       meta: { public: true },
@@ -70,6 +75,11 @@ export const router = createRouter({
 router.beforeEach(async (to) => {
   const session = useSessionStore();
   if (session.loading) await session.restore();
+  if (session.needsSetup && !session.user) {
+    if (to.path !== "/setup") return "/setup";
+    return;
+  }
+  if (to.path === "/setup") return session.user ? "/" : "/login";
   if (!to.meta.public && !session.user) return "/login";
   if (to.path === "/login" && session.user) return "/";
   const normalizedPath = to.path.replace(/\/+$/, "") || "/";

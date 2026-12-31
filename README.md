@@ -153,6 +153,14 @@ account or load the demo workspace before signing in.
 
 ### 2. Create an administrator account
 
+On a fresh database with no users, open **<http://localhost:5173/app/>** in your
+browser. Finanzr automatically redirects to the initial setup page where you can
+create the first administrator account, choose your personal workspace base
+currency, and sign in immediately. Once any user exists, the web setup page
+closes permanently.
+
+For automated or public server deployments where you want the administrator
+account ready before exposing the web interface, use `bootstrap_owner` instead.
 `bootstrap_owner` creates an application administrator with an empty workspace
 and an `owner` membership (not a Django superuser).
 

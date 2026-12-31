@@ -1258,3 +1258,9 @@ msgstr "La conversión supera el intervalo admitido"
 
 msgid "A valid account ID was expected"
 msgstr "Se esperaba un identificador de cuenta válido"
+
+msgid "Initial setup has already been completed"
+msgstr "La configuración inicial ya se ha completado"
+
+msgid "Enter a name"
+msgstr "Introduce un nombre"

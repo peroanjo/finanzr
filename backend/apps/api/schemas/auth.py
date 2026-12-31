@@ -19,6 +19,19 @@ class LoginRequestSerializer(serializers.Serializer[dict[str, Any]]):
     password = serializers.CharField(write_only=True)
 
 
+class SetupStatusSerializer(serializers.Serializer[dict[str, Any]]):
+    needs_setup = serializers.BooleanField()
+
+
+class SetupRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    display_name = serializers.CharField(max_length=120)
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True)
+    password_confirmation = serializers.CharField(write_only=True)
+    base_currency = serializers.CharField(required=False, default="EUR", max_length=3)
+    language = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
 class WorkspaceRequestSerializer(serializers.Serializer[dict[str, Any]]):
     workspace_id = serializers.UUIDField()
 

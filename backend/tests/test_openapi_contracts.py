@@ -140,6 +140,22 @@ class OpenApiMutationContractTests(SimpleTestCase):
         assert delete_schema["required"] == ["password"]
         assert set(delete_account["responses"]) == {"204", "400", "403", "409"}
 
+        setup_path = document["paths"]["/api/auth/setup"]
+        setup_get = self._resolve(
+            document,
+            setup_path["get"]["responses"]["200"]["content"]["application/json"]["schema"],
+        )
+        assert set(setup_get["properties"]) == {"needs_setup"}
+        setup_post = self._request_schema(document, "/api/auth/setup", "post")
+        assert set(setup_post["required"]) == {
+            "display_name",
+            "email",
+            "password",
+            "password_confirmation",
+        }
+        assert {"base_currency", "language"} <= set(setup_post["properties"])
+        assert {"201", "400", "403", "409"} <= set(setup_path["post"]["responses"])
+
         upload = document["paths"]["/api/sections/{section_id}/imports/{account_id}"]["post"]
         upload_schema = self._resolve(
             document, upload["requestBody"]["content"]["multipart/form-data"]["schema"]

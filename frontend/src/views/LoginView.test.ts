@@ -79,8 +79,8 @@ describe("LoginView", () => {
     await wrapper.get(".login-language-picker select").setValue("en");
     await flushPromises();
 
-    expect(wrapper.get(".login-panel h2").text()).toBe("Enter your space");
-    expect(wrapper.get(".login-submit").text()).toContain("Sign in to Finanzr");
+    expect(wrapper.get(".login-panel h2").text()).toBe("Sign in");
+    expect(wrapper.get(".login-submit").text()).toContain("Sign in");
     expect(localStorage.getItem("finanzr-language")).toBe("en");
 
     await wrapper.get('input[type="email"]').setValue("persona@example.com");
@@ -89,5 +89,19 @@ describe("LoginView", () => {
     await flushPromises();
 
     expect(updateLanguage).toHaveBeenCalledWith("en");
+  });
+
+  it("switches preview horizons and light/dark theme", async () => {
+    const wrapper = mount(LoginView);
+
+    expect(wrapper.get(".fz-login").attributes("data-theme")).toBe("light");
+    await wrapper.get(".fz-theme-toggle").trigger("click");
+    expect(wrapper.get(".fz-login").attributes("data-theme")).toBe("dark");
+    expect(localStorage.getItem("finanzr-theme")).toBe("dark");
+
+    const tabs = wrapper.findAll('[role="tab"]');
+    expect(tabs).toHaveLength(4);
+    await tabs[3].trigger("click");
+    expect(tabs[3].attributes("aria-selected")).toBe("true");
   });
 });

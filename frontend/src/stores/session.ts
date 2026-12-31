@@ -15,6 +15,7 @@ export const useSessionStore = defineStore("session", {
   state: () => ({
     user: null as UserSession | null,
     loading: true,
+    needsSetup: false,
     switchingWorkspace: false,
   }),
   getters: {
@@ -46,9 +47,19 @@ export const useSessionStore = defineStore("session", {
       applyLocale(user.language);
       applyWorkspaceCurrency(user);
     },
+    async checkSetupStatus() {
+      try {
+        const status = await api<{ needs_setup?: boolean }>("/auth/setup");
+        this.needsSetup = status?.needs_setup === true;
+      } catch {
+        this.needsSetup = false;
+      }
+      return this.needsSetup;
+    },
     async restore() {
       try {
         this.applySession(await api<UserSession>("/auth/me"));
+        this.needsSetup = false;
       } catch (reason) {
         if (
           reason instanceof Error &&
@@ -57,15 +68,29 @@ export const useSessionStore = defineStore("session", {
           return;
         this.user = null;
         setWorkspaceContext(null);
+        await this.checkSetupStatus();
       } finally {
         this.loading = false;
       }
+    },
+    async completeSetup(payload: {
+      display_name: string;
+      email: string;
+      base_currency: string;
+      password: string;
+      password_confirmation: string;
+      language?: "es-ES" | "en";
+    }) {
+      this.user = await api<UserSession>("/auth/setup", json("POST", payload));
+      this.needsSetup = false;
+      this.applySession(this.user);
     },
     async login(email: string, password: string) {
       this.user = await api<UserSession>(
         "/auth/login",
         json("POST", { email, password }),
       );
+      this.needsSetup = false;
       this.applySession(this.user);
     },
     async logout() {

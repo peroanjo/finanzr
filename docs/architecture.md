@@ -149,6 +149,7 @@ projection are recorded in:
 - [`adr/0006-canonical-resource-counting.md`](adr/0006-canonical-resource-counting.md)
 - [`adr/0007-custom-workspace-sections.md`](adr/0007-custom-workspace-sections.md)
 - [`adr/0008-custom-analytics-boards.md`](adr/0008-custom-analytics-boards.md)
+- [`adr/0009-first-run-admin-setup.md`](adr/0009-first-run-admin-setup.md)
 
 Changes that alter data ownership, authentication, import semantics, currency
 conversion or backup/restore should add or update an ADR and focused tests.

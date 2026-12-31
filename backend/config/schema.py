@@ -37,6 +37,8 @@ from apps.api.schemas.auth import (
     PasswordResetConfirmRequestSerializer,
     PasswordResetRequestSerializer,
     PreferencesRequestSerializer,
+    SetupRequestSerializer,
+    SetupStatusSerializer,
     ShareCreateSerializer,
     ShareResponseSerializer,
     SharesResponseSerializer,
@@ -159,6 +161,7 @@ CREATED_POST_PATHS = frozenset(
         "/api/analytics/benchmarks",
         "/api/analytics/boards",
         "/api/analytics/boards/{board_id}/widgets",
+        "/api/auth/setup",
         "/api/fx-rates",
         "/api/portfolio",
         "/api/workspaces/invitations",
@@ -341,6 +344,8 @@ class PublicAutoSchema(AutoSchema):
         family_path = path.split("/{", 1)[0]
         if path == "/api/auth/login":
             return LoginRequestSerializer()
+        if path == "/api/auth/setup":
+            return SetupRequestSerializer()
         if path == "/api/account":
             return DeleteAccountRequestSerializer()
         if path == "/api/auth/preferences":
@@ -432,6 +437,8 @@ class PublicAutoSchema(AutoSchema):
         response = self._base_serializer()
         if path in USER_SESSION_PATHS:
             response = UserSessionSerializer
+        elif path == "/api/auth/setup":
+            response = SetupStatusSerializer if self.method == "GET" else UserSessionSerializer
         elif path == "/api/auth/csrf":
             response = CsrfSerializer
         elif path in {
@@ -571,6 +578,7 @@ class PublicAutoSchema(AutoSchema):
             family_path in {"/api/sections", "/api/workspaces/shares"}
             or path.startswith("/api/sections/")
             or path in {"/api/section-templates", "/api/auth/preferences"}
+            or (path == "/api/auth/setup" and self.method == "POST")
         ):
             responses[409] = ApiErrorSerializer
         if self.method == "GET" and path in {SECTION_PRICES, SECTION_ANALYSIS, SECTION_CHART}:

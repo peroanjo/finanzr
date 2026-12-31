@@ -33,7 +33,7 @@ class InvalidInvitation(Exception):
 
 
 @transaction.atomic
-def provision_personal_workspace(user: User) -> WorkspaceMembership:
+def provision_personal_workspace(user: User, *, base_currency: str = "EUR") -> WorkspaceMembership:
     """Create the private workspace that belongs to a newly provisioned user."""
     slug = f"personal-{user.id.hex}"
     existing = (
@@ -50,6 +50,7 @@ def provision_personal_workspace(user: User) -> WorkspaceMembership:
     workspace = Workspace.objects.create(
         name=user.display_name.strip() or user.email,
         slug=slug,
+        base_currency=base_currency,
         is_personal=True,
     )
     return WorkspaceMembership.objects.create(
