@@ -744,4 +744,350 @@ export interface FxExposureResponse {
   foreign_share: number;
   currencies: FxExposureCurrency[];
 }
+export type AnalyticsVisibility = "private" | "workspace";
+export type AnalyticsWidgetType = "time_series" | "breakdown" | "table" | "kpi";
+export type AnalyticsLayoutSpan = "half" | "full";
+export type AnalyticsSeriesMetric =
+  "value" | "invested" | "pnl" | "twr_index" | "drawdown" | "monthly_variation";
+export type AnalyticsChartStyle =
+  "line" | "area" | "bar" | "stacked_bar" | "donut" | "horizontal_bar";
+export type AnalyticsGrouping =
+  | "total"
+  | "position"
+  | "instrument"
+  | "account"
+  | "section"
+  | "asset_class"
+  | "currency"
+  | "provider";
+export type AnalyticsTimeRange =
+  "3m" | "6m" | "ytd" | "1y" | "2y" | "5y" | "all" | "custom";
+export type AnalyticsGranularity = "auto" | "month" | "day";
+
+export interface AnalyticsPositionRef {
+  account_id: string;
+  instrument_id: string;
+}
+
+export interface AnalyticsScopeFilters {
+  asset_classes?: string[];
+  currencies?: string[];
+  kinds?: string[];
+}
+
+export interface AnalyticsScope {
+  sections?: string[];
+  accounts?: string[];
+  instruments?: string[];
+  positions?: AnalyticsPositionRef[];
+  projects?: string[];
+  manual_assets?: string[];
+  filters?: AnalyticsScopeFilters;
+  grouping?: AnalyticsGrouping;
+}
+
+export interface AnalyticsTimeframe {
+  range?: AnalyticsTimeRange;
+  start?: string | null;
+  end?: string | null;
+  granularity?: AnalyticsGranularity;
+}
+
+export interface AnalyticsWidgetDefinition {
+  widget_type: AnalyticsWidgetType;
+  scope?: AnalyticsScope;
+  timeframe?: AnalyticsTimeframe;
+  metrics?: string[];
+  series_metric?: AnalyticsSeriesMetric;
+  compare_invested?: boolean;
+  breakdown_metric?: "current_value" | "invested_capital";
+  chart_style?: AnalyticsChartStyle;
+  sort_by?: string;
+  sort_dir?: "asc" | "desc";
+  risk_free_rate?: string | number;
+  benchmarks?: string[];
+  benchmark_currency_mode?: "base" | "native";
+  compare_benchmark_pme?: boolean;
+}
+
+export interface AnalyticsMetricMeta {
+  key: string;
+  unit: "currency" | "percent" | "ratio" | "index";
+  category:
+    | "valuation"
+    | "performance"
+    | "allocation"
+    | "risk"
+    | "consistency"
+    | "cashflow"
+    | "benchmark";
+  compatible_engines: string[];
+  requires_history: boolean;
+  requires_benchmark?: boolean;
+  supports_breakdown: boolean;
+  supports_table: boolean;
+  supports_kpi: boolean;
+}
+
+export interface AnalyticsCuratedBenchmark {
+  ref: string;
+  key: string;
+  name: string;
+  ticker: string;
+  currency: string;
+  return_type: "total_return" | "price_return";
+  category: string;
+}
+
+export interface AnalyticsCustomBenchmark {
+  id: string;
+  ref: string;
+  name: string;
+  ticker: string;
+  currency: string;
+  return_type: "total_return" | "price_return";
+  created_by_id: string | null;
+}
+
+export interface AnalyticsInstrumentBenchmark {
+  ref: string;
+  id: string;
+  name: string;
+  ticker: string;
+  kind: string;
+  currency: string;
+  return_type: "total_return" | "price_return";
+}
+
+export interface AnalyticsSeriesMetricMeta {
+  key: AnalyticsSeriesMetric;
+  unit: "currency" | "percent" | "index";
+  compatible_engines: string[];
+}
+
+export interface AnalyticsPreset {
+  key: string;
+  widget_type: AnalyticsWidgetType;
+  layout_span: AnalyticsLayoutSpan;
+  definition: AnalyticsWidgetDefinition;
+}
+
+export interface AnalyticsCatalogPosition {
+  account_id: string;
+  instrument_id: string;
+  name: string;
+  kind: string;
+  currency: string;
+  current_value: number;
+  is_open: boolean;
+}
+
+export interface AnalyticsCatalogAccount {
+  id: string;
+  name: string;
+  tracking_mode: "balance" | "traded";
+  currency: string;
+  provider: string;
+  current_value: number;
+  positions: AnalyticsCatalogPosition[];
+}
+
+export interface AnalyticsCatalogProject {
+  id: string;
+  name: string;
+  provider: string;
+  current_value: number;
+  is_open: boolean;
+}
+
+export interface AnalyticsCatalogSection {
+  id: string | null;
+  name: string;
+  engine: SectionEngine;
+  icon: string;
+  color: string;
+  accounts: AnalyticsCatalogAccount[];
+  projects: AnalyticsCatalogProject[];
+}
+
+export interface AnalyticsCatalogInstrument {
+  id: string;
+  name: string;
+  kind: string;
+  asset_class: string;
+  currency: string;
+  current_value: number;
+  account_count: number;
+  is_open: boolean;
+}
+
+export interface AnalyticsCatalogManualAsset {
+  id: string;
+  name: string;
+  asset_class: string;
+  currency: string;
+  provider: string;
+  current_value: number;
+}
+
+export interface AnalyticsCatalog {
+  base_currency: string;
+  can_publish: boolean;
+  metrics: AnalyticsMetricMeta[];
+  series_metrics: AnalyticsSeriesMetricMeta[];
+  widget_types: AnalyticsWidgetType[];
+  groupings: AnalyticsGrouping[];
+  ranges: AnalyticsTimeRange[];
+  granularities: AnalyticsGranularity[];
+  presets: AnalyticsPreset[];
+  assets: {
+    sections: AnalyticsCatalogSection[];
+    instruments: AnalyticsCatalogInstrument[];
+    manual_assets: AnalyticsCatalogManualAsset[];
+    available_filters: {
+      asset_classes: string[];
+      currencies: string[];
+      kinds: string[];
+    };
+  };
+  benchmarks: {
+    curated: AnalyticsCuratedBenchmark[];
+    custom: AnalyticsCustomBenchmark[];
+    instruments: AnalyticsInstrumentBenchmark[];
+  };
+}
+
+export interface AnalyticsWidget {
+  id: string;
+  board_id: string;
+  workspace_id: string;
+  title: string;
+  description: string;
+  widget_type: AnalyticsWidgetType;
+  layout_span: AnalyticsLayoutSpan;
+  sort_order: number;
+  schema_version: number;
+  definition: AnalyticsWidgetDefinition;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AnalyticsBoard {
+  id: string;
+  workspace_id: string;
+  created_by_id: string | null;
+  is_owner: boolean;
+  can_edit: boolean;
+  can_publish: boolean;
+  visibility: AnalyticsVisibility;
+  name: string;
+  description: string;
+  sort_order: number;
+  widgets: AnalyticsWidget[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AnalyticsTimeSeriesPoint {
+  date: string;
+  value: number;
+}
+
+export interface AnalyticsTimeSeriesItem {
+  key: string;
+  label: string;
+  metric: AnalyticsSeriesMetric;
+  dashed?: boolean;
+  is_benchmark?: boolean;
+  is_pme?: boolean;
+  ticker?: string;
+  return_type?: "total_return" | "price_return";
+  points: AnalyticsTimeSeriesPoint[];
+}
+
+export interface AnalyticsTimeSeriesData {
+  series_metric: AnalyticsSeriesMetric;
+  chart_style: AnalyticsChartStyle;
+  unit: "currency" | "percent" | "index";
+  series: AnalyticsTimeSeriesItem[];
+}
+
+export interface AnalyticsBreakdownItem {
+  key: string;
+  label: string;
+  value: number;
+  share: number;
+  count: number;
+}
+
+export interface AnalyticsBreakdownData {
+  metric: "current_value" | "invested_capital";
+  chart_style: AnalyticsChartStyle;
+  total: number;
+  items: AnalyticsBreakdownItem[];
+}
+
+export interface AnalyticsTableColumn {
+  key: string;
+  unit: "currency" | "percent" | "ratio" | "index";
+}
+
+export interface AnalyticsTableRow {
+  key: string;
+  label: string;
+  asset_count: number;
+  currency: string;
+  metrics: Record<string, number | null>;
+  is_benchmark?: boolean;
+  ticker?: string;
+  return_type?: "total_return" | "price_return";
+}
+
+export interface AnalyticsPrimaryBenchmarkMeta {
+  ref: string;
+  name: string;
+  ticker: string;
+}
+
+export interface AnalyticsTableData {
+  columns: AnalyticsTableColumn[];
+  rows: AnalyticsTableRow[];
+  totals: Record<string, number | null>;
+  benchmark_rows?: AnalyticsTableRow[];
+  primary_benchmark?: AnalyticsPrimaryBenchmarkMeta | null;
+}
+
+export interface AnalyticsKpiItem {
+  key: string;
+  unit: "currency" | "percent" | "ratio" | "index";
+  value: number | null;
+}
+
+export interface AnalyticsKpiData {
+  items: AnalyticsKpiItem[];
+  primary_benchmark?: AnalyticsPrimaryBenchmarkMeta | null;
+}
+
+export interface AnalyticsQueryResult {
+  widget_type: AnalyticsWidgetType;
+  base_currency: string;
+  effective_granularity: "day" | "month" | "snapshot";
+  start_date: string | null;
+  end_date: string | null;
+  matched_assets: number;
+  ignored_references: number;
+  notices: string[];
+  data:
+    | AnalyticsTimeSeriesData
+    | AnalyticsBreakdownData
+    | AnalyticsTableData
+    | AnalyticsKpiData;
+}
+
+export interface AnalyticsBoardExecuteResponse {
+  board: AnalyticsBoard;
+  base_currency: string;
+  results: Record<string, AnalyticsQueryResult>;
+}
+
 export type ApiRow = Record<string, string | number | boolean | null>;

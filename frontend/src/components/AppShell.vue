@@ -154,6 +154,7 @@ const canManageSections = computed(() => session.isActiveOwner);
 const toolLinks = computed(() => [
   { to: "/portfolio", label: t("navigation.portfolio"), icon: "briefcase" },
   { to: "/divisas", label: t("navigation.currencies"), icon: "currency" },
+  { to: "/analisis", label: t("navigation.analytics"), icon: "analytics" },
 ]);
 const settingsLink = computed(() => ({
   label: t("navigation.settings"),

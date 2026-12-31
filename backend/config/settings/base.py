@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     "apps.real_estate",
     "apps.portfolio",
     "apps.planning",
+    "apps.analytics",
     "apps.audit",
     "apps.api",
 ]

@@ -139,6 +139,13 @@ def member_detail(request: Request, member_id: UUID) -> Response:
     ):
         return Response({"error": _("The last owner cannot leave or be demoted")}, status=409)
     if request.method == "DELETE":
+        from apps.analytics.models import AnalyticsBoard
+
+        AnalyticsBoard.objects.filter(
+            workspace=current,
+            created_by=item.user,
+            visibility=AnalyticsBoard.Visibility.PRIVATE,
+        ).delete()
         item.delete()
     else:
         item.role = cast(str, role)

@@ -281,6 +281,7 @@ describe("AppShell", () => {
     expect(toolLinks.map((link) => link.text())).toEqual([
       "Portfolio",
       "Divisas",
+      "Análisis",
     ]);
     wrapper.unmount();
   });

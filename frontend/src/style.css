@@ -1900,8 +1900,9 @@ th {
 
 /* Overview: compact balance and allocation above supporting metrics and history. */
 .app-topbar {
-  min-height: 104px;
-  padding-inline: 32px;
+  min-height: 76px;
+  padding: 12px 48px;
+  margin-bottom: 10px;
   border-bottom: 1px solid var(--fz-line);
 }
 .app-topbar h1 {
@@ -2410,8 +2411,9 @@ th {
     padding: 10px;
   }
   .app-topbar {
-    padding: 18px;
-    min-height: 90px;
+    padding: 14px 18px;
+    min-height: 68px;
+    margin-bottom: 8px;
     flex-wrap: wrap;
     gap: 14px;
   }

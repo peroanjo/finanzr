@@ -79,6 +79,13 @@ defineProps<{ name: string }>();
       <path d="M7 10h14l-4-4" />
       <path d="M17 14H3l4 4" />
     </template>
+    <template v-else-if="name === 'analytics'">
+      <path d="M4 19h16" />
+      <path d="M6 16v-5" />
+      <path d="M11 16V8" />
+      <path d="M16 16v-3" />
+      <path d="m6 9 4-3 4 2 5-4" />
+    </template>
     <template v-else-if="name === 'settings'">
       <circle cx="12" cy="12" r="3" />
       <path

@@ -52,6 +52,11 @@ export const router = createRouter({
           component: () => import("./views/CurrenciesView.vue"),
           meta: { titleKey: "navigation.currencies" },
         },
+        {
+          path: "analisis/:boardId?",
+          component: () => import("./views/AnalyticsView.vue"),
+          meta: { titleKey: "navigation.analytics" },
+        },
         ...legacyPaths.map((legacyPath) => ({
           path: legacyPath,
           component: () => import("./views/SectionRouteView.vue"),

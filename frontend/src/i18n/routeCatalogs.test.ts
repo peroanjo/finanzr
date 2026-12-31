@@ -155,6 +155,30 @@ function apiPayload(path: string, multiWs: boolean, language: Locale): unknown {
   if (path.startsWith("/fx-rates/chart")) return { data: [] };
   if (path.startsWith("/fx-rates/convert"))
     return { rate: 1, converted_amount: 0, original_amount: 0 };
+  if (path === "/analytics/catalog")
+    return {
+      base_currency: "EUR",
+      can_publish: true,
+      metrics: [],
+      series_metrics: [],
+      widget_types: ["time_series", "breakdown", "table", "kpi"],
+      groupings: ["total", "instrument", "position"],
+      ranges: ["1y", "all"],
+      granularities: ["auto", "month", "day"],
+      presets: [],
+      assets: {
+        sections: [],
+        instruments: [],
+        manual_assets: [],
+        available_filters: { asset_classes: [], currencies: [], kinds: [] },
+      },
+      benchmarks: {
+        curated: [],
+        custom: [],
+        instruments: [],
+      },
+    };
+  if (path === "/analytics/boards") return [];
   return [];
 }
 
@@ -301,6 +325,7 @@ const DIRECT_ROUTES: readonly [string, string, string, string, boolean?][] = [
   ],
   ["/portfolio", "portfolio.loading", "Portfolio", "Portfolio"],
   ["/divisas", "currencies.title", "Divisas", "Currencies"],
+  ["/analisis", "analytics.title", "Análisis", "Analytics"],
 ];
 
 describe("route i18n catalogs on direct entry", () => {

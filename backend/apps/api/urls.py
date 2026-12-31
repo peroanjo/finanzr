@@ -2,6 +2,19 @@ from django.urls import path
 
 from .admin_users import user_detail, users
 from .analysis_views import portfolio_analysis
+from .analytics_views import (
+    analytics_benchmark_detail,
+    analytics_benchmarks,
+    analytics_board_detail,
+    analytics_board_execute,
+    analytics_boards,
+    analytics_catalog,
+    analytics_query,
+    analytics_widget_detail,
+    analytics_widget_execute,
+    analytics_widget_reorder,
+    analytics_widgets,
+)
 from .auth import (
     accept_invitation,
     change_password,
@@ -108,6 +121,20 @@ urlpatterns = [
     path("sections/<uuid:section_id>/projects", section_cashflow_projects),
     path("sections/<uuid:section_id>/projects/<uuid:project_id>", section_cashflow_project),
     path("section-templates", section_templates),
+    path("analytics/catalog", analytics_catalog),
+    path("analytics/benchmarks", analytics_benchmarks),
+    path("analytics/benchmarks/<uuid:benchmark_id>", analytics_benchmark_detail),
+    path("analytics/query", analytics_query),
+    path("analytics/boards", analytics_boards),
+    path("analytics/boards/<uuid:board_id>", analytics_board_detail),
+    path("analytics/boards/<uuid:board_id>/execute", analytics_board_execute),
+    path("analytics/boards/<uuid:board_id>/widgets", analytics_widgets),
+    path("analytics/boards/<uuid:board_id>/widgets/reorder", analytics_widget_reorder),
+    path("analytics/boards/<uuid:board_id>/widgets/<uuid:widget_id>", analytics_widget_detail),
+    path(
+        "analytics/boards/<uuid:board_id>/widgets/<uuid:widget_id>/execute",
+        analytics_widget_execute,
+    ),
     path("workspaces", create_workspace),
     path("workspaces/settings", workspace_settings),
     path("workspaces/members/<uuid:member_id>", member_detail),

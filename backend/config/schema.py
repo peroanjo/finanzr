@@ -5,6 +5,21 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal, cast
 
+from apps.api.schemas.analytics import (
+    AnalyticsBenchmarkCreateSerializer,
+    AnalyticsBenchmarkResponseSerializer,
+    AnalyticsBoardCreateSerializer,
+    AnalyticsBoardExecuteResponseSerializer,
+    AnalyticsBoardResponseSerializer,
+    AnalyticsBoardUpdateSerializer,
+    AnalyticsCatalogResponseSerializer,
+    AnalyticsDefinitionSerializer,
+    AnalyticsQueryResponseSerializer,
+    AnalyticsWidgetCreateSerializer,
+    AnalyticsWidgetReorderSerializer,
+    AnalyticsWidgetResponseSerializer,
+    AnalyticsWidgetUpdateSerializer,
+)
 from apps.api.schemas.auth import (
     AccountRequestSerializer,
     AdminUserRequestSerializer,
@@ -141,6 +156,9 @@ LIST_PATHS = frozenset(
 CREATED_POST_PATHS = frozenset(
     {
         "/api/administration/users",
+        "/api/analytics/benchmarks",
+        "/api/analytics/boards",
+        "/api/analytics/boards/{board_id}/widgets",
         "/api/fx-rates",
         "/api/portfolio",
         "/api/workspaces/invitations",
@@ -374,6 +392,20 @@ class PublicAutoSchema(AutoSchema):
             return SectionStarterKitSerializer()
         if path == "/api/sections/{section_id}/move-resource":
             return SectionMoveSerializer()
+        if path == "/api/analytics/query":
+            return AnalyticsDefinitionSerializer()
+        if path == "/api/analytics/benchmarks":
+            return AnalyticsBenchmarkCreateSerializer()
+        if path == "/api/analytics/boards":
+            return AnalyticsBoardCreateSerializer()
+        if path == "/api/analytics/boards/{board_id}":
+            return AnalyticsBoardUpdateSerializer()
+        if path == "/api/analytics/boards/{board_id}/widgets":
+            return AnalyticsWidgetCreateSerializer()
+        if path == "/api/analytics/boards/{board_id}/widgets/reorder":
+            return AnalyticsWidgetReorderSerializer()
+        if path == "/api/analytics/boards/{board_id}/widgets/{widget_id}":
+            return AnalyticsWidgetUpdateSerializer()
         if path == "/api/workspaces/shares":
             return ShareCreateSerializer()
         if path == "/api/workspaces/shares/{share_id}":
@@ -415,6 +447,32 @@ class PublicAutoSchema(AutoSchema):
             response = InvitationSerializer
         elif path == "/api/section-templates":
             response = SectionCatalogSerializer
+        elif path == "/api/analytics/catalog":
+            response = AnalyticsCatalogResponseSerializer
+        elif path == "/api/analytics/benchmarks":
+            response = (
+                ApiObjectSerializer
+                if self.method == "GET"
+                else AnalyticsBenchmarkResponseSerializer
+            )
+        elif path == "/api/analytics/query":
+            response = AnalyticsQueryResponseSerializer
+        elif path == "/api/analytics/boards":
+            response = AnalyticsBoardResponseSerializer(many=self.method == "GET")
+        elif path in {
+            "/api/analytics/boards/{board_id}",
+            "/api/analytics/boards/{board_id}/widgets/reorder",
+        }:
+            response = AnalyticsBoardResponseSerializer
+        elif path == "/api/analytics/boards/{board_id}/execute":
+            response = AnalyticsBoardExecuteResponseSerializer
+        elif path in {
+            "/api/analytics/boards/{board_id}/widgets",
+            "/api/analytics/boards/{board_id}/widgets/{widget_id}",
+        }:
+            response = AnalyticsWidgetResponseSerializer
+        elif path == "/api/analytics/boards/{board_id}/widgets/{widget_id}/execute":
+            response = AnalyticsQueryResponseSerializer
         elif path in {SECTION_ACCOUNTS, SECTION_ACCOUNT}:
             response = PolymorphicProxySerializer(
                 component_name="SectionAccount",
@@ -528,6 +586,9 @@ class PublicAutoSchema(AutoSchema):
         if self.method == "DELETE" and path in {
             "/api/sections/{section_id}",
             "/api/workspaces/shares/{share_id}",
+            "/api/analytics/boards/{board_id}",
+            "/api/analytics/boards/{board_id}/widgets/{widget_id}",
+            "/api/analytics/benchmarks/{benchmark_id}",
         }:
             responses.pop(200, None)
             responses[204] = None
