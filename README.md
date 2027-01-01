@@ -154,8 +154,7 @@ release compose file and environment template:
 ```bash
 mkdir finanzr && cd finanzr
 curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/compose.release.yaml
-curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/.env.release.example
-cp .env.release.example .env
+curl -fsSL https://github.com/peroanjo/finanzr/releases/latest/download/env.release.example -o .env
 ```
 
 Edit `.env` and replace the three placeholder secrets (`POSTGRES_PASSWORD`,
