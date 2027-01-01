@@ -124,23 +124,91 @@ contract, registration steps and test requirements.
 
 ## Quick start
 
-You need Docker Engine with the Compose plugin.
+You need Docker Engine with the Compose plugin (`docker compose`). Prebuilt
+multi-architecture images (`linux/amd64` and `linux/arm64`) are published to
+GitHub Container Registry on every release, and database migrations run
+automatically on startup.
 
-For an installation intended to be retained, select a published release before
-starting. The source archive for a release is already fixed to that version; in
-a Git checkout, fetch tags and check out the tag explicitly:
+### Option 1: Guided setup
+
+Download and run the setup script. It downloads `compose.release.yaml`,
+generates unique cryptographic secrets in `.env` (mode `600`), asks whether you
+want local, LAN, or HTTPS reverse-proxy access, and starts the stack:
 
 ```bash
-git fetch --tags
-git checkout v0.2.0-beta.1
-python3 scripts/check_release.py --tag v0.2.0-beta.1
+curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/setup.sh
+sh setup.sh
 ```
 
-Do not deploy a moving branch when you intend to install or update to a release.
-Dependency versions come from the committed Python lockfiles, npm lockfile and
-digest-pinned Dockerfiles/Compose files.
+Then open **<http://localhost:8080/app/>** (or your configured address) in your
+browser. On a fresh database with no users, Finanzr redirects automatically to
+the initial setup page where you create the first administrator account, choose
+your workspace base currency, and sign in immediately. Once any user exists, the
+web setup page closes permanently.
 
-### 1. Start the application
+### Option 2: Manual Docker Compose (also for Portainer, Dockge, and NAS)
+
+No repository clone or local build is required. Download the self-contained
+release compose file and environment template:
+
+```bash
+mkdir finanzr && cd finanzr
+curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/compose.release.yaml
+curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/.env.release.example
+cp .env.release.example .env
+```
+
+Edit `.env` and replace the three placeholder secrets (`POSTGRES_PASSWORD`,
+`DJANGO_SECRET_KEY`, and `EXTERNAL_CREDENTIALS_KEY`), then start Finanzr:
+
+```bash
+docker compose -f compose.release.yaml up -d
+```
+
+Open **<http://localhost:8080/app/>** to complete initial administrator setup.
+
+> [!IMPORTANT]
+> Back up `.env` (especially `EXTERNAL_CREDENTIALS_KEY`) outside the host:
+> encrypted database backups cannot be restored without that key.
+
+### Updating to a new release
+
+Back up your database first (see [`docs/security.md`](docs/security.md)), then
+pull the updated images and restart. The `migrate` service applies pending
+migrations automatically before the API starts:
+
+```bash
+docker compose -f compose.release.yaml pull
+docker compose -f compose.release.yaml up -d
+```
+
+To pin a specific version instead of `latest`, set `FINANZR_IMAGE_TAG=v1.0.0` in
+`.env` before pulling.
+
+### Optional: load the demo account
+
+```bash
+docker compose -f compose.release.yaml exec backend python manage.py seed_demo_data
+```
+
+Sign in with:
+
+- Email: `demo@finanzr.local`
+- Password: `finanzr-demo-local`
+
+The demo account is read-only. Re-running `seed_demo_data` resets it and
+rebuilds the `demo` workspace; do not reuse an existing email with `--email` or
+use `demo` as a normal workspace slug. See [`docs/demo.md`](docs/demo.md) for
+details.
+
+Shared workspaces can show the same original accounts and assets in personal and
+shared views. See [the workspace guide](docs/shared-workspaces.md) for invitations,
+permissions, and sharing without duplicate imports.
+
+## Local development
+
+Contributors who want hot-reloading source containers can run the development
+stack from a Git checkout:
 
 ```bash
 cp .env.example .env
@@ -148,23 +216,14 @@ docker compose up --build -d
 docker compose exec backend python manage.py migrate
 ```
 
-Starts Finanzr without creating users or loading data. Create an administrator
-account or load the demo workspace before signing in.
+| Service         | Local URL                           |
+| --------------- | ----------------------------------- |
+| Web application | <http://localhost:5173/app/>        |
+| API             | <http://localhost:8000/api/>        |
+| Health check    | <http://localhost:8000/api/health/> |
 
-### 2. Create an administrator account
-
-On a fresh database with no users, open **<http://localhost:5173/app/>** in your
-browser. Finanzr automatically redirects to the initial setup page where you can
-create the first administrator account, choose your personal workspace base
-currency, and sign in immediately. Once any user exists, the web setup page
-closes permanently.
-
-For automated or public server deployments where you want the administrator
-account ready before exposing the web interface, use `bootstrap_owner` instead.
-`bootstrap_owner` creates an application administrator with an empty workspace
-and an `owner` membership (not a Django superuser).
-
-Prompt for the password and pass it through standard input:
+Open **<http://localhost:5173/app/>** to use the initial setup page, or create
+an administrator account from the terminal before exposing the web interface:
 
 ```bash
 printf 'Owner password: '
@@ -184,37 +243,9 @@ printf '%s\n' "$FINANZR_LOCAL_OWNER_PASSWORD" | docker compose exec -T backend \
 unset FINANZR_LOCAL_OWNER_PASSWORD
 ```
 
-Sign in at **<http://localhost:5173/app/>**.
-
-### Optional: load the demo account
-
-```bash
-docker compose exec backend python manage.py seed_demo_data
-```
-
-Sign in at **<http://localhost:5173/app/>** with:
-
-- Email: `demo@finanzr.local`
-- Password: `finanzr-demo-local`
-
-The demo account is read-only. Re-running `seed_demo_data` resets it and
-rebuilds the `demo` workspace; do not reuse an existing email with `--email` or
-use `demo` as a normal workspace slug. See [`docs/demo.md`](docs/demo.md) for
-details.
-
-| Service         | Local URL                           |
-| --------------- | ----------------------------------- |
-| Web application | <http://localhost:5173/app/>        |
-| API             | <http://localhost:8000/api/>        |
-| Health check    | <http://localhost:8000/api/health/> |
-
 The development stack uses bind mounts and a local PostgreSQL volume. Stop it
 with `docker compose down`; add `-v` only when you intentionally want to delete
 that local database volume.
-
-Shared workspaces can show the same original accounts and assets in personal and
-shared views. See [the workspace guide](docs/shared-workspaces.md) for invitations,
-permissions, and sharing without duplicate imports.
 
 ## Architecture
 

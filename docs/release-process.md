@@ -1,8 +1,10 @@
 # Release process
 
-This process prepares source-only pre-releases (currently beta) built with
-Docker Compose. All validation uses synthetic data and is tied to the exact
-candidate commit.
+This process prepares tagged releases published with multi-architecture
+(`linux/amd64`, `linux/arm64`) Docker images on GitHub Container Registry
+(GHCR), standalone install assets (`compose.release.yaml`,
+`.env.release.example`, `scripts/setup.sh`), and source archives. All
+validation uses synthetic data and is tied to the exact candidate commit.
 
 ## 1. Prepare and review the candidate
 
@@ -59,11 +61,14 @@ git tag -a v0.2.0-beta.1 -m 'Finanzr v0.2.0-beta.1'
 git push origin v0.2.0-beta.1
 ```
 
-The tag workflow repeats the metadata check and creates a draft GitHub
-pre-release from the matching notes file. Confirm that the tag SHA is the
-reviewed commit and that CI and Security succeeded for it. Review installation,
-update, recovery and limitation links in the draft, then publish it manually as
-a pre-release.
+The tag workflow repeats the metadata check, builds and pushes multi-arch
+`ghcr.io/peroanjo/finanzr-backend` and `ghcr.io/peroanjo/finanzr-web` images
+(tagging `latest`, major, and minor aliases only for stable releases without a
+`-` prerelease suffix), and creates a draft GitHub release attaching
+`compose.release.yaml`, `.env.release.example`, and `scripts/setup.sh`.
+Confirm that the tag SHA is the reviewed commit, that CI and Security succeeded
+for it, and that both GHCR packages are publicly visible. Review installation,
+update, recovery and limitation links in the draft, then publish it manually.
 
 Finally download both automatically generated source archives, verify they are
 for the same tag, and repeat `scripts/check_release.py --tag <tag>` from one

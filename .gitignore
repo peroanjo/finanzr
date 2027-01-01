@@ -11,6 +11,7 @@ secrets/
 .env.*
 !.env.example
 !.env.production.example
+!.env.release.example
 .finanzr-deployment-mode
 .claude/settings.local.json
 .DS_Store
