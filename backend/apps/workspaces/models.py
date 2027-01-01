@@ -4,11 +4,17 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.db.models import Q
+from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 
+from apps.common.model_updates import placement_for_update
 from apps.common.models import TimeStampedModel, UUIDModel
+
+from .section_compatibility import validate_traded_account
+from .section_templates import PatrimonyBucket, SectionEngine, validate_section_config
 
 if TYPE_CHECKING:
     from apps.users.models import User
@@ -127,6 +133,59 @@ class WorkspaceInvitation(UUIDModel):
         return f"{self.email} · {self.workspace}"
 
 
+class WorkspaceSection(TimeStampedModel):
+    workspace = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="sections")
+    name = models.CharField(max_length=120)
+    slug = models.SlugField(max_length=80)
+    engine = models.CharField(max_length=24, choices=SectionEngine.choices)
+    template_key = models.CharField(max_length=64, blank=True, default="")
+    patrimony_bucket = models.CharField(
+        max_length=16, choices=PatrimonyBucket.choices, default=PatrimonyBucket.INVESTED
+    )
+    icon = models.CharField(max_length=40, blank=True, default="")
+    color = models.CharField(max_length=24, blank=True, default="")
+    sort_order = models.PositiveIntegerField(default=0)
+    include_in_net_worth = models.BooleanField(default=True)
+    include_in_portfolio = models.BooleanField(default=False)
+    config = models.JSONField(default=dict, blank=True, encoder=DjangoJSONEncoder)
+    archived_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("sort_order", "created_at", "name")
+        indexes = [models.Index(fields=("workspace", "archived_at", "sort_order"))]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("workspace", "slug"), name="workspace_section_slug_unique"
+            ),
+            models.UniqueConstraint(
+                fields=("workspace", "id"), name="workspace_section_workspace_id_unique"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+    def clean(self) -> None:
+        super().clean()
+        self.slug = slugify(self.slug)
+        if not self.slug:
+            raise ValidationError({"slug": _("Section slug must contain letters or numbers")})
+        previous = (
+            type(self).objects.filter(pk=self.pk).values_list("engine", "workspace_id").first()
+        )
+        if previous is not None:
+            previous_engine, previous_workspace_id = previous
+            if previous_engine != self.engine:
+                raise ValidationError({"engine": _("The section engine cannot be changed")})
+            if previous_workspace_id != self.workspace_id:
+                raise ValidationError({"workspace": _("The section workspace cannot be changed")})
+        self.config = validate_section_config(self.engine, self.config)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        self.clean()
+        super().save(*args, **kwargs)
+
+
 class AssetShare(UUIDModel):
     """Grant access to one canonical resource, never to its owner's other data."""
 
@@ -135,6 +194,13 @@ class AssetShare(UUIDModel):
         EDIT = "edit", _("Can edit")
 
     target = models.ForeignKey(Workspace, on_delete=models.CASCADE, related_name="asset_shares")
+    target_section = models.ForeignKey(
+        WorkspaceSection,
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="incoming_shares",
+    )
     account = models.ForeignKey(
         "accounts.Account", null=True, blank=True, on_delete=models.CASCADE, related_name="shares"
     )
@@ -164,7 +230,64 @@ class AssetShare(UUIDModel):
                 ),
                 name="share_exactly_one_resource",
             ),
+            models.CheckConstraint(
+                condition=Q(manual_asset__isnull=True) | Q(target_section__isnull=True),
+                name="share_manual_has_no_section",
+            ),
             models.UniqueConstraint(fields=("target", "account"), name="share_account_unique"),
             models.UniqueConstraint(fields=("target", "manual_asset"), name="share_manual_unique"),
             models.UniqueConstraint(fields=("target", "real_estate"), name="share_property_unique"),
         ]
+
+    def clean(self) -> None:
+        from apps.accounts.models import Account
+
+        super().clean()
+        if self.target_section_id is None:
+            return
+        try:
+            section = WorkspaceSection.objects.using(self._state.db).get(pk=self.target_section_id)
+        except WorkspaceSection.DoesNotExist as exc:
+            raise ValidationError({"target_section": _("Section does not exist")}) from exc
+        if section.workspace_id != self.target_id:
+            raise ValidationError(
+                {"target_section": _("Section must belong to the target workspace")}
+            )
+        if self.manual_asset_id is not None:
+            raise ValidationError({"target_section": _("Manual assets cannot target a section")})
+        account = None
+        if self.account_id is not None:
+            try:
+                account = Account.objects.using(self._state.db).get(pk=self.account_id)
+            except Account.DoesNotExist as exc:
+                raise ValidationError({"account": _("Account does not exist")}) from exc
+        if account is not None:
+            engine = account.section_engine
+        elif self.real_estate_id is not None:
+            engine = SectionEngine.CASHFLOW_PROJECTS
+        else:
+            engine = None
+        if section.engine != engine:
+            raise ValidationError(
+                {"target_section": _("Section engine must match the shared resource")}
+            )
+        if account is not None and section.engine == SectionEngine.TRADED_PORTFOLIO:
+            try:
+                validate_traded_account(account, section.config)
+            except ValidationError as exc:
+                raise ValidationError({"target_section": exc.messages}) from exc
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if (fields := kwargs.get("update_fields")) is not None:
+            fields = kwargs["update_fields"] = set(fields)
+        placement_for_update(
+            self,
+            kwargs.get("using"),
+            fields,
+            "target",
+            "target_section",
+            "account",
+            "manual_asset",
+            "real_estate",
+        ).clean()
+        super().save(*args, **kwargs)

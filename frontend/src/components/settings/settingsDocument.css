@@ -1,5 +1,7 @@
 .interface-document {
   padding: 28px var(--gutter) 42px;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 .interface-document-header,
 .language-preference-panel > header {
@@ -12,22 +14,24 @@
 .language-preference-panel > header p {
   margin: 0 0 4px;
   color: var(--fz-muted);
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 650;
 }
 .interface-document-header h3 {
   margin: 0;
-  font-size: 23px;
+  font-size: 21px;
   font-weight: 680;
+  line-height: 1.25;
   letter-spacing: -0.03em;
 }
 .interface-document-header > div:first-child > span,
 .document-description {
   display: block;
   max-width: 62ch;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: var(--fz-muted);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 .effective-language {
   display: flex;
@@ -46,21 +50,25 @@
   font-size: 12px;
 }
 .effective-language strong {
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 660;
   color: var(--selected);
 }
 .language-preference-panel {
-  margin-top: 28px;
+  margin-top: 26px;
   border-top: 1px solid var(--fz-line);
   padding-top: 20px;
 }
 .language-preference-panel h4 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
 }
 .language-feedback {
   margin: 12px 0 0;
   font-size: 13px;
+  font-weight: 560;
 }
 .language-feedback.error {
   color: var(--fz-negative);
@@ -73,7 +81,10 @@
 }
 @media (max-width: 720px) {
   .interface-document {
-    padding-block: 20px;
+    padding-block: 20px 32px;
+  }
+  .interface-document-header h3 {
+    font-size: 19px;
   }
   .interface-document-header,
   .language-preference-panel > header {

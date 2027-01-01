@@ -1,8 +1,17 @@
-from django.db import models
+from typing import Any
+
+from django.core.exceptions import ValidationError
+from django.db import models, router, transaction
 from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 
+from apps.accounts.models import Account
+from apps.common.model_updates import placement_for_update
 from apps.common.models import UUIDModel
+from apps.market_data.models import Instrument
+from apps.workspaces.models import WorkspaceSection
+from apps.workspaces.section_compatibility import allowed_instrument_kinds
+from apps.workspaces.section_templates import SectionEngine
 
 
 class Transaction(UUIDModel):
@@ -83,3 +92,52 @@ class Transaction(UUIDModel):
 
     def __str__(self) -> str:
         return f"{self.get_operation_type_display()} · {self.instrument} · {self.trade_date}"
+
+    def clean(self) -> None:
+        super().clean()
+        self._validate_section_placement(self._state.db)
+
+    def _validate_section_placement(self, using: str | None) -> None:
+        if self.account_id is None or self.instrument_id is None:
+            return
+        sections = list(
+            WorkspaceSection.objects.using(using)
+            .filter(
+                Q(accounts__pk=self.account_id) | Q(incoming_shares__account_id=self.account_id)
+            )
+            .distinct()
+        )
+        if not sections:
+            return
+        kind = (
+            Instrument.objects.using(using)
+            .filter(pk=self.instrument_id)
+            .values_list("kind", flat=True)
+            .first()
+        )
+        if kind is None:
+            return  # Foreign-key validation is handled separately.
+        for section in sections:
+            if (
+                section.engine != SectionEngine.TRADED_PORTFOLIO
+                or kind not in allowed_instrument_kinds(section.config)
+            ):
+                raise ValidationError(
+                    {"instrument": _("The asset does not belong in this section")}
+                )
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        using = kwargs.get("using") or router.db_for_write(type(self), instance=self)
+        if (fields := kwargs.get("update_fields")) is not None:
+            fields = kwargs["update_fields"] = set(fields)
+            if not fields:
+                return
+        with transaction.atomic(using=using):
+            placement = placement_for_update(self, using, fields, "account", "instrument")
+            if placement.account_id is not None:
+                # Serialize new holdings with moves of the account to another section.
+                Account.objects.using(using).select_for_update(no_key=True).filter(
+                    pk=placement.account_id
+                ).first()
+            placement._validate_section_placement(using)
+            super().save(*args, **kwargs)

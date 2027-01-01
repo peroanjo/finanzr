@@ -1,0 +1,164 @@
+# Finanzr self-hosted release stack using prebuilt GHCR images.
+#
+# Quick start:
+#   cp .env.release.example .env
+#   # Fill POSTGRES_PASSWORD, DJANGO_SECRET_KEY, and EXTERNAL_CREDENTIALS_KEY
+#   docker compose -f compose.release.yaml up -d
+#
+# Updates:
+#   docker compose -f compose.release.yaml pull
+#   docker compose -f compose.release.yaml up -d
+
+name: finanzr
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-backend-env: &backend-env
+  DJANGO_SETTINGS_MODULE: config.settings.production
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in .env}
+  EXTERNAL_CREDENTIALS_KEY: ${EXTERNAL_CREDENTIALS_KEY:?Set EXTERNAL_CREDENTIALS_KEY in .env}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1},backend
+  DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+  FINANZR_LAN_MODE: ${FINANZR_LAN_MODE:-1}
+  DJANGO_SECURE_SSL_REDIRECT: ${DJANGO_SECURE_SSL_REDIRECT:-true}
+  DJANGO_SECURE_HSTS_SECONDS: ${DJANGO_SECURE_HSTS_SECONDS:-31536000}
+  API_RATE_LIMIT: ${API_RATE_LIMIT:-300}
+  API_SENSITIVE_RATE_LIMIT: ${API_SENSITIVE_RATE_LIMIT:-20}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-finanzr}
+  POSTGRES_USER: ${POSTGRES_USER:-finanzr}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-finanzr}
+      POSTGRES_USER: ${POSTGRES_USER:-finanzr}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    logging: *default-logging
+
+  migrate:
+    image: ghcr.io/peroanjo/finanzr-backend:${FINANZR_IMAGE_TAG:-latest}
+    restart: "no"
+    init: true
+    command: ["python", "manage.py", "migrate", "--noinput"]
+    environment: *backend-env
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    networks:
+      - database
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *default-logging
+
+  backend:
+    image: ghcr.io/peroanjo/finanzr-backend:${FINANZR_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    environment: *backend-env
+    volumes:
+      - backups_data:/backups
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    networks:
+      - database
+      - application
+      - egress
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/health/', headers={'Host':'backend','X-Forwarded-Proto':'https'}); assert urllib.request.urlopen(r, timeout=3).status == 200",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *default-logging
+
+  web:
+    image: ghcr.io/peroanjo/finanzr-web:${FINANZR_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    environment:
+      FINANZR_FORWARDED_PROTO: ${FINANZR_FORWARDED_PROTO:-http}
+    ports:
+      - "${FINANZR_BIND_ADDRESS:-127.0.0.1}:${FINANZR_PORT:-8080}:8080"
+    networks:
+      - application
+      - ingress
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    read_only: true
+    tmpfs:
+      - /config:size=8m,uid=1000,gid=1000
+      - /data:size=8m,uid=1000,gid=1000
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging: *default-logging
+
+volumes:
+  postgres_data:
+  backups_data:
+
+networks:
+  database:
+    internal: true
+  application:
+    internal: true
+  ingress:
+  egress:

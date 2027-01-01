@@ -1,8 +1,10 @@
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 from apps.accounts.models import Account, AccountSnapshot
+from apps.common.middleware import _hits, _lock
 from apps.common.models import InstallationSettings
 from apps.market_data.models import (
     Instrument,
@@ -18,6 +20,15 @@ from apps.transactions.models import Transaction
 from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from rest_framework.test import APIClient
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter() -> Iterator[None]:
+    with _lock:
+        _hits.clear()
+    yield
+    with _lock:
+        _hits.clear()
 
 
 @pytest.fixture

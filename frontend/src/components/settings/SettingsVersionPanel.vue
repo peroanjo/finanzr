@@ -191,20 +191,24 @@ onMounted(load);
 <style scoped>
 .version-panel {
   padding: 28px var(--gutter) 42px;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
 }
 h3,
 h4,
-h5,
 header p {
   margin: 0;
+}
+header p {
+  margin-bottom: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
 }
 header p,
 .muted,
@@ -212,23 +216,36 @@ small {
   color: var(--fz-muted);
 }
 h3 {
-  font-size: 23px;
+  font-size: 21px;
+  font-weight: 680;
+  line-height: 1.25;
   letter-spacing: -0.03em;
 }
 h4 {
   margin-bottom: 10px;
-  font-size: 15px;
+  font-size: 15.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+}
+h5 {
+  margin: 10px 0 6px;
+  font-size: 13.5px;
+  font-weight: 660;
 }
 section {
   padding-block: 22px;
   border-bottom: 1px solid var(--fz-line);
 }
 button {
-  padding: 9px 12px;
+  min-height: 36px;
+  padding: 0 13px;
   border: 1px solid var(--fz-line);
   border-radius: 9px;
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 620;
   cursor: pointer;
 }
 button:disabled {
@@ -240,6 +257,7 @@ a {
   overflow-wrap: anywhere;
 }
 code {
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 section > code {
@@ -264,15 +282,27 @@ summary {
 small {
   display: block;
   margin-top: 4px;
+  font-size: 12px;
 }
 .badge {
-  padding: 2px 6px;
-  border-radius: 6px;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
   background: var(--fz-accent-soft);
   color: var(--fz-accent);
+  font-size: 11.5px;
+  font-weight: 640;
 }
 .release-notes {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .version-panel {
+    padding-block: 20px 32px;
+  }
+  h3 {
+    font-size: 19px;
+  }
 }
 </style>

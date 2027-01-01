@@ -10,6 +10,8 @@ from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 
 def member(workspace: Workspace, email: str, role: str) -> User:
     user = User.objects.create_user(email=email, password="a-safe-password")
@@ -76,11 +78,23 @@ def test_workspace_data_is_horizontally_isolated() -> None:
     own = Workspace.objects.create(name="Propio", slug="propio")
     foreign = Workspace.objects.create(name="Ajeno", slug="ajeno")
     user = member(own, "owner@example.com", "owner")
+    own_section = section_for(own, "savings")
+    foreign_section = section_for(foreign, "savings")
     Account.objects.create(
-        workspace=own, name="Visible", kind="savings", external_id="legacy:savings:1"
+        workspace=own,
+        section=own_section,
+        tracking_mode=Account.TrackingMode.BALANCE,
+        name="Visible",
+        kind="savings",
+        external_id="legacy:savings:1",
     )
     foreign_account = Account.objects.create(
-        workspace=foreign, name="Secreto", kind="savings", external_id="legacy:savings:1"
+        workspace=foreign,
+        section=foreign_section,
+        tracking_mode=Account.TrackingMode.BALANCE,
+        name="Secreto",
+        kind="savings",
+        external_id="legacy:savings:1",
     )
     own_asset = ManualAsset.objects.create(
         workspace=own,
@@ -101,13 +115,21 @@ def test_workspace_data_is_horizontally_isolated() -> None:
     client = APIClient()
     client.force_authenticate(user)
 
-    response = client.get("/api/savings/accounts")
+    response = client.get(section_url(own_section, "accounts"))
 
     assert response.status_code == 200
     assert [item["name"] for item in response.json()] == ["Visible"]
     assert (
-        client.put(
-            f"/api/savings/accounts/{foreign_account.id}",
+        client.patch(
+            section_url(own_section, f"accounts/{foreign_account.id}"),
+            {"name": "Should remain hidden"},
+            format="json",
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            section_url(foreign_section, f"accounts/{foreign_account.id}"),
             {"name": "Should remain hidden"},
             format="json",
         ).status_code
@@ -125,13 +147,16 @@ def test_workspace_data_is_horizontally_isolated() -> None:
 def test_workspace_cannot_mutate_a_shared_instrument_catalog_entry() -> None:
     first = Workspace.objects.create(name="Catalog one", slug="catalog-one")
     second = Workspace.objects.create(name="Catalog two", slug="catalog-two")
+    first_section = section_for(first, "stocks_etfs")
+    second_section = section_for(second, "stocks_etfs")
     first_user = member(first, "catalog-one@example.com", "owner")
     second_user = member(second, "catalog-two@example.com", "editor")
     client = APIClient()
     client.force_authenticate(first_user)
     created = client.post(
-        "/api/stocks",
+        section_url(first_section, "instruments"),
         {
+            "kind": "stock",
             "name": "First name",
             "identifiers": [
                 {"scheme": "isin", "value": "US0000000001", "is_primary": True},
@@ -145,8 +170,9 @@ def test_workspace_cannot_mutate_a_shared_instrument_catalog_entry() -> None:
 
     client.force_authenticate(second_user)
     linked = client.post(
-        "/api/stocks",
+        section_url(second_section, "instruments"),
         {
+            "kind": "stock",
             "name": "Second name",
             "identifiers": [
                 {"scheme": "isin", "value": "US0000000001", "is_primary": True},
@@ -174,8 +200,8 @@ def test_workspace_cannot_mutate_a_shared_instrument_catalog_entry() -> None:
         value="CATTWO",
     ).exists()
 
-    rejected_update = client.put(
-        f"/api/stocks/{instrument_id}",
+    rejected_update = client.patch(
+        section_url(second_section, f"instruments/{instrument_id}"),
         {
             "name": "Second name",
             "identifiers": [
@@ -200,16 +226,21 @@ def test_workspace_cannot_mutate_a_shared_instrument_catalog_entry() -> None:
 @pytest.mark.django_db
 def test_viewer_cannot_write_and_editor_can() -> None:
     workspace = Workspace.objects.create(name="Equipo", slug="equipo")
+    savings_section = section_for(workspace, "savings")
+    investment_section = section_for(workspace, "investment_accounts")
     viewer = member(workspace, "viewer@example.com", "viewer")
     editor = member(workspace, "editor@example.com", "editor")
     client = APIClient()
-    body = {"name": "Cuenta", "bank": "Banco", "type": "Corriente"}
+    body = {"name": "Cuenta", "platform": "Banco", "subtype": "Corriente"}
 
     client.force_authenticate(viewer)
-    assert client.post("/api/savings/accounts", body, format="json").status_code == 403
+    assert (
+        client.post(section_url(savings_section, "accounts"), body, format="json").status_code
+        == 403
+    )
 
     client.force_authenticate(editor)
-    response = client.post("/api/savings/accounts", body, format="json")
+    response = client.post(section_url(savings_section, "accounts"), body, format="json")
     assert response.status_code == 201
     assert response["Content-Security-Policy"].startswith("default-src 'self'")
     assert AuditEvent.objects.filter(workspace=workspace, actor=editor).count() == 1
@@ -217,11 +248,11 @@ def test_viewer_cannot_write_and_editor_can() -> None:
     client.force_authenticate(viewer)
     assert (
         client.post(
-            "/api/savings/history",
+            section_url(savings_section, "history"),
             {
                 "account_id": response.json()["id"],
                 "date": "2026-07-31",
-                "balance": 100,
+                "value": 100,
             },
             format="json",
         ).status_code
@@ -230,23 +261,23 @@ def test_viewer_cannot_write_and_editor_can() -> None:
 
     client.force_authenticate(editor)
     investment = client.post(
-        "/api/investments/accounts",
-        {"name": "Investment account", "platform": "Broker", "type": "Managed"},
+        section_url(investment_section, "accounts"),
+        {"name": "Investment account", "platform": "Broker", "subtype": "Managed"},
         format="json",
     )
     assert investment.status_code == 201
     client.force_authenticate(viewer)
     assert (
         client.post(
-            "/api/investments/history",
+            section_url(investment_section, "history"),
             {"account_id": investment.json()["id"], "date": "2026-07-31", "value": 100},
             format="json",
         ).status_code
         == 403
     )
     assert (
-        client.put(
-            f"/api/investments/accounts/{investment.json()['id']}",
+        client.patch(
+            section_url(investment_section, f"accounts/{investment.json()['id']}"),
             {"name": "No update"},
             format="json",
         ).status_code

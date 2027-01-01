@@ -97,6 +97,8 @@ export function groupFundOperationPoints(
       ...first.order,
       id: sourceOrders.map((order) => order.id).join(":"),
       quantity: titles,
+      quantity_exact:
+        sourceOrders.length === 1 ? first.order.quantity_exact : undefined,
       unit_price:
         titles > 0 ? weightedPrice / titles : priceForOrder(first.order),
       net_amount: sourceOrders.reduce(

@@ -14,6 +14,22 @@ defineProps<{ name: string }>();
       />
       <path d="M15 11h5v4h-5a2 2 0 0 1 0-4Z" />
     </template>
+    <template v-else-if="name === 'landmark' || name === 'bank'">
+      <path d="M3 10h18M4 10l8-6 8 6" />
+      <path d="M6 10v8M10 10v8M14 10v8M18 10v8M3 18h18M2 21h20" />
+    </template>
+    <template v-else-if="name === 'piggy-bank'">
+      <path
+        d="M19 11a6 6 0 0 0-6-5h-2a6 6 0 0 0-5.6 3.9L3.5 11v3l2 .7A6 6 0 0 0 8 17.5V20h2.5v-1.5h3V20H16v-2.6A5.8 5.8 0 0 0 19 13h1.5v-2H19Z"
+      />
+      <path d="M10 9.5h4" />
+      <circle cx="8" cy="11.5" r="0.8" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'shield'">
+      <path
+        d="M12 3 19.5 6v5.2c0 4.7-3.1 8-7.5 9.8-4.4-1.8-7.5-5.1-7.5-9.8V6L12 3Z"
+      />
+    </template>
     <template v-else-if="name === 'trend'">
       <path d="M3 18 9 12l4 4 8-9" />
       <path d="M15 7h6v6" />
@@ -34,13 +50,41 @@ defineProps<{ name: string }>();
       <path d="M6 4v16M18 3v18M12 7v10" />
       <path d="M3.5 8h5v7h-5zM9.5 9h5v5h-5zM15.5 6h5v9h-5z" />
     </template>
+    <template v-else-if="name === 'layers'">
+      <path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" />
+      <path d="m3 12 9 4.5 9-4.5" />
+      <path d="m3 16.5 9 4.5 9-4.5" />
+    </template>
     <template v-else-if="name === 'crypto'">
       <path d="M9 5h5.5a3 3 0 0 1 0 6H9m0 0h6a3.5 3.5 0 0 1 0 7H9V5" />
       <path d="M11 2v3m4-3v3m-4 13v4m4-4v4M6 5h3m-3 13h3" />
     </template>
+    <template v-else-if="name === 'handshake'">
+      <path d="m3 11 4-4 4 3 4-3 6 4" />
+      <path d="m6 14 3.5 3.5a2 2 0 0 0 2.8 0l5.7-5.5" />
+      <path d="m11 10-3 3" />
+    </template>
+    <template v-else-if="name === 'calendar'">
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M8 3v4M16 3v4M3 10h18M8 14h3m2 0h3M8 17.5h3" />
+    </template>
+    <template v-else-if="name === 'plus'">
+      <path d="M12 5v14M5 12h14" />
+    </template>
+    <template v-else-if="name === 'edit'">
+      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" />
+      <path d="m14.5 5.5 4 4" />
+    </template>
     <template v-else-if="name === 'currency'">
       <path d="M7 10h14l-4-4" />
       <path d="M17 14H3l4 4" />
+    </template>
+    <template v-else-if="name === 'analytics'">
+      <path d="M4 19h16" />
+      <path d="M6 16v-5" />
+      <path d="M11 16V8" />
+      <path d="M16 16v-3" />
+      <path d="m6 9 4-3 4 2 5-4" />
     </template>
     <template v-else-if="name === 'settings'">
       <circle cx="12" cy="12" r="3" />

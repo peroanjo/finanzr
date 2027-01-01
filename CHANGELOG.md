@@ -1,12 +1,67 @@
 # Changelog
 
-All notable changes to the public tree will be recorded here. The project is in
-beta; entries describe user-visible behavior and release notes rather than
-private operational history.
+All notable changes to the public tree will be recorded here. Entries describe
+user-visible behavior and release notes rather than private operational history.
 
 ## [Unreleased]
 
 - No changes yet.
+
+## [1.0.0] - 2027-01-01
+
+First official stable release of Finanzr. Introduces customizable workspace
+sections, custom analytics boards with quantitative portfolio metrics, unified
+Overview and Portfolio tabs, first-run web administrator setup, and prebuilt
+multi-architecture Docker images on GitHub Container Registry (GHCR).
+
+### Added
+
+- Added customizable workspace sections (`/s/<slug>`) powered by three unified
+  section engines (`balance_accounts`, `traded_portfolio`, `cashflow_projects`),
+  starter kits, custom icons/accents, resource moves, archiving, and per-member
+  net-worth inclusion preferences (ADR 0007).
+- Added custom analytics boards with drag-and-configure widgets (KPIs, time
+  series, breakdowns, tables), quantitative portfolio metrics (TWR, XIRR,
+  drawdown, Sharpe, Sortino, volatility, CAGR), and benchmark comparisons
+  (ADR 0008).
+- Added first-run administrator setup (`/setup`) for empty installations with
+  base currency selection, automatic sign-in, and permanent lock once the first
+  user is created (ADR 0009).
+- Added multi-architecture (`linux/amd64`, `linux/arm64`) GHCR container image
+  publishing (`ghcr.io/peroanjo/finanzr-backend` and
+  `ghcr.io/peroanjo/finanzr-web`), a self-contained `compose.release.yaml` with
+  automatic startup migrations, `.env.release.example`, and an optional guided
+  installer (`scripts/setup.sh`).
+
+### Changed
+
+- Unified Overview and Portfolio into a single tabbed Overview view.
+- Redesigned Login and Setup views with a clean fintech layout and an
+  interactive canvas backdrop.
+- Simplified the Analytics board toolbar into a primary widget action and a
+  contextual overflow menu.
+- Streamlined section creation and management with pill-based instrument
+  selection, automatic terminology inference, progressive disclosure for
+  advanced options, and contextual row menus.
+- Unified typography scale, weights, spacing, and form control geometry across
+  all Settings tabs.
+- Upgraded developer and CI toolchains (`mypy` 2.x, Django/DRF stubs, Vitest 5,
+  Node 26 LTS) and refined CI/Security checks.
+
+### Known limitations
+
+- Operators remain responsible for host hardening, firewalling, HTTPS/ingress,
+  secrets management, and off-host storage of encrypted backups. LAN mode
+  deliberately relaxes secure-cookie and redirect settings and must not be
+  exposed to untrusted networks.
+- Market and FX data are optional external inputs and may be delayed or
+  unavailable.
+- Supported statement importers cover only the formats documented in the
+  README. Always verify financial, tax, and investment figures against primary
+  records.
+- Schema migrations are forward-oriented; rollback across irreversible
+  migrations requires the previous image version and a compatible pre-upgrade
+  backup.
 
 ## [0.2.0-beta.1] - 2026-12-25
 
@@ -105,6 +160,7 @@ First public alpha of the self-hosted Finanzr application.
   recovery requires the previous source revision and a compatible pre-upgrade
   backup.
 
-[Unreleased]: https://github.com/peroanjo/finanzr/compare/v0.2.0-beta.1...HEAD
+[Unreleased]: https://github.com/peroanjo/finanzr/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/peroanjo/finanzr/releases/tag/v1.0.0
 [0.2.0-beta.1]: https://github.com/peroanjo/finanzr/releases/tag/v0.2.0-beta.1
 [0.1.0-alpha.1]: https://github.com/peroanjo/finanzr/releases/tag/v0.1.0-alpha.1

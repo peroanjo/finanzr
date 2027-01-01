@@ -1,10 +1,23 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useSessionStore } from "./stores/session";
 import AppShell from "./components/AppShell.vue";
+import {
+  LEGACY_PATH_TO_TEMPLATE_KEY,
+  resolveLegacyRedirectTarget,
+} from "./domain/sections";
+
+const legacyPaths = Object.keys(LEGACY_PATH_TO_TEMPLATE_KEY).map((path) =>
+  path.replace(/^\//, ""),
+);
 
 export const router = createRouter({
   history: createWebHistory("/app/"),
   routes: [
+    {
+      path: "/setup",
+      component: () => import("./views/SetupView.vue"),
+      meta: { public: true },
+    },
     {
       path: "/login",
       component: () => import("./views/LoginView.vue"),
@@ -29,34 +42,14 @@ export const router = createRouter({
           meta: { titleKey: "navigation.overview" },
         },
         {
-          path: "ahorro",
-          component: () => import("./views/SavingsView.vue"),
-          meta: { titleKey: "navigation.savings" },
+          path: "s/:slug",
+          name: "section",
+          component: () => import("./views/SectionRouteView.vue"),
+          meta: { dynamicSection: true },
         },
         {
           path: "portfolio",
-          component: () => import("./views/PortfolioView.vue"),
-          meta: { titleKey: "navigation.portfolio" },
-        },
-        {
-          path: "inmobiliario",
-          component: () => import("./views/RealEstateView.vue"),
-          meta: { titleKey: "navigation.realEstate" },
-        },
-        {
-          path: "fondos",
-          component: () => import("./views/FundsView.vue"),
-          meta: { titleKey: "navigation.funds" },
-        },
-        {
-          path: "acciones",
-          component: () => import("./views/StocksView.vue"),
-          meta: { titleKey: "navigation.stocks" },
-        },
-        {
-          path: "crypto",
-          component: () => import("./views/CryptoView.vue"),
-          meta: { titleKey: "navigation.crypto" },
+          redirect: { path: "/", query: { tab: "positions" } },
         },
         {
           path: "divisas",
@@ -64,18 +57,33 @@ export const router = createRouter({
           meta: { titleKey: "navigation.currencies" },
         },
         {
-          path: "inversiones",
-          component: () => import("./views/InvestmentBalancesView.vue"),
-          meta: { titleKey: "navigation.investmentBalances" },
+          path: "analisis/:boardId?",
+          component: () => import("./views/AnalyticsView.vue"),
+          meta: { titleKey: "navigation.analytics" },
         },
+        ...legacyPaths.map((legacyPath) => ({
+          path: legacyPath,
+          component: () => import("./views/SectionRouteView.vue"),
+          meta: { legacyRedirect: true },
+        })),
         { path: "configuracion", redirect: "/" },
       ],
     },
   ],
 });
+
 router.beforeEach(async (to) => {
   const session = useSessionStore();
   if (session.loading) await session.restore();
+  if (session.needsSetup && !session.user) {
+    if (to.path !== "/setup") return "/setup";
+    return;
+  }
+  if (to.path === "/setup") return session.user ? "/" : "/login";
   if (!to.meta.public && !session.user) return "/login";
   if (to.path === "/login" && session.user) return "/";
+  const normalizedPath = to.path.replace(/\/+$/, "") || "/";
+  if (normalizedPath in LEGACY_PATH_TO_TEMPLATE_KEY) {
+    return resolveLegacyRedirectTarget(normalizedPath, session.activeSections);
+  }
 });

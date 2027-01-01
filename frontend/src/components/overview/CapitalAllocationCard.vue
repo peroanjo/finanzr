@@ -2,10 +2,9 @@
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
-import type { SummarySourceKey } from "../../types/api";
 
 export interface CapitalSourceRow {
-  key: SummarySourceKey;
+  key: string;
   label: string;
   route: string;
   color: string;
@@ -22,6 +21,7 @@ export interface UpcomingMaturitySummary {
   dateFormatted: string;
   remainingCapital: number;
   extraCount: number;
+  route?: string;
 }
 
 const props = defineProps<{
@@ -29,20 +29,38 @@ const props = defineProps<{
   totalNetWorth: number;
   periodLabel: string;
   upcomingMaturity: UpcomingMaturitySummary | null;
+  totalLiquid?: number;
+  totalInvested?: number;
+}>();
+
+const emit = defineEmits<{
+  viewPositions: [];
 }>();
 
 const { t, n } = useI18n();
-const hoveredKey = ref<SummarySourceKey | null>(null);
+const hoveredKey = ref<string | null>(null);
 
 const positiveRows = computed(() => props.rows.filter((row) => row.share > 0));
 
-const liquiditySplit = computed(() => {
+const liquidityBuckets = computed(() => {
+  if (props.totalLiquid !== undefined && props.totalInvested !== undefined) {
+    return {
+      liquid: Math.max(props.totalLiquid, 0),
+      invested: Math.max(props.totalInvested, 0),
+      explicit: true,
+    };
+  }
   const liquid = props.rows
     .filter((r) => r.bucket === "liquid" && r.value > 0)
     .reduce((sum, r) => sum + r.value, 0);
   const invested = props.rows
     .filter((r) => r.bucket === "invested" && r.value > 0)
     .reduce((sum, r) => sum + r.value, 0);
+  return { liquid, invested, explicit: false };
+});
+
+const liquiditySplit = computed(() => {
+  const { liquid, invested } = liquidityBuckets.value;
   const total = liquid + invested;
   if (liquid <= 0 || invested <= 0 || total <= 0) return null;
   return {
@@ -50,6 +68,12 @@ const liquiditySplit = computed(() => {
     investedShare: invested / total,
   };
 });
+
+const showBucketSummary = computed(
+  () =>
+    liquidityBuckets.value.explicit &&
+    (liquidityBuckets.value.liquid > 0 || liquidityBuckets.value.invested > 0),
+);
 
 const money = (value: number) => n(value, "currency");
 const percentage = (value: number) => n(value, "percent");
@@ -82,6 +106,17 @@ const signedMoney = (value: number) =>
       </div>
       <span class="ca-period-tag">{{ periodLabel }}</span>
     </header>
+
+    <dl v-if="showBucketSummary" class="ca-buckets">
+      <div class="ca-bucket">
+        <dt>{{ t("overview.liquidCapital") }}</dt>
+        <dd>{{ money(totalLiquid ?? 0) }}</dd>
+      </div>
+      <div class="ca-bucket">
+        <dt>{{ t("overview.investedCapital") }}</dt>
+        <dd>{{ money(totalInvested ?? 0) }}</dd>
+      </div>
+    </dl>
 
     <!-- Proportional segmented distribution bar -->
     <div
@@ -150,7 +185,11 @@ const signedMoney = (value: number) =>
     <p v-else class="ca-empty">{{ t("overview.netWorthSourceEmpty") }}</p>
 
     <!-- Contextual upcoming maturity callout (only shown when relevant) -->
-    <RouterLink v-if="upcomingMaturity" to="/inmobiliario" class="ca-maturity">
+    <RouterLink
+      v-if="upcomingMaturity"
+      :to="upcomingMaturity.route ?? '/inmobiliario'"
+      class="ca-maturity"
+    >
       <span class="ca-maturity-indicator" aria-hidden="true" />
       <div class="ca-maturity-body">
         <span class="ca-maturity-kicker">
@@ -179,6 +218,16 @@ const signedMoney = (value: number) =>
       }}</span>
       <span class="ca-chevron" aria-hidden="true">›</span>
     </RouterLink>
+
+    <button
+      v-if="rows.length"
+      type="button"
+      class="ca-positions-bridge"
+      @click="emit('viewPositions')"
+    >
+      <span>{{ t("overview.viewPositions") }}</span>
+      <span class="ca-chevron" aria-hidden="true">›</span>
+    </button>
   </section>
 </template>
 
@@ -226,6 +275,37 @@ const signedMoney = (value: number) =>
   color: var(--fz-muted);
   font-size: 11px;
   font-weight: 600;
+}
+
+.ca-buckets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.ca-bucket {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--fz-line) 75%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fz-surface-soft) 42%, var(--fz-surface));
+}
+
+.ca-bucket dt {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fz-muted);
+}
+
+.ca-bucket dd {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--fz-ink);
 }
 
 .ca-bar {
@@ -445,6 +525,40 @@ const signedMoney = (value: number) =>
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--fz-ink);
+}
+
+.ca-positions-bridge {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid color-mix(in srgb, var(--fz-line) 82%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fz-surface-soft) 45%, var(--fz-surface));
+  color: var(--fz-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.ca-positions-bridge:hover {
+  border-color: color-mix(in srgb, var(--fz-accent) 42%, var(--fz-line));
+  background: color-mix(in srgb, var(--fz-accent) 6%, var(--fz-surface));
+}
+
+.ca-positions-bridge:hover .ca-chevron {
+  opacity: 1;
+  transform: translateX(2px);
+}
+
+.ca-maturity + .ca-positions-bridge {
+  margin-top: 0;
 }
 
 @media (max-width: 600px) {

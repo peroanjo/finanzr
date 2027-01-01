@@ -515,4 +515,146 @@ describe("SettingsWorkspacePanel", () => {
     window.removeEventListener("keydown", windowKeydown);
     wrapper.unmount();
   });
+
+  it("sends target_section_id on share creation and updates access and target_section_id via PATCH", async () => {
+    const sections = [
+      {
+        id: "sec-bal-1",
+        workspace_id: "shared-1",
+        name: "Ahorro común",
+        slug: "ahorro-comun",
+        engine: "balance_accounts" as const,
+        template_key: "savings",
+        patrimony_bucket: "liquid" as const,
+        icon: "wallet",
+        color: "#148a62",
+        sort_order: 0,
+        include_in_net_worth: true,
+        include_in_portfolio: false,
+        archived_at: null,
+        owned_resource_count: 0,
+        incoming_share_count: 0,
+        config: {
+          terminology_preset: "savings" as const,
+          allow_contributions: true,
+        },
+      },
+      {
+        id: "sec-bal-2",
+        workspace_id: "shared-1",
+        name: "Liquidez común",
+        slug: "liquidez-comun",
+        engine: "balance_accounts" as const,
+        template_key: "checking_liquidity",
+        patrimony_bucket: "liquid" as const,
+        icon: "landmark",
+        color: "#3b679e",
+        sort_order: 1,
+        include_in_net_worth: true,
+        include_in_portfolio: false,
+        archived_at: null,
+        owned_resource_count: 0,
+        incoming_share_count: 0,
+        config: {
+          terminology_preset: "liquidity" as const,
+          allow_contributions: true,
+        },
+      },
+    ];
+    const data = {
+      resources: [
+        {
+          kind: "account",
+          id: "account-1",
+          name: "Synthetic savings",
+          workspace_id: "private-1",
+          tracking_mode: "balance" as const,
+        },
+      ],
+      targets: [{ id: "shared-1", name: "Synthetic common", sections }],
+      outgoing: [] as Array<Record<string, unknown>>,
+      incoming: [] as Array<Record<string, unknown>>,
+    };
+    mockApi.mockImplementation(async (path, init) => {
+      if (path === "/workspaces/settings") return settings;
+      if (path === "/workspaces/shares" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        const shared = {
+          id: "grant-sec-1",
+          kind: "account",
+          resource_id: "account-1",
+          name: "Synthetic savings",
+          target_id: "shared-1",
+          target_name: "Synthetic common",
+          target_section_id: body.target_section_id,
+          target_section_name: "Liquidez común",
+          tracking_mode: "balance",
+          access: body.access,
+        };
+        data.incoming = [shared];
+        data.outgoing = [shared];
+        return shared;
+      }
+      if (
+        path === "/workspaces/shares/grant-sec-1" &&
+        init?.method === "PATCH"
+      ) {
+        const body = JSON.parse(String(init.body));
+        Object.assign(data.incoming[0], body);
+        return data.incoming[0];
+      }
+      return structuredClone(data);
+    });
+
+    const wrapper = render();
+    await flushPromises();
+
+    await wrapper
+      .get('select[aria-label="Sección destino para Synthetic savings"]')
+      .setValue("sec-bal-2");
+    await wrapper
+      .get('.sharing-add[aria-label="Compartir Synthetic savings"]')
+      .trigger("click");
+    await flushPromises();
+
+    expect(mockApi).toHaveBeenCalledWith(
+      "/workspaces/shares",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          kind: "account",
+          resource_id: "account-1",
+          target_id: "shared-1",
+          access: "read",
+          target_section_id: "sec-bal-2",
+        }),
+      }),
+    );
+
+    await wrapper
+      .get('select[aria-label="Acceso a Synthetic savings"]')
+      .setValue("edit");
+    await flushPromises();
+    expect(mockApi).toHaveBeenCalledWith(
+      "/workspaces/shares/grant-sec-1",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ access: "edit" }),
+      }),
+    );
+
+    await wrapper
+      .get('select[aria-label="Sección destino para Synthetic savings"]')
+      .setValue("sec-bal-1");
+    await flushPromises();
+    expect(mockApi).toHaveBeenCalledWith(
+      "/workspaces/shares/grant-sec-1",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({ target_section_id: "sec-bal-1" }),
+      }),
+    );
+
+    wrapper.unmount();
+  });
 });

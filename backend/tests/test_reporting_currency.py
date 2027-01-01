@@ -3,15 +3,20 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from apps.accounts.models import Account
 from apps.api import performance_views
 from apps.market_data.fx import FxConversion
+from apps.market_data.models import Instrument, InstrumentIdentifier, WorkspaceInstrument
 from apps.planning.models import BudgetLine
 from apps.portfolio.models import ManualAsset
 from apps.real_estate.models import RealEstateInvestment
+from apps.transactions.models import Transaction
 from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from django.core.exceptions import ValidationError
 from rest_framework.test import APIClient
+
+from tests.section_helpers import section_for, section_url
 
 
 def workspace_client(slug: str, base_currency: str) -> tuple[Workspace, APIClient]:
@@ -72,6 +77,7 @@ def test_reporting_currency_change_is_blocked_after_financial_data_exists() -> N
 @pytest.mark.django_db
 def test_implicit_amounts_are_labeled_with_the_workspace_currency() -> None:
     workspace, client = workspace_client("usd-amounts", "USD")
+    projects_section = section_for(workspace, "real_estate_crowdfunding")
 
     portfolio = client.post(
         "/api/portfolio",
@@ -84,7 +90,7 @@ def test_implicit_amounts_are_labeled_with_the_workspace_currency() -> None:
         format="json",
     )
     real_estate = client.post(
-        "/api/real-estate",
+        section_url(projects_section, "projects"),
         {
             "name": "Property note",
             "start_date": "2026-01-01",
@@ -108,20 +114,49 @@ def test_implicit_amounts_are_labeled_with_the_workspace_currency() -> None:
 def test_fund_history_is_isolated_by_workspace_and_reporting_currency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _eur_workspace, eur_client = workspace_client("eur-fund-cache", "EUR")
-    _usd_workspace, usd_client = workspace_client("usd-fund-cache", "USD")
-    rows = [
-        {
-            "isin": "TEST",
-            "tipo_operacion": "SUSCRIPCION",
-            "titulos": 1,
-            "fecha_operacion": "2026-01-01",
-            "importe_neto": 100,
-            "importe_base": 100,
-        }
-    ]
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
-    monkeypatch.setattr(performance_views, "workspace_instrument", lambda *_args: object())
+    eur_workspace, eur_client = workspace_client("eur-fund-cache", "EUR")
+    usd_workspace, usd_client = workspace_client("usd-fund-cache", "USD")
+    instrument = Instrument.objects.create(
+        kind=Instrument.Kind.FUND,
+        name="Synthetic Fund",
+        quote_currency="USD",
+    )
+    InstrumentIdentifier.objects.create(
+        instrument=instrument,
+        scheme=InstrumentIdentifier.Scheme.ISIN,
+        value="TEST",
+        venue="",
+        is_primary=True,
+    )
+    sections = []
+    for ws, currency in ((eur_workspace, "EUR"), (usd_workspace, "USD")):
+        sec = section_for(ws, "funds")
+        sections.append(sec)
+        WorkspaceInstrument.objects.create(workspace=ws, instrument=instrument)
+        account = Account.objects.create(
+            workspace=ws,
+            section=sec,
+            tracking_mode=Account.TrackingMode.TRADED,
+            name="Synthetic fund account",
+            kind=Account.Kind.FUNDS,
+            currency=currency,
+        )
+        Transaction.objects.create(
+            account=account,
+            instrument=instrument,
+            trade_date=date(2026, 1, 1),
+            operation_type=Transaction.OperationType.BUY,
+            cash_flow_type=Transaction.CashFlowType.CONTRIBUTION,
+            quantity=Decimal("1"),
+            unit_price=Decimal("100"),
+            net_amount=Decimal("100"),
+            fee=Decimal("0"),
+            currency=currency,
+            base_currency=currency,
+            base_unit_price=Decimal("100"),
+            base_net_amount=Decimal("100"),
+            base_fee=Decimal("0"),
+        )
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda *_args: "TEST")
     monkeypatch.setattr(
         performance_views,
@@ -143,8 +178,8 @@ def test_fund_history_is_isolated_by_workspace_and_reporting_currency(
 
     monkeypatch.setattr(performance_views, "rates_to_base", rates)
 
-    eur = eur_client.get("/api/investment-performance/fund?account_id=all&range=1y")
-    usd = usd_client.get("/api/investment-performance/fund?account_id=all&range=1y")
+    eur = eur_client.get(section_url(sections[0], "performance?account_id=all&range=1y"))
+    usd = usd_client.get(section_url(sections[1], "performance?account_id=all&range=1y"))
 
     assert eur.status_code == usd.status_code == 200
     assert eur.json()["data"][0]["value"] == 90

@@ -51,6 +51,7 @@ def conversion_snapshot(
     provided_rate: Decimal | None = None,
     provided_rate_date: date | None = None,
     provided_source: str = "manual",
+    persist_override: bool = False,
     allow_pending: Literal[False] = False,
     skip_external: bool = False,
 ) -> ResolvedConversionSnapshot: ...
@@ -69,6 +70,7 @@ def conversion_snapshot(
     provided_rate: Decimal | None = None,
     provided_rate_date: date | None = None,
     provided_source: str = "manual",
+    persist_override: bool = False,
     allow_pending: Literal[True],
     skip_external: bool = False,
 ) -> ConversionSnapshot: ...
@@ -87,6 +89,7 @@ def conversion_snapshot(
     provided_rate: Decimal | None = None,
     provided_rate_date: date | None = None,
     provided_source: str = "manual",
+    persist_override: bool = False,
     allow_pending: bool,
     skip_external: bool = False,
 ) -> ConversionSnapshot: ...
@@ -104,6 +107,7 @@ def conversion_snapshot(
     provided_rate: Decimal | None = None,
     provided_rate_date: date | None = None,
     provided_source: str = "manual",
+    persist_override: bool = False,
     allow_pending: bool = False,
     skip_external: bool = False,
 ) -> ConversionSnapshot:
@@ -156,6 +160,7 @@ def conversion_snapshot(
             provided_rate=provided_rate,
             provided_date=provided_rate_date,
             provided_source=provided_source,
+            persist_override=persist_override,
             workspace=account.workspace,
         )
     except CurrencyConversionError:

@@ -24,6 +24,7 @@ class IsAuthenticatedAndDemoReadOnly(BasePermission):
         "/api/auth/logout",
         "/api/auth/preferences",
         "/api/workspaces/current",
+        "/api/analytics/query",
     }
 
     def has_permission(self, request: Request, view: object) -> bool:

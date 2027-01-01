@@ -337,8 +337,38 @@ describe("SettingsView", () => {
     expect(wrapper.get(".effective-language strong").text()).toBe("English");
   });
 
-  it("configures personal-income tax through Sections -> Crowdfunding -> Withholding tax", async () => {
+  it("configures personal-income tax and default starter kit through Sections -> Installation", async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.includes("/section-templates")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            templates: [],
+            starter_kits: [
+              {
+                key: "classic",
+                name: "Clásico",
+                description: "Las secciones originales de Finanzr.",
+                template_keys: ["savings"],
+              },
+              {
+                key: "simple_saver",
+                name: "Ahorro sencillo",
+                description: "Saldos de ahorro y efectivo.",
+                template_keys: ["savings", "checking_liquidity"],
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/sections?include_archived=1")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [],
+        };
+      }
       if (
         url.includes("/installation/preferences") &&
         init?.method === "PATCH"
@@ -349,7 +379,9 @@ describe("SettingsView", () => {
           status: 200,
           json: async () => ({
             default_language: "es-ES",
-            default_crowdfunding_tax_rate: body.default_crowdfunding_tax_rate,
+            default_crowdfunding_tax_rate:
+              body.default_crowdfunding_tax_rate ?? 19,
+            default_starter_kit: body.default_starter_kit ?? "classic",
             language: "es-ES",
           }),
         };
@@ -370,43 +402,61 @@ describe("SettingsView", () => {
       .find((item) => item.text().includes("Secciones"));
     expect(sectionsButton).toBeDefined();
     await sectionsButton!.trigger("click");
-
-    const crowdfundingButton = wrapper
-      .findAll(".settings-secondary > button")
-      .find((item) => item.text().includes("Crowdfunding"));
-    await crowdfundingButton!.trigger("click");
-    expect(wrapper.get(".settings-secondary .active strong").text()).toBe(
-      "Crowdfunding",
-    );
-
-    // 3. Inspect the personal-income-tax document
-    expect(wrapper.get(".interface-document-header h3").text()).toBe(
-      "Retención IRPF",
-    );
-    expect(wrapper.get(".interface-document-header p").text()).toBe(
-      "Crowdfunding",
-    );
-    expect(wrapper.get(".effective-language strong").text()).toBe("19 %");
-
-    // 4. Update the withholding rate and submit
-    const taxInput = wrapper.get<HTMLInputElement>(".tax-rate-field input");
-    await taxInput.setValue("21.5");
-    await wrapper.get('form[aria-label="Retención IRPF"]').trigger("submit");
     await flushPromises();
 
-    expect(wrapper.text()).toContain(
-      "Tipo de retención por defecto actualizado",
+    const installationButton = wrapper
+      .findAll(".settings-secondary > button")
+      .find((item) => item.text().includes("Instalación"));
+    await installationButton!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get(".settings-secondary .active strong").text()).toBe(
+      "Instalación",
     );
-    expect(useSessionStore().user?.default_crowdfunding_tax_rate).toBe(21.5);
+
+    expect(wrapper.get(".interface-document-header h3").text()).toBe(
+      "Predeterminados de la instalación",
+    );
+    expect(wrapper.get(".effective-language strong").text()).toBe("Clásico");
+    expect(wrapper.find(".tax-rate-field").exists()).toBe(false);
+
+    // Update starter kit
+    await wrapper.get(".starter-kit-field select").setValue("simple_saver");
+    await wrapper
+      .get('form[aria-label="Kit inicial predeterminado"]')
+      .trigger("submit");
+    await flushPromises();
+    expect(wrapper.text()).toContain("Kit inicial predeterminado actualizado");
+    expect(useSessionStore().user?.default_starter_kit).toBe("simple_saver");
   });
 
-  it("preserves account and withholding drafts while navigating between sections", async () => {
+  it("preserves account and installation drafts while navigating between sections", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({
+      vi.fn(async (url: string) => ({
         ok: true,
         status: 200,
-        json: async () => catalog,
+        json: async () =>
+          url.includes("/section-templates")
+            ? {
+                templates: [],
+                starter_kits: [
+                  {
+                    key: "classic",
+                    name: "Clásico",
+                    description: "Las secciones originales de Finanzr.",
+                    template_keys: ["savings"],
+                  },
+                  {
+                    key: "simple_saver",
+                    name: "Ahorro sencillo",
+                    description: "Saldos de ahorro y efectivo.",
+                    template_keys: ["savings"],
+                  },
+                ],
+              }
+            : url.includes("/sections?include_archived=1")
+              ? []
+              : catalog,
       })),
     );
 
@@ -444,9 +494,12 @@ describe("SettingsView", () => {
     await primaryButton("Secciones")!.trigger("click");
     await wrapper
       .findAll(".settings-secondary > button")
-      .find((item) => item.text().includes("Crowdfunding"))!
+      .find((item) => item.text().includes("Instalación"))!
       .trigger("click");
-    await wrapper.get<HTMLInputElement>(".tax-rate-field input").setValue(21.5);
+    await flushPromises();
+    await wrapper
+      .get<HTMLSelectElement>(".starter-kit-field select")
+      .setValue("simple_saver");
 
     await primaryButton("Cuenta")!.trigger("click");
     expect(
@@ -469,11 +522,12 @@ describe("SettingsView", () => {
     await primaryButton("Secciones")!.trigger("click");
     await wrapper
       .findAll(".settings-secondary > button")
-      .find((item) => item.text().includes("Crowdfunding"))!
+      .find((item) => item.text().includes("Instalación"))!
       .trigger("click");
     expect(
-      (wrapper.get(".tax-rate-field input").element as HTMLInputElement).value,
-    ).toBe("21.5");
+      (wrapper.get(".starter-kit-field select").element as HTMLSelectElement)
+        .value,
+    ).toBe("simple_saver");
 
     await primaryButton("Interfaz")!.trigger("click");
     expect(
@@ -487,10 +541,15 @@ describe("SettingsView", () => {
   it("supports listbox keyboard navigation and preserves focus after transfer", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({
+      vi.fn(async (url: string) => ({
         ok: true,
         status: 200,
-        json: async () => catalog,
+        json: async () =>
+          url.includes("/section-templates")
+            ? { templates: [], starter_kits: [] }
+            : url.includes("/sections?include_archived=1")
+              ? []
+              : catalog,
       })),
     );
     const wrapper = mount(SettingsView, {
@@ -501,6 +560,11 @@ describe("SettingsView", () => {
       .findAll(".settings-primary > button")
       .find((item) => item.text().includes("Secciones"));
     await sectionsButton!.trigger("click");
+    await flushPromises();
+    await wrapper
+      .findAll(".settings-secondary > button")
+      .find((item) => item.text().includes("Resumen"))!
+      .trigger("click");
     expect(wrapper.get(".settings-secondary .active strong").text()).toBe(
       "Resumen",
     );
@@ -536,6 +600,65 @@ describe("SettingsView", () => {
     const moved = included.find((item) => item.text().includes("Fondos"));
     expect(document.activeElement).toBe(moved!.element);
     expect(wrapper.findAll("svg")).not.toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it("routes initialTab='portfolio' to the unified Overview sources panel and saves preferences", async () => {
+    const session = useSessionStore();
+    session.user = {
+      ...session.user!,
+      sections: [
+        {
+          id: "sec-1",
+          workspace_id: "workspace-1",
+          name: "Ahorro",
+          slug: "savings",
+          engine: "balance_accounts",
+          template_key: "savings",
+          patrimony_bucket: "liquid",
+          icon: "wallet",
+          color: "#148a62",
+          sort_order: 0,
+          include_in_net_worth: true,
+          include_in_portfolio: false,
+          archived_at: null,
+          owned_resource_count: 1,
+          incoming_share_count: 0,
+          config: { terminology_preset: "savings", allow_contributions: true },
+        },
+      ],
+      overview_section_ids: [],
+      overview_include_manual_assets: true,
+      overview_preference_scope: "workspace_default",
+    };
+    const updateOverview = vi
+      .spyOn(session, "updateOverviewPreferences")
+      .mockResolvedValue(session.user);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => catalog,
+      })),
+    );
+
+    const wrapper = mount(SettingsView, {
+      props: { initialArea: "sections", initialTab: "portfolio" },
+    });
+    await flushPromises();
+
+    expect(wrapper.get(".settings-secondary .active strong").text()).toBe(
+      "Resumen",
+    );
+    expect(wrapper.get(".settings-secondary").text()).not.toContain(
+      "Portfolio",
+    );
+    await wrapper.findAll('input[type="checkbox"]')[0].setValue(true);
+    await wrapper.get(".summary-sources-save").trigger("click");
+    await flushPromises();
+
+    expect(updateOverview).toHaveBeenCalledWith(["sec-1"], true);
     wrapper.unmount();
   });
   it.each(["user", "demo"] as const)(

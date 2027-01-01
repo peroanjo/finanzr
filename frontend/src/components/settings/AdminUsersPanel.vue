@@ -414,45 +414,50 @@ onMounted(load);
 .admin-users-panel {
   position: relative;
   padding: 28px var(--gutter) 42px;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 .admin-users-header {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 20px;
 }
 .admin-users-header p,
 .admin-create-form header p {
-  margin: 0 0 5px;
-  color: var(--fz-accent);
-  font-size: 7px;
-  font-weight: 780;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  margin: 0 0 4px;
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 650;
 }
 .admin-users-header h3 {
   margin: 0;
-  font-size: 23px;
-  letter-spacing: -0.045em;
+  font-size: 21px;
+  font-weight: 680;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
 }
 .admin-users-header > div > span {
   display: block;
-  margin-top: 7px;
+  margin-top: 6px;
   color: var(--fz-muted);
-  font-size: 8px;
+  font-size: 13.5px;
 }
 .admin-users-header > button {
-  padding: 10px 13px;
+  min-height: 38px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--fz-accent);
   color: var(--fz-surface);
-  font-size: 8px;
-  font-weight: 790;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 660;
+  white-space: nowrap;
   cursor: pointer;
 }
 .admin-create-form {
-  margin-top: 20px;
+  margin-top: 22px;
   padding: 18px 0;
   border-block: 1px solid var(--fz-line);
 }
@@ -463,20 +468,22 @@ onMounted(load);
 }
 .admin-create-form h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: 15.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
 }
 .admin-create-form > header > button {
   border: 0;
   background: transparent;
   color: var(--fz-muted);
-  font-size: 18px;
+  font-size: 20px;
   cursor: pointer;
 }
 .admin-create-grid {
   margin-top: 15px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 11px;
+  gap: 12px;
 }
 .admin-create-grid label {
   display: grid;
@@ -484,21 +491,21 @@ onMounted(load);
 }
 .admin-create-grid label > span {
   color: var(--fz-muted);
-  font-size: 7px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 620;
 }
 .admin-create-grid input,
 .admin-create-grid select {
   width: 100%;
-  height: 38px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   border: 1px solid var(--fz-line);
   border-radius: 9px;
   outline: 0;
   background: var(--fz-surface);
   color: var(--fz-ink);
-  font-family: inherit;
-  font-size: 8px;
+  font: inherit;
+  font-size: 13.5px;
 }
 .admin-create-grid input:focus,
 .admin-create-grid select:focus {
@@ -515,23 +522,27 @@ onMounted(load);
 .admin-create-form > footer p {
   margin: 0;
   color: var(--fz-muted);
-  font-size: 7px;
+  font-size: 12px;
+  line-height: 1.45;
 }
 .admin-create-form > footer button {
-  padding: 9px 12px;
+  min-height: 38px;
+  padding: 0 16px;
   border: 0;
   border-radius: 9px;
   background: var(--fz-accent);
   color: var(--fz-surface);
-  font-size: 8px;
-  font-weight: 780;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 660;
+  cursor: pointer;
 }
 .admin-users-message {
-  margin: 17px 0 0;
+  margin: 16px 0 0;
   padding: 10px 12px;
   border-radius: 9px;
-  font-size: 8px;
-  font-weight: 680;
+  font-size: 13px;
+  font-weight: 560;
 }
 .admin-users-message.error {
   background: color-mix(in srgb, var(--fz-negative) 9%, transparent);
@@ -558,20 +569,20 @@ onMounted(load);
 .admin-users-list-head,
 .admin-users-list > article {
   display: grid;
-  grid-template-columns: minmax(220px, 1.5fr) 85px 90px minmax(145px, 0.8fr);
+  grid-template-columns: minmax(220px, 1.5fr) 100px 96px minmax(200px, 0.9fr);
   gap: 12px;
   align-items: center;
 }
 .admin-users-list-head {
-  padding: 8px 12px;
+  padding: 10px 12px;
   color: var(--fz-muted);
-  font-size: 6px;
-  font-weight: 760;
-  letter-spacing: 0.08em;
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .admin-users-list > article {
-  min-height: 65px;
+  min-height: 70px;
   padding: 10px 12px;
   border-top: 1px solid var(--fz-line);
   transition:
@@ -603,21 +614,22 @@ onMounted(load);
   white-space: nowrap;
 }
 .admin-user-identity strong {
-  font-size: 9px;
+  font-size: 13.5px;
+  font-weight: 640;
 }
 .admin-user-identity small {
   color: var(--fz-muted);
-  font-size: 7px;
+  font-size: 12px;
 }
 .admin-role,
 .admin-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 7px;
+  padding: 4px 8px;
   border-radius: 99px;
-  font-size: 7px;
-  font-weight: 730;
+  font-size: 11.5px;
+  font-weight: 640;
 }
 .admin-role {
   background: var(--fz-surface-soft);
@@ -635,8 +647,8 @@ onMounted(load);
   color: var(--fz-muted);
 }
 .admin-status i {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
 }
@@ -649,17 +661,24 @@ onMounted(load);
   gap: 6px;
 }
 .admin-user-actions button {
-  padding: 7px 8px;
+  min-height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--fz-line);
   border-radius: 8px;
   background: transparent;
   color: var(--fz-muted);
-  font-size: 7px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
 }
 .admin-user-actions button:hover {
   color: var(--fz-ink);
   background: var(--fz-surface);
+}
+.admin-user-actions button.edit:hover {
+  border-color: color-mix(in srgb, var(--fz-accent) 35%, var(--fz-line));
+  color: var(--fz-accent);
 }
 .admin-user-actions button.delete:hover {
   border-color: color-mix(in srgb, var(--fz-negative) 35%, var(--fz-line));
@@ -672,8 +691,8 @@ onMounted(load);
 .admin-self-label {
   text-align: right;
   color: var(--fz-accent);
-  font-size: 7px;
-  font-weight: 720;
+  font-size: 12px;
+  font-weight: 650;
 }
 .admin-delete-confirm {
   position: absolute;
@@ -696,21 +715,23 @@ onMounted(load);
 .admin-delete-confirm p {
   margin: 0 0 6px;
   color: var(--fz-negative);
-  font-size: 7px;
-  font-weight: 780;
+  font-size: 11.5px;
+  font-weight: 680;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 .admin-delete-confirm h4 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
+  font-weight: 680;
   line-height: 1.35;
 }
 .admin-delete-confirm > div > span {
   display: block;
   margin-top: 10px;
   color: var(--fz-muted);
-  font-size: 8px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .admin-delete-confirm footer {
   margin-top: 18px;
@@ -719,12 +740,16 @@ onMounted(load);
   gap: 8px;
 }
 .admin-delete-confirm button {
-  padding: 9px 11px;
+  min-height: 36px;
+  padding: 0 14px;
   border: 1px solid var(--fz-line);
   border-radius: 9px;
   background: transparent;
   color: var(--fz-ink);
-  font-size: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 620;
+  cursor: pointer;
 }
 .admin-delete-confirm button.danger {
   border-color: transparent;
@@ -758,10 +783,10 @@ onMounted(load);
 }
 @media (max-width: 720px) {
   .admin-users-panel {
-    padding: 22px 17px 34px;
+    padding-block: 20px 32px;
   }
   .admin-users-header h3 {
-    font-size: 22px;
+    font-size: 19px;
   }
   .admin-users-header {
     align-items: center;
@@ -777,55 +802,5 @@ onMounted(load);
   .admin-create-form > footer {
     align-items: flex-end;
   }
-}
-@media (min-width: 1051px) {
-  .admin-users-list-head,
-  .admin-users-list > article {
-    grid-template-columns: minmax(220px, 1.5fr) 85px 90px minmax(190px, 0.9fr);
-  }
-}
-.admin-user-actions button.edit:hover {
-  border-color: color-mix(in srgb, var(--fz-accent) 35%, var(--fz-line));
-  color: var(--fz-accent);
-}
-
-/* Administration uses the same readable scale as Account and Importers. */
-.admin-users-header p,
-.admin-create-form header p,
-.admin-create-grid label > span,
-.admin-create-form > footer p,
-.admin-users-list-head,
-.admin-user-identity small,
-.admin-role,
-.admin-status,
-.admin-self-label,
-.admin-delete-confirm p {
-  font-size: 11px;
-}
-.admin-users-header > div > span,
-.admin-users-header > button,
-.admin-create-grid input,
-.admin-create-grid select,
-.admin-create-form > footer button,
-.admin-users-message,
-.admin-user-identity strong,
-.admin-user-actions button,
-.admin-delete-confirm > div > span,
-.admin-delete-confirm button {
-  font-size: 12px;
-}
-.admin-create-form h4 {
-  font-size: 15px;
-}
-.admin-create-grid input,
-.admin-create-grid select {
-  height: 42px;
-  font-size: 12px;
-}
-.admin-users-list > article {
-  min-height: 72px;
-}
-.admin-delete-confirm h4 {
-  font-size: 17px;
 }
 </style>

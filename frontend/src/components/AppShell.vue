@@ -14,8 +14,17 @@ import WorkspaceVisibilityBadge from "./WorkspaceVisibilityBadge.vue";
 import { useSessionStore } from "../stores/session";
 import { buildLabel } from "../buildInfo";
 import { useLocalePreference } from "../i18n";
+import { sectionIcon } from "../domain/sections";
 
 type Theme = "light" | "dark";
+type SettingsArea =
+  | "importers"
+  | "sections"
+  | "interface"
+  | "account"
+  | "workspace"
+  | "administration"
+  | "version";
 
 const SettingsView = defineAsyncComponent(
   () => import("../views/SettingsView.vue"),
@@ -28,12 +37,41 @@ const { t } = useI18n();
 const { locale } = useLocalePreference();
 const theme = ref<Theme>("light");
 const settingsOpen = ref(false);
+const settingsInitialArea = ref<SettingsArea | undefined>(undefined);
+const settingsInitialTab = ref<string | undefined>(undefined);
+const sectionContentRevision = ref(0);
 const sidebarCollapsed = ref(true);
 const navigationTooltip = ref<{
   label: string;
   left: number;
   top: number;
 } | null>(null);
+
+function openSettings(area?: SettingsArea, tab?: string) {
+  settingsInitialArea.value = area;
+  settingsInitialTab.value = tab;
+  settingsOpen.value = true;
+}
+
+function closeSettings() {
+  settingsOpen.value = false;
+  settingsInitialArea.value = undefined;
+  settingsInitialTab.value = undefined;
+  ensureActiveSectionExists();
+}
+
+function handleSectionsUpdated() {
+  if (route.meta?.dynamicSection) {
+    sectionContentRevision.value += 1;
+  }
+}
+
+function handleOpenSettingsEvent(event: Event) {
+  const detail = (
+    event as CustomEvent<{ area?: SettingsArea; tab?: string } | undefined>
+  ).detail;
+  openSettings(detail?.area, detail?.tab);
+}
 
 function hideNavigationTooltip() {
   navigationTooltip.value = null;
@@ -50,7 +88,7 @@ function showNavigationTooltip(event: Event) {
   const control =
     event.target instanceof Element
       ? event.target.closest<HTMLElement>(
-          ".app-nav a, .sidebar-settings-button, .logout-button",
+          ".app-nav a, .app-nav .app-nav-button, .sidebar-settings-button, .logout-button",
         )
       : null;
   const label = control?.getAttribute("aria-label");
@@ -80,11 +118,15 @@ onMounted(() => {
   window.addEventListener("resize", hideNavigationTooltip);
   window.addEventListener("scroll", hideNavigationTooltip, true);
   window.addEventListener("blur", hideNavigationTooltip);
+  window.addEventListener("finanzr:open-settings", handleOpenSettingsEvent);
+  window.addEventListener("finanzr:sections-updated", handleSectionsUpdated);
 });
 onBeforeUnmount(() => {
   window.removeEventListener("resize", hideNavigationTooltip);
   window.removeEventListener("scroll", hideNavigationTooltip, true);
   window.removeEventListener("blur", hideNavigationTooltip);
+  window.removeEventListener("finanzr:open-settings", handleOpenSettingsEvent);
+  window.removeEventListener("finanzr:sections-updated", handleSectionsUpdated);
 });
 const logoUrl = `${import.meta.env.BASE_URL}finanzr-logo.svg`;
 const overviewLink = computed(() => ({
@@ -92,48 +134,41 @@ const overviewLink = computed(() => ({
   label: t("navigation.overview"),
   icon: "home",
 }));
-const navigationGroups = computed(() => [
-  {
-    key: "accounts",
-    label: t("shell.navigationGroups.accounts"),
-    links: [
-      { to: "/ahorro", label: t("navigation.savings"), icon: "wallet" },
-      {
-        to: "/inversiones",
-        label: t("navigation.investmentBalances"),
-        icon: "trend",
-      },
-    ],
-  },
-  {
-    key: "investments",
-    label: t("shell.navigationGroups.investments"),
-    links: [
-      { to: "/portfolio", label: t("navigation.portfolio"), icon: "briefcase" },
-      {
-        to: "/inmobiliario",
-        label: t("navigation.realEstate"),
-        icon: "building",
-      },
-      { to: "/fondos", label: t("navigation.funds"), icon: "funds" },
-      { to: "/acciones", label: t("navigation.stocks"), icon: "stocks" },
-      { to: "/crypto", label: t("navigation.crypto"), icon: "crypto" },
-    ],
-  },
-  {
-    key: "tools",
-    label: t("shell.navigationGroups.tools"),
-    links: [
-      { to: "/divisas", label: t("navigation.currencies"), icon: "currency" },
-    ],
-  },
+const sectionLinks = computed(() =>
+  session.activeSections.map((section) => ({
+    id: section.id,
+    engine: section.engine,
+    to: `/s/${section.slug}`,
+    label: section.name,
+    icon: sectionIcon(section),
+    color: section.color?.trim() || "",
+  })),
+);
+const manualAccountLinks = computed(() =>
+  sectionLinks.value.filter((item) => item.engine === "balance_accounts"),
+);
+const otherSectionLinks = computed(() =>
+  sectionLinks.value.filter((item) => item.engine !== "balance_accounts"),
+);
+const canManageSections = computed(() => session.isActiveOwner);
+const toolLinks = computed(() => [
+  { to: "/divisas", label: t("navigation.currencies"), icon: "currency" },
+  { to: "/analisis", label: t("navigation.analytics"), icon: "analytics" },
 ]);
 const settingsLink = computed(() => ({
   label: t("navigation.settings"),
   icon: "settings",
 }));
+const activeSection = computed(() => {
+  if (!route.meta?.dynamicSection) return null;
+  const slug = String(route.params?.slug ?? "");
+  return session.activeSections.find((item) => item.slug === slug) ?? null;
+});
 const pageTitle = computed(() => {
-  const titleKey = route.meta.titleKey;
+  if (route.meta?.dynamicSection) {
+    return activeSection.value?.name ?? t("shell.sectionFallback");
+  }
+  const titleKey = route.meta?.titleKey;
   return typeof titleKey === "string" ? t(titleKey) : "Finanzr";
 });
 const dateLabel = computed(() =>
@@ -162,11 +197,30 @@ function syncWorkspace(event: StorageEvent) {
 onMounted(() => window.addEventListener("storage", syncWorkspace));
 onBeforeUnmount(() => window.removeEventListener("storage", syncWorkspace));
 
-const activeWorkspace = computed(
-  () =>
-    session.user?.workspaces.find(
-      (item) => item.id === session.user?.active_workspace_id,
-    ) ?? session.user?.workspaces[0],
+const activeWorkspace = computed(() => session.activeWorkspace);
+
+function ensureActiveSectionExists() {
+  if (!route.meta?.dynamicSection) return;
+  const slug = String(route.params?.slug ?? "");
+  if (!slug) return;
+  const exists = session.activeSections.some((item) => item.slug === slug);
+  if (!exists) {
+    void router.replace("/");
+  }
+}
+
+async function selectWorkspace(workspaceId: string) {
+  await session.selectWorkspace(workspaceId);
+  ensureActiveSectionExists();
+}
+
+watch(
+  () => session.user?.active_workspace_id,
+  (nextId, previousId) => {
+    if (previousId && nextId && nextId !== previousId) {
+      ensureActiveSectionExists();
+    }
+  },
 );
 
 watch(
@@ -262,27 +316,128 @@ onMounted(() => {
       </div>
 
       <nav class="app-nav" :aria-label="t('shell.mainSections')">
-        <RouterLink
-          class="app-nav-primary"
-          :to="overviewLink.to"
-          exact-active-class="active"
-          :aria-label="overviewLink.label"
-        >
-          <NavIcon :name="overviewLink.icon" />
-          <span>{{ overviewLink.label }}</span>
-        </RouterLink>
         <section
-          v-for="group in navigationGroups"
-          :key="group.key"
-          class="app-nav-group"
-          :aria-labelledby="`nav-group-${group.key}`"
+          class="app-nav-group app-nav-overview"
+          aria-labelledby="nav-group-general"
         >
-          <p :id="`nav-group-${group.key}`" class="app-nav-group-label">
-            {{ group.label }}
+          <p id="nav-group-general" class="app-nav-group-label">
+            {{ t("shell.navigationGroups.general") }}
           </p>
           <div class="app-nav-links">
             <RouterLink
-              v-for="link in group.links"
+              class="app-nav-primary"
+              :to="overviewLink.to"
+              exact-active-class="active"
+              :aria-label="overviewLink.label"
+            >
+              <NavIcon :name="overviewLink.icon" />
+              <span>{{ overviewLink.label }}</span>
+            </RouterLink>
+          </div>
+        </section>
+
+        <section
+          v-if="sectionLinks.length || canManageSections"
+          class="app-nav-group app-nav-sections-frame"
+          aria-labelledby="nav-group-sections"
+        >
+          <div class="app-nav-sections-header">
+            <p id="nav-group-sections" class="app-nav-group-label">
+              {{ t("shell.navigationGroups.sections") }}
+            </p>
+            <button
+              v-if="canManageSections"
+              class="app-nav-button app-nav-manage-sections"
+              type="button"
+              :aria-label="t('shell.manageSections')"
+              :title="sidebarCollapsed ? undefined : t('shell.manageSections')"
+              @click="openSettings('sections')"
+            >
+              <NavIcon name="edit" />
+            </button>
+          </div>
+
+          <div
+            v-if="manualAccountLinks.length"
+            class="app-nav-subgroup app-nav-sections app-nav-accounts"
+            role="group"
+            aria-labelledby="nav-group-accounts"
+          >
+            <p id="nav-group-accounts" class="app-nav-subgroup-label">
+              {{ t("shell.navigationGroups.accounts") }}
+            </p>
+            <div class="app-nav-links">
+              <RouterLink
+                v-for="link in manualAccountLinks"
+                :key="link.id"
+                :to="link.to"
+                exact-active-class="active"
+                :aria-label="link.label"
+                :style="
+                  link.color ? { '--section-accent': link.color } : undefined
+                "
+                class="app-nav-section-link"
+              >
+                <NavIcon :name="link.icon" />
+                <span class="app-nav-section-label">
+                  <span>{{ link.label }}</span>
+                  <i
+                    v-if="link.color"
+                    class="app-nav-section-dot"
+                    :style="{ background: link.color }"
+                    aria-hidden="true"
+                  />
+                </span>
+              </RouterLink>
+            </div>
+          </div>
+
+          <div
+            v-if="otherSectionLinks.length"
+            class="app-nav-subgroup app-nav-sections app-nav-investments"
+            role="group"
+            aria-labelledby="nav-group-investments"
+          >
+            <p id="nav-group-investments" class="app-nav-subgroup-label">
+              {{ t("shell.navigationGroups.investments") }}
+            </p>
+            <div class="app-nav-links">
+              <RouterLink
+                v-for="link in otherSectionLinks"
+                :key="link.id"
+                :to="link.to"
+                exact-active-class="active"
+                :aria-label="link.label"
+                :style="
+                  link.color ? { '--section-accent': link.color } : undefined
+                "
+                class="app-nav-section-link"
+              >
+                <NavIcon :name="link.icon" />
+                <span class="app-nav-section-label">
+                  <span>{{ link.label }}</span>
+                  <i
+                    v-if="link.color"
+                    class="app-nav-section-dot"
+                    :style="{ background: link.color }"
+                    aria-hidden="true"
+                  />
+                </span>
+              </RouterLink>
+            </div>
+          </div>
+        </section>
+
+        <section
+          class="app-nav-group app-nav-tools"
+          aria-labelledby="nav-group-tools"
+        >
+          <p id="nav-group-tools" class="app-nav-group-label">
+            {{ t("shell.navigationGroups.tools") }}
+          </p>
+          <div class="app-nav-links">
+            <RouterLink
+              v-for="link in toolLinks"
               :key="link.to"
               :to="link.to"
               exact-active-class="active"
@@ -302,7 +457,7 @@ onMounted(() => {
           :class="{ active: settingsOpen }"
           :aria-label="settingsLink.label"
           :aria-pressed="settingsOpen"
-          @click="settingsOpen = true"
+          @click="openSettings()"
         >
           <NavIcon :name="settingsLink.icon" />
           <span>{{ settingsLink.label }}</span>
@@ -376,9 +531,7 @@ onMounted(() => {
               :value="session.user.active_workspace_id ?? ''"
               :aria-label="t('shell.activeWorkspace')"
               @change="
-                session.selectWorkspace(
-                  ($event.target as HTMLSelectElement).value,
-                )
+                selectWorkspace(($event.target as HTMLSelectElement).value)
               "
             >
               <option
@@ -420,7 +573,7 @@ onMounted(() => {
         </div>
       </header>
       <RouterView
-        :key="`${route.fullPath}:${session.user?.active_workspace_id ?? ''}`"
+        :key="`${route.fullPath}:${session.user?.active_workspace_id ?? ''}:${sectionContentRevision}`"
       />
     </main>
     <span
@@ -433,7 +586,12 @@ onMounted(() => {
       }"
       >{{ navigationTooltip.label }}</span
     >
-    <SettingsView v-if="settingsOpen" @close="settingsOpen = false" />
+    <SettingsView
+      v-if="settingsOpen"
+      :initial-area="settingsInitialArea"
+      :initial-tab="settingsInitialTab"
+      @close="closeSettings"
+    />
   </div>
 </template>
 
@@ -461,5 +619,71 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.app-nav-section-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.app-nav-section-label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-nav-section-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  opacity: 0.78;
+}
+
+.app-nav-section-link.active .app-nav-section-dot {
+  opacity: 1;
+}
+
+.app-nav-sections-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 0 8px;
+}
+
+.app-nav-sections-header .app-nav-group-label {
+  margin: 0;
+}
+
+.app-nav-manage-sections {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fz-muted);
+}
+
+.app-nav-manage-sections :deep(svg) {
+  width: 13px;
+  height: 13px;
+}
+
+.app-nav-manage-sections:hover {
+  border-color: var(--fz-line);
+  background: var(--fz-surface);
+  color: var(--fz-ink);
 }
 </style>

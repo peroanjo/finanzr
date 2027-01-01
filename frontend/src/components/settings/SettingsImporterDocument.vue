@@ -117,8 +117,8 @@ const { t } = useI18n();
 <style scoped>
 .importer-document {
   padding: 28px var(--gutter) 42px;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .document-header,
@@ -134,7 +134,12 @@ h3,
 h4 {
   margin: 0;
 }
-.document-header p,
+.document-header p {
+  margin-bottom: 4px;
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 650;
+}
 .document-section header > span,
 code,
 small,
@@ -145,8 +150,8 @@ b {
 }
 .document-header h3 {
   display: inline;
-  font-size: 23px;
-  line-height: 1.35;
+  font-size: 21px;
+  line-height: 1.25;
   letter-spacing: -0.03em;
   font-weight: 680;
 }
@@ -176,7 +181,8 @@ b {
   border-bottom: 1px solid var(--fz-line);
 }
 h4 {
-  font-size: 16px;
+  font-size: 15.5px;
+  font-weight: 660;
   letter-spacing: -0.02em;
 }
 .format-grid > div {
@@ -239,10 +245,10 @@ li::marker {
 }
 @media (max-width: 720px) {
   .importer-document {
-    padding-block: 20px;
+    padding-block: 20px 32px;
   }
   .document-header h3 {
-    font-size: 21px;
+    font-size: 19px;
   }
   .document-header > div > span {
     display: block;

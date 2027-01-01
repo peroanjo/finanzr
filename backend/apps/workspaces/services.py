@@ -9,9 +9,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.common.models import SummaryPreference
+from apps.common.summary_preferences import normalize_summary_sources
 from apps.users.models import User
 
 from .models import Workspace, WorkspaceInvitation, WorkspaceMembership
+from .section_services import classic_section_ids_by_source, unplaced_legacy_sources
 
 
 class InvitationPermissionDenied(Exception):
@@ -31,7 +33,7 @@ class InvalidInvitation(Exception):
 
 
 @transaction.atomic
-def provision_personal_workspace(user: User) -> WorkspaceMembership:
+def provision_personal_workspace(user: User, *, base_currency: str = "EUR") -> WorkspaceMembership:
     """Create the private workspace that belongs to a newly provisioned user."""
     slug = f"personal-{user.id.hex}"
     existing = (
@@ -48,6 +50,7 @@ def provision_personal_workspace(user: User) -> WorkspaceMembership:
     workspace = Workspace.objects.create(
         name=user.display_name.strip() or user.email,
         slug=slug,
+        base_currency=base_currency,
         is_personal=True,
     )
     return WorkspaceMembership.objects.create(
@@ -125,9 +128,31 @@ def update_preferences(
         user.save(update_fields=("language",))
     if workspace is None:
         return
+    workspace = Workspace.objects.select_for_update().get(pk=workspace.pk)
     if summary_sources is None:
         SummaryPreference.objects.filter(user=user, workspace=workspace).delete()
     else:
+        sources = normalize_summary_sources(summary_sources)
+        section_ids = classic_section_ids_by_source(workspace)
+        pending_sources = unplaced_legacy_sources(workspace)
+        if sources:
+            requested = set(sources) - {"manual_assets"}
+            uses_section_ids = requested <= section_ids.keys() and requested.isdisjoint(
+                pending_sources
+            )
+        else:
+            uses_section_ids = not pending_sources
         SummaryPreference.objects.update_or_create(
-            user=user, workspace=workspace, defaults={"included_sources": summary_sources}
+            user=user,
+            workspace=workspace,
+            defaults={
+                "included_sources": sources,
+                "included_section_ids": (
+                    [section_id for source in sources for section_id in section_ids.get(source, [])]
+                    if uses_section_ids
+                    else []
+                ),
+                "include_manual_assets": "manual_assets" in sources,
+                "uses_section_ids": uses_section_ids,
+            },
         )

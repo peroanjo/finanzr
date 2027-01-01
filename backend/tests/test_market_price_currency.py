@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import NoReturn
 
 import pytest
-from apps.api import market_queries, market_views
+from apps.api import market_views, report_fx
 from apps.market_data.fx import CurrencyConversionError, FxConversion
 from apps.market_data.models import (
     FxRate,
@@ -16,6 +16,8 @@ from apps.market_data.models import (
 from apps.users.models import User
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from rest_framework.test import APIClient
+
+from tests.section_helpers import section_for, section_url
 
 
 def workspace_client(slug: str, base_currency: str) -> tuple[Workspace, APIClient]:
@@ -60,6 +62,8 @@ def shared_instrument(
 def test_native_market_price_is_converted_per_workspace() -> None:
     eur_workspace, eur_client = workspace_client("eur-space", "EUR")
     usd_workspace, usd_client = workspace_client("usd-space", "USD")
+    eur_stocks = section_for(eur_workspace, "stocks_etfs")
+    usd_stocks = section_for(usd_workspace, "stocks_etfs")
     instrument = shared_instrument(eur_workspace, usd_workspace)
     quote_date = date(2026, 1, 15)
     price = MarketPrice.objects.create(
@@ -78,8 +82,8 @@ def test_native_market_price_is_converted_per_workspace() -> None:
         source="yahoo",
     )
 
-    eur_row = eur_client.get("/api/stock-prices").json()[0]
-    usd_row = usd_client.get("/api/stock-prices").json()[0]
+    eur_row = eur_client.get(section_url(eur_stocks, "prices")).json()[0]
+    usd_row = usd_client.get(section_url(usd_stocks, "prices")).json()[0]
 
     assert set(eur_row) == {
         "id",
@@ -117,6 +121,8 @@ def test_manual_native_price_is_private_to_its_workspace(
 ) -> None:
     eur_workspace, eur_client = workspace_client("manual-eur", "EUR")
     usd_workspace, usd_client = workspace_client("manual-usd", "USD")
+    eur_funds = section_for(eur_workspace, "funds")
+    usd_funds = section_for(usd_workspace, "funds")
     instrument = shared_instrument(eur_workspace, usd_workspace, kind=Instrument.Kind.FUND)
     MarketPrice.objects.create(
         instrument=instrument,
@@ -127,7 +133,7 @@ def test_manual_native_price_is_private_to_its_workspace(
         source="yahoo",
     )
     monkeypatch.setattr(
-        market_queries,
+        report_fx,
         "rate_to_base",
         lambda _quote, base, requested_date, **_kwargs: FxConversion(
             Decimal("0.9") if base == "EUR" else Decimal("1"),
@@ -136,9 +142,9 @@ def test_manual_native_price_is_private_to_its_workspace(
         ),
     )
 
-    response = eur_client.put(
-        f"/api/fund-prices/{instrument.id}",
-        {"close": "110", "currency": "USD"},
+    response = eur_client.post(
+        section_url(eur_funds, "prices"),
+        {"instrument_id": str(instrument.id), "close": "110", "currency": "USD"},
         format="json",
     )
 
@@ -147,26 +153,28 @@ def test_manual_native_price_is_private_to_its_workspace(
     override = WorkspaceMarketPriceOverride.objects.get()
     assert override.workspace == eur_workspace
     assert override.close == Decimal("110")
-    assert eur_client.get("/api/fund-prices").json()[0]["base_close"] == 99.0
-    assert usd_client.get("/api/fund-prices").json()[0]["base_close"] == 100.0
+    assert eur_client.get(section_url(eur_funds, "prices")).json()[0]["base_close"] == 99.0
+    assert usd_client.get(section_url(usd_funds, "prices")).json()[0]["base_close"] == 100.0
 
 
 @pytest.mark.django_db
 def test_manual_price_uses_uuid_strict_english_contract_and_kind_role_isolation() -> None:
     workspace, client = workspace_client("strict-price", "EUR")
+    funds_section = section_for(workspace, "funds")
+    stocks_section = section_for(workspace, "stocks_etfs")
     instrument = shared_instrument(workspace, kind=Instrument.Kind.FUND)
 
-    legacy = client.put(
-        f"/api/fund-prices/{instrument.id}",
-        {"precio": "110", "moneda": "EUR"},
+    legacy = client.post(
+        section_url(funds_section, "prices"),
+        {"instrument_id": str(instrument.id), "precio": "110", "moneda": "EUR"},
         format="json",
     )
     assert legacy.status_code == 400
     assert not WorkspaceMarketPriceOverride.objects.exists()
 
-    wrong_kind = client.put(
-        f"/api/stock-prices/{instrument.id}",
-        {"close": "110", "currency": "EUR"},
+    wrong_kind = client.post(
+        section_url(stocks_section, "prices"),
+        {"instrument_id": str(instrument.id), "close": "110", "currency": "EUR"},
         format="json",
     )
     assert wrong_kind.status_code == 404
@@ -180,8 +188,10 @@ def test_manual_price_uses_uuid_strict_english_contract_and_kind_role_isolation(
     session = viewer_client.session
     session["active_workspace_id"] = str(workspace.id)
     session.save()
-    forbidden = viewer_client.put(
-        f"/api/fund-prices/{instrument.id}", {"close": "110"}, format="json"
+    forbidden = viewer_client.post(
+        section_url(funds_section, "prices"),
+        {"instrument_id": str(instrument.id), "close": "110"},
+        format="json",
     )
     assert forbidden.status_code == 403
 
@@ -189,6 +199,7 @@ def test_manual_price_uses_uuid_strict_english_contract_and_kind_role_isolation(
 @pytest.mark.django_db
 def test_price_override_only_wins_when_at_least_as_recent_as_provider() -> None:
     workspace, client = workspace_client("override-date", "EUR")
+    funds_section = section_for(workspace, "funds")
     instrument = shared_instrument(workspace, kind=Instrument.Kind.FUND)
     provider = MarketPrice.objects.create(
         instrument=instrument,
@@ -206,7 +217,7 @@ def test_price_override_only_wins_when_at_least_as_recent_as_provider() -> None:
         currency="EUR",
         source="manual",
     )
-    row = client.get("/api/fund-prices").json()[0]
+    row = client.get(section_url(funds_section, "prices")).json()[0]
     assert row["id"] == str(provider.id)
     assert row["close"] == 100.0
 
@@ -214,7 +225,7 @@ def test_price_override_only_wins_when_at_least_as_recent_as_provider() -> None:
     newer_override.quoted_at = datetime(2026, 1, 3, 12, tzinfo=UTC)
     newer_override.close = Decimal("110")
     newer_override.save(update_fields=("quoted_at", "close"))
-    row = client.get("/api/fund-prices").json()[0]
+    row = client.get(section_url(funds_section, "prices")).json()[0]
     assert row["id"] == str(newer_override.id)
     assert row["close"] == 110.0
 
@@ -225,6 +236,8 @@ def test_yahoo_refresh_persists_only_the_native_quote(
 ) -> None:
     eur_workspace, eur_client = workspace_client("refresh-eur", "EUR")
     usd_workspace, usd_client = workspace_client("refresh-usd", "USD")
+    eur_stocks = section_for(eur_workspace, "stocks_etfs")
+    usd_stocks = section_for(usd_workspace, "stocks_etfs")
     instrument = shared_instrument(eur_workspace, usd_workspace)
     FxRate.objects.create(
         quote_currency="USD",
@@ -236,7 +249,7 @@ def test_yahoo_refresh_persists_only_the_native_quote(
     monkeypatch.setattr(market_views, "yahoo_ticker", lambda _instrument: "TEST")
     monkeypatch.setattr(market_views, "quote_price", lambda _ticker: (100.0, "USD"))
 
-    response = eur_client.post("/api/stock-prices/fetch", format="json")
+    response = eur_client.post(section_url(eur_stocks, "prices/fetch"), format="json")
 
     assert response.status_code == 200
     result = response.json()["results"][0]
@@ -249,13 +262,14 @@ def test_yahoo_refresh_persists_only_the_native_quote(
     stored = MarketPrice.objects.get(instrument=instrument, source="yahoo")
     assert stored.close == Decimal("100")
     assert stored.currency == "USD"
-    assert usd_client.get("/api/stock-prices").json()[0]["base_close"] == 100.0
+    assert usd_client.get(section_url(usd_stocks, "prices")).json()[0]["base_close"] == 100.0
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("price", [None, "-1"])
 def test_manual_price_rejects_missing_or_negative_values(price: str | None) -> None:
     workspace, client = workspace_client("invalid-price", "EUR")
+    funds_section = section_for(workspace, "funds")
     instrument = Instrument.objects.create(
         kind=Instrument.Kind.FUND,
         name="Fund",
@@ -269,9 +283,9 @@ def test_manual_price_rejects_missing_or_negative_values(price: str | None) -> N
     )
     WorkspaceInstrument.objects.create(workspace=workspace, instrument=instrument)
 
-    response = client.put(
-        f"/api/fund-prices/{instrument.id}",
-        {"close": price, "currency": "EUR"},
+    response = client.post(
+        section_url(funds_section, "prices"),
+        {"instrument_id": str(instrument.id), "close": price, "currency": "EUR"},
         format="json",
     )
 
@@ -283,6 +297,7 @@ def test_provider_failure_never_falls_back_to_an_identity_rate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace, client = workspace_client("provider-failure", "EUR")
+    funds_section = section_for(workspace, "funds")
     instrument = shared_instrument(workspace, kind=Instrument.Kind.FUND)
     monkeypatch.setattr(market_views, "yahoo_ticker", lambda _instrument: "TEST")
     monkeypatch.setattr(market_views, "quote_price", lambda _ticker: (100.0, "USD"))
@@ -292,7 +307,7 @@ def test_provider_failure_never_falls_back_to_an_identity_rate(
 
     monkeypatch.setattr(market_views, "rate_to_base", unavailable)
 
-    response = client.post("/api/fund-prices/fetch")
+    response = client.post(section_url(funds_section, "prices/fetch"))
 
     assert response.status_code == 200
     assert response.json()["results"] == [
@@ -311,28 +326,34 @@ def test_provider_failure_never_falls_back_to_an_identity_rate(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "endpoint",
+    "target",
     [
-        "/api/fund-prices",
-        "/api/stock-prices",
-        "/api/crypto-prices",
-        "/api/fund-analysis",
-        "/api/stock-analysis",
-        "/api/crypto-analysis",
-        "/api/portfolio-analysis",
+        "funds:prices",
+        "stocks_etfs:prices",
+        "crypto:prices",
+        "funds:analysis",
+        "stocks_etfs:analysis",
+        "crypto:analysis",
+        "portfolio-analysis",
     ],
 )
 def test_market_conversion_failure_reaches_the_http_boundary(
     api_context: tuple[APIClient, User],
     monkeypatch: pytest.MonkeyPatch,
-    endpoint: str,
+    target: str,
 ) -> None:
-    client, _ = api_context
+    client, user = api_context
+    workspace = user.memberships.get().workspace
+    if target == "portfolio-analysis":
+        endpoint = "/api/portfolio-analysis"
+    else:
+        template_key, suffix = target.split(":", 1)
+        endpoint = section_url(section_for(workspace, template_key), suffix)
 
     def unavailable(*_args: object, **_kwargs: object) -> FxConversion:
         raise CurrencyConversionError("Synthetic conversion unavailable")
 
-    monkeypatch.setattr(market_queries, "rate_to_base", unavailable)
+    monkeypatch.setattr(report_fx, "rate_to_base", unavailable)
 
     response = client.get(endpoint)
 

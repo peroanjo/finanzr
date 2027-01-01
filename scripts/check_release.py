@@ -97,6 +97,7 @@ def main() -> int:
         ROOT / "frontend/Dockerfile",
         ROOT / "compose.yaml",
         ROOT / "compose.production.yaml",
+        ROOT / "compose.release.yaml",
     ]
     for path in image_files:
         build_stages: set[str] = set()
@@ -111,7 +112,7 @@ def main() -> int:
                     build_stages.add(parts[-1])
             elif stripped.startswith("image: "):
                 image = stripped.removeprefix("image: ")
-                if image.startswith("finanzr-"):
+                if image.startswith(("finanzr-", "ghcr.io/peroanjo/finanzr-")):
                     continue
             else:
                 continue

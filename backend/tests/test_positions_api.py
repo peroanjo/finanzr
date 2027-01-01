@@ -15,40 +15,52 @@ from apps.users.models import User
 from apps.workspaces.models import Workspace
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 
 @pytest.mark.django_db(transaction=True)
 def test_analysis_endpoints_expose_only_the_native_position_contract(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
-    common = {
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    funds = section_for(workspace, "funds")
+    stocks = section_for(workspace, "stocks_etfs")
+    crypto = section_for(workspace, "crypto")
+    expected_keys = {
         "instrument_id",
-        "kind",
+        "instrument_kind",
+        "identifier",
+        "ticker",
+        "quote_currency",
         "name",
+        "asset_class",
+        "subtype",
         "quantity",
         "cost",
+        "average_price",
         "current_price",
         "current_value",
         "unrealized_pnl",
+        "return_percent",
         "realized_pnl",
         "currency",
         "base_currency",
     }
-    expected = {
-        "/api/fund-analysis": common
-        | {"asset_class", "subtype", "average_price", "return_percent"},
-        "/api/stock-analysis": common,
-        "/api/crypto-analysis": common,
-    }
-    for endpoint, keys in expected.items():
+    for section, kind in ((funds, "fund"), (stocks, "stock"), (crypto, "crypto")):
+        endpoint = section_url(section, "analysis")
         response = client.get(endpoint)
         assert response.status_code == 200, (endpoint, response.content)
         payload = response.json()
-        rows = payload["positions"] if endpoint == "/api/fund-analysis" else payload
+        rows = payload["positions"]
+        assert rows
         for row in rows:
-            assert set(row) == keys
+            expected_for_kind = (
+                expected_keys | {"quantity_exact"} if kind == "crypto" else expected_keys
+            )
+            assert set(row) == expected_for_kind
             UUID(row["instrument_id"])
-            assert row["kind"] in {"fund", "stock", "crypto"}
+            assert row["instrument_kind"] == kind
             assert not {
                 "isin",
                 "symbol",
@@ -69,9 +81,12 @@ def test_fund_analysis_exposes_authoritative_realized_pnl_by_account_scope(
 ) -> None:
     client, user = traded_context
     workspace = user.memberships.get().workspace
+    funds_section = section_for(workspace, "funds")
     account_one = Account.objects.get(kind=Account.Kind.FUNDS)
     account_two = Account.objects.create(
         workspace=workspace,
+        section=funds_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         name="Synthetic second fund account",
         kind=Account.Kind.FUNDS,
         currency="EUR",
@@ -121,7 +136,8 @@ def test_fund_analysis_exposes_authoritative_realized_pnl_by_account_scope(
     add_order(account_two, Transaction.OperationType.TRANSFER_IN, "5", "50", "50")
     add_order(account_two, Transaction.OperationType.TRANSFER_OUT, "5", "65", "65")
 
-    baseline_all_accounts = client.get("/api/fund-analysis?account_id=all")
+    analysis_url = section_url(funds_section, "analysis")
+    baseline_all_accounts = client.get(f"{analysis_url}?account_id=all")
     assert baseline_all_accounts.status_code == 200
 
     foreign_workspace = Workspace.objects.create(
@@ -129,8 +145,11 @@ def test_fund_analysis_exposes_authoritative_realized_pnl_by_account_scope(
         slug="synthetic-foreign-fund",
         base_currency="EUR",
     )
+    foreign_section = section_for(foreign_workspace, "funds")
     foreign_account = Account.objects.create(
         workspace=foreign_workspace,
+        section=foreign_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         name="Synthetic foreign fund account",
         kind=Account.Kind.FUNDS,
         currency="EUR",
@@ -138,9 +157,9 @@ def test_fund_analysis_exposes_authoritative_realized_pnl_by_account_scope(
     add_order(foreign_account, Transaction.OperationType.BUY, "100", "100", "100")
     add_order(foreign_account, Transaction.OperationType.SELL, "100", "1000", "1000")
 
-    all_accounts = client.get("/api/fund-analysis?account_id=all")
-    first_account = client.get(f"/api/fund-analysis?account_id={account_one.id}")
-    second_account = client.get(f"/api/fund-analysis?account_id={account_two.id}")
+    all_accounts = client.get(f"{analysis_url}?account_id=all")
+    first_account = client.get(f"{analysis_url}?account_id={account_one.id}")
+    second_account = client.get(f"{analysis_url}?account_id={account_two.id}")
 
     assert all_accounts.status_code == 200
     assert first_account.status_code == 200

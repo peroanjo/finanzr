@@ -32,7 +32,7 @@ export interface InvestmentPerformanceModel<Range extends string> {
 }
 
 defineProps<{
-  variant: "funds" | "stocks" | "crypto";
+  variant: "funds" | "stocks" | "crypto" | "tradedSection";
   model: InvestmentPerformanceModel<Range>;
   hasHistory: boolean;
 }>();
@@ -52,6 +52,7 @@ const retryKeys = {
   funds: "funds.actions.retry",
   stocks: "stocks.retry",
   crypto: "crypto.actions.retry",
+  tradedSection: "tradedSection.action.retry",
 };
 
 function signClass(value: number) {

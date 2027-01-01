@@ -9,7 +9,6 @@ from apps.market_data.fx import CurrencyConversionError
 from apps.market_data.models import (
     FxRate,
     Instrument,
-    InstrumentIdentifier,
 )
 from apps.transactions import currency as transaction_currency
 from apps.transactions.models import Transaction
@@ -18,12 +17,16 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from django.db import IntegrityError
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 
 @pytest.mark.django_db(transaction=True)
 def test_transaction_detail_is_scoped_by_uuid_and_workspace_kind(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
     source = Transaction.objects.filter(account__kind=Account.Kind.STOCKS).first()
     assert source is not None
     first_account = source.account
@@ -31,6 +34,8 @@ def test_transaction_detail_is_scoped_by_uuid_and_workspace_kind(
         workspace=first_account.workspace,
         name="Second stock account",
         kind=Account.Kind.STOCKS,
+        section=stocks_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         currency="EUR",
     )
     duplicate = Transaction.objects.create(
@@ -49,10 +54,10 @@ def test_transaction_detail_is_scoped_by_uuid_and_workspace_kind(
     )
     source.external_id = duplicate.external_id
     source.save(update_fields=("external_id",))
-    isin = source.instrument.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
+    instrument_id = str(source.instrument.pk)
     update_payload = {
         "account_id": str(first_account.id),
-        "isin": isin,
+        "instrument_id": instrument_id,
         "trade_date": "2026-02-02",
         "operation_type": "buy",
         "quantity": "1",
@@ -62,17 +67,19 @@ def test_transaction_detail_is_scoped_by_uuid_and_workspace_kind(
         "currency": "EUR",
     }
 
-    updated = client.put(f"/api/stock-orders/{source.id}", update_payload, format="json")
+    updated = client.patch(
+        section_url(stocks_section, f"transactions/{source.id}"), update_payload, format="json"
+    )
     assert updated.status_code == 200
     source.refresh_from_db()
     duplicate.refresh_from_db()
     assert source.trade_date.isoformat() == "2026-02-02"
     assert duplicate.trade_date.isoformat() == "2026-01-01"
 
-    deleted = client.delete(f"/api/stock-orders/{duplicate.id}")
+    deleted = client.delete(section_url(stocks_section, f"transactions/{duplicate.id}"))
     assert deleted.status_code == 200
     assert Transaction.objects.filter(pk=source.pk).exists()
-    deleted_source = client.delete(f"/api/stock-orders/{source.id}")
+    deleted_source = client.delete(section_url(stocks_section, f"transactions/{source.id}"))
     assert deleted_source.status_code == 200
     assert not Transaction.objects.filter(pk=source.pk).exists()
 
@@ -81,7 +88,9 @@ def test_transaction_detail_is_scoped_by_uuid_and_workspace_kind(
 def test_transaction_move_rejects_duplicate_external_id_without_mutation(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
     source = Transaction.objects.filter(account__kind=Account.Kind.STOCKS).first()
     assert source is not None
     source_account = source.account
@@ -89,6 +98,8 @@ def test_transaction_move_rejects_duplicate_external_id_without_mutation(
         workspace=source_account.workspace,
         name="Duplicate target account",
         kind=Account.Kind.STOCKS,
+        section=stocks_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         currency="EUR",
     )
     source.external_id = "shared-provider-move"
@@ -128,12 +139,12 @@ def test_transaction_move_rejects_duplicate_external_id_without_mutation(
         fee=source.fee,
         currency="EUR",
     )
-    isin = source.instrument.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
-    failed = client.put(
-        f"/api/stock-orders/{source.id}",
+    instrument_id = str(source.instrument.pk)
+    failed = client.patch(
+        section_url(stocks_section, f"transactions/{source.id}"),
         {
             "account_id": str(target_account.id),
-            "isin": isin,
+            "instrument_id": instrument_id,
             "trade_date": "2026-02-02",
             "operation_type": "buy",
             "quantity": "1",
@@ -162,13 +173,15 @@ def test_transaction_move_rejects_duplicate_external_id_without_mutation(
 def test_manual_fund_canonical_operations_drive_positions_and_source_history(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    funds_section = section_for(workspace, "funds")
     account = Account.objects.get(kind=Account.Kind.FUNDS)
     instrument = Instrument.objects.get(kind=Instrument.Kind.FUND)
-    isin = instrument.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
+    instrument_id = str(instrument.pk)
     payload = {
         "account_id": str(account.id),
-        "isin": isin,
+        "instrument_id": instrument_id,
         "trade_date": "2026-02-01",
         "settlement_date": "2026-02-02",
         "operation_type": "buy",
@@ -179,20 +192,20 @@ def test_manual_fund_canonical_operations_drive_positions_and_source_history(
         "currency": "EUR",
     }
 
-    created = client.post("/api/orders", payload, format="json")
+    created = client.post(section_url(funds_section, "transactions"), payload, format="json")
 
     assert created.status_code == 201, created.content
     created_row = created.json()
     assert created_row["operation_type"] == "buy"
     assert created_row["provider_operation_type"] == "SUSCRIPCION"
     transaction_id = created_row["id"]
-    position_after_buy = client.get(f"/api/fund-analysis?account_id={account.id}")
+    position_after_buy = client.get(section_url(funds_section, f"analysis?account_id={account.id}"))
     assert position_after_buy.status_code == 200
     assert position_after_buy.json()["positions"][0]["quantity"] == pytest.approx(12)
     assert position_after_buy.json()["realized_pnl"] == pytest.approx(0)
 
-    edited = client.put(
-        f"/api/orders/{transaction_id}",
+    edited = client.patch(
+        section_url(funds_section, f"transactions/{transaction_id}"),
         {**payload, "operation_type": "sell", "quantity": "2", "net_amount": "20"},
         format="json",
     )
@@ -201,7 +214,9 @@ def test_manual_fund_canonical_operations_drive_positions_and_source_history(
     edited_row = edited.json()
     assert edited_row["operation_type"] == "sell"
     assert edited_row["provider_operation_type"] == "REEMBOLSO"
-    position_after_sell = client.get(f"/api/fund-analysis?account_id={account.id}")
+    position_after_sell = client.get(
+        section_url(funds_section, f"analysis?account_id={account.id}")
+    )
     assert position_after_sell.status_code == 200
     assert position_after_sell.json()["positions"][0]["quantity"] == pytest.approx(8)
     assert position_after_sell.json()["realized_pnl"] == pytest.approx(0)
@@ -217,7 +232,9 @@ def test_manual_fund_canonical_operations_drive_positions_and_source_history(
 
     assert (
         client.patch(
-            "/api/auth/preferences", {"summary_sources": ["funds"]}, format="json"
+            "/api/auth/preferences",
+            {"overview_section_ids": [str(funds_section.pk)]},
+            format="json",
         ).status_code
         == 200
     )
@@ -230,7 +247,9 @@ def test_manual_fund_canonical_operations_drive_positions_and_source_history(
 def test_imported_transaction_edit_preserves_provider_provenance_and_batch_policy(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
     source = Transaction.objects.filter(account__kind=Account.Kind.STOCKS).first()
     assert source is not None
     source_account = source.account
@@ -254,10 +273,10 @@ def test_imported_transaction_edit_preserves_provider_provenance_and_batch_polic
     source.save(
         update_fields=("external_id", "provider_operation_type", "raw_metadata", "import_batch")
     )
-    isin = source.instrument.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
+    instrument_id = str(source.instrument.pk)
     edit_payload = {
         "account_id": str(source_account.id),
-        "isin": isin,
+        "instrument_id": instrument_id,
         "trade_date": "2026-03-02",
         "operation_type": "buy",
         "quantity": "3",
@@ -267,7 +286,9 @@ def test_imported_transaction_edit_preserves_provider_provenance_and_batch_polic
         "currency": "EUR",
     }
 
-    edited = client.put(f"/api/stock-orders/{source.id}", edit_payload, format="json")
+    edited = client.patch(
+        section_url(stocks_section, f"transactions/{source.id}"), edit_payload, format="json"
+    )
 
     assert edited.status_code == 200, edited.content
     source.refresh_from_db()
@@ -278,18 +299,22 @@ def test_imported_transaction_edit_preserves_provider_provenance_and_batch_polic
         "provider_field": "must survive edits",
     }
     assert source.import_batch_id == source_batch.id
-    stock_analysis = client.get(f"/api/stock-analysis?account_id={source_account.id}")
+    stock_analysis = client.get(
+        section_url(stocks_section, f"analysis?account_id={source_account.id}")
+    )
     assert stock_analysis.status_code == 200
-    assert stock_analysis.json()[0]["quantity"] == pytest.approx(3)
+    assert stock_analysis.json()["positions"][0]["quantity"] == pytest.approx(3)
 
     target_account = Account.objects.create(
         workspace=source_account.workspace,
         name="Provenance target",
         kind=Account.Kind.STOCKS,
+        section=stocks_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         currency="EUR",
     )
-    moved = client.put(
-        f"/api/stock-orders/{source.id}",
+    moved = client.patch(
+        section_url(stocks_section, f"transactions/{source.id}"),
         {**edit_payload, "account_id": str(target_account.id), "operation_type": "buy"},
         format="json",
     )
@@ -311,7 +336,9 @@ def test_imported_transaction_edit_preserves_provider_provenance_and_batch_polic
 def test_transaction_move_handles_raced_external_id_conflict_atomically(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
     source = Transaction.objects.filter(account__kind=Account.Kind.STOCKS).first()
     assert source is not None
     source_account = source.account
@@ -321,6 +348,8 @@ def test_transaction_move_handles_raced_external_id_conflict_atomically(
         workspace=source_account.workspace,
         name="Raced target account",
         kind=Account.Kind.STOCKS,
+        section=stocks_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         currency="EUR",
     )
     source.external_id = "raced-provider-move"
@@ -345,12 +374,12 @@ def test_transaction_move_handles_raced_external_id_conflict_atomically(
         )
 
     monkeypatch.setattr(Transaction, "save", raise_external_id_conflict)
-    isin = source.instrument.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
-    failed = client.put(
-        f"/api/stock-orders/{source.id}",
+    instrument_id = str(source.instrument.pk)
+    failed = client.patch(
+        section_url(stocks_section, f"transactions/{source.id}"),
         {
             "account_id": str(target_account.id),
-            "isin": isin,
+            "instrument_id": instrument_id,
             "trade_date": "2026-02-03",
             "operation_type": "buy",
             "quantity": "2",
@@ -377,7 +406,9 @@ def test_transaction_move_handles_raced_external_id_conflict_atomically(
 def test_transaction_move_reraises_unrelated_integrity_error_without_mutation(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
     source = Transaction.objects.filter(account__kind=Account.Kind.STOCKS).first()
     assert source is not None
     source_account = source.account
@@ -387,6 +418,8 @@ def test_transaction_move_reraises_unrelated_integrity_error_without_mutation(
         workspace=source_account.workspace,
         name="Unrelated error target account",
         kind=Account.Kind.STOCKS,
+        section=stocks_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         currency="EUR",
     )
     source.external_id = "unrelated-provider-move"
@@ -407,13 +440,13 @@ def test_transaction_move_reraises_unrelated_integrity_error_without_mutation(
         raise IntegrityError("CHECK constraint failed: transaction_quantity_positive")
 
     monkeypatch.setattr(Transaction, "save", raise_unrelated_error)
-    isin = source.instrument.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
+    instrument_id = str(source.instrument.pk)
     with pytest.raises(IntegrityError, match="transaction_quantity_positive"):
-        client.put(
-            f"/api/stock-orders/{source.id}",
+        client.patch(
+            section_url(stocks_section, f"transactions/{source.id}"),
             {
                 "account_id": str(target_account.id),
-                "isin": isin,
+                "instrument_id": instrument_id,
                 "trade_date": "2026-02-04",
                 "operation_type": "buy",
                 "quantity": "3",
@@ -443,6 +476,8 @@ def test_transaction_uuid_detail_enforces_workspace_kind_and_roles(
     source = Transaction.objects.filter(account__kind=Account.Kind.STOCKS).first()
     assert source is not None
     workspace = user.memberships.get().workspace
+    crypto_section = section_for(workspace, "crypto")
+    stocks_section = section_for(workspace, "stocks_etfs")
     foreign_workspace = Workspace.objects.create(name="Foreign transaction workspace")
     foreign_account = Account.objects.create(
         workspace=foreign_workspace,
@@ -463,13 +498,15 @@ def test_transaction_uuid_detail_enforces_workspace_kind_and_roles(
         currency="EUR",
     )
 
-    unsupported_method = client.get(f"/api/stock-orders/{source.id}")
+    unsupported_method = client.get(section_url(stocks_section, f"transactions/{source.id}"))
     assert unsupported_method.status_code == 405
-    foreign_delete = client.delete(f"/api/stock-orders/{foreign_transaction.id}")
+    foreign_delete = client.delete(
+        section_url(stocks_section, f"transactions/{foreign_transaction.id}")
+    )
     assert foreign_delete.status_code == 404
-    cross_kind_delete = client.delete(f"/api/crypto-orders/{source.id}")
+    cross_kind_delete = client.delete(section_url(crypto_section, f"transactions/{source.id}"))
     assert cross_kind_delete.status_code == 404
-    invalid_uuid_delete = client.delete("/api/stock-orders/not-a-uuid")
+    invalid_uuid_delete = client.delete(section_url(stocks_section, "transactions/not-a-uuid"))
     assert invalid_uuid_delete.status_code == 404
 
     viewer = User.objects.create_user(email="transaction-viewer@example.com")
@@ -480,44 +517,37 @@ def test_transaction_uuid_detail_enforces_workspace_kind_and_roles(
     )
     viewer_client = APIClient()
     viewer_client.force_authenticate(viewer)
-    viewer_delete = viewer_client.delete(f"/api/stock-orders/{source.id}")
+    viewer_delete = viewer_client.delete(section_url(stocks_section, f"transactions/{source.id}"))
     assert viewer_delete.status_code == 403
 
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    ("endpoint", "account_kind", "asset_key", "asset_value", "price_key", "operation"),
-    (
-        ("/api/orders", Account.Kind.FUNDS, "isin", "SYNTH-FUND-001", "unit_price", "buy"),
-        (
-            "/api/stock-orders",
-            Account.Kind.STOCKS,
-            "isin",
-            "SYNTH-STOCK-001",
-            "unit_price",
-            "buy",
-        ),
-        ("/api/crypto-orders", Account.Kind.CRYPTO, "symbol", "BTC", "unit_price", "buy"),
-    ),
+    ("account_kind", "template", "instrument_kind"),
+    [
+        (Account.Kind.FUNDS, "funds", Instrument.Kind.FUND),
+        (Account.Kind.STOCKS, "stocks_etfs", Instrument.Kind.STOCK),
+        (Account.Kind.CRYPTO, "crypto", Instrument.Kind.CRYPTO),
+    ],
 )
 def test_manual_traded_transactions_validate_native_typed_contract(
     traded_context: tuple[APIClient, User],
-    endpoint: str,
     account_kind: str,
-    asset_key: str,
-    asset_value: str,
-    price_key: str,
-    operation: str,
+    template: str,
+    instrument_kind: str,
 ) -> None:
     client, _ = traded_context
     account = Account.objects.get(kind=account_kind)
+    instrument = Instrument.objects.get(kind=instrument_kind)
+    section = section_for(account.workspace, template)
+    endpoint = section_url(section, "transactions")
     payload: dict[str, object] = {
         "account_id": str(account.id),
-        asset_key: asset_value,
+        "instrument_id": str(instrument.pk),
         "trade_date": "2026-07-25",
-        "operation_type": operation,
+        "operation_type": "buy",
         "quantity": "2.5",
-        price_key: "40",
+        "unit_price": "40",
         "net_amount": "100",
         "fee": "0.5",
         "currency": "EUR",
@@ -527,7 +557,7 @@ def test_manual_traded_transactions_validate_native_typed_contract(
         "market": "Synthetic market",
     }
     if account_kind == Account.Kind.FUNDS:
-        payload["settlement_date"] = ""
+        payload["settlement_date"] = None
     if account_kind == Account.Kind.STOCKS:
         payload["is_saveback"] = True
 
@@ -606,16 +636,18 @@ def test_manual_traded_transactions_validate_native_typed_contract(
 def test_fund_and_crypto_movements_can_be_created_and_edited_manually(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
-    fund_account = client.get("/api/fund-accounts").json()[0]
-    fund = client.get("/api/funds").json()[0]
-    fund_isin = next(item["value"] for item in fund["identifiers"] if item["scheme"] == "isin")
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    crypto_section = section_for(workspace, "crypto")
+    funds_section = section_for(workspace, "funds")
+    fund_account = client.get(section_url(funds_section, "accounts")).json()[0]
+    fund = client.get(section_url(funds_section, "instruments")).json()[0]
 
     created_fund = client.post(
-        "/api/orders",
+        section_url(funds_section, "transactions"),
         {
             "account_id": fund_account["id"],
-            "isin": fund_isin,
+            "instrument_id": fund["id"],
             "trade_date": "2026-07-25",
             "settlement_date": "2026-07-26",
             "operation_type": "buy",
@@ -630,11 +662,11 @@ def test_fund_and_crypto_movements_can_be_created_and_edited_manually(
     fund_id = created_fund.json()["id"]
     assert UUID(fund_id)
     assert Transaction.objects.get(pk=fund_id).external_id is None
-    updated_fund = client.put(
-        f"/api/orders/{fund_id}",
+    updated_fund = client.patch(
+        section_url(funds_section, f"transactions/{fund_id}"),
         {
             "account_id": fund_account["id"],
-            "isin": fund_isin,
+            "instrument_id": fund["id"],
             "trade_date": "2026-07-25",
             "settlement_date": "2026-07-27",
             "operation_type": "sell",
@@ -648,16 +680,13 @@ def test_fund_and_crypto_movements_can_be_created_and_edited_manually(
     assert updated_fund.json()["operation_type"] == "sell"
     assert updated_fund.json()["net_amount"] == 55
 
-    crypto_account = client.get("/api/crypto-accounts").json()[0]
-    crypto = client.get("/api/cryptos").json()[0]
-    crypto_symbol = next(
-        item["value"] for item in crypto["identifiers"] if item["scheme"] == "crypto_symbol"
-    )
+    crypto_account = client.get(section_url(crypto_section, "accounts")).json()[0]
+    crypto = client.get(section_url(crypto_section, "instruments")).json()[0]
     created_crypto = client.post(
-        "/api/crypto-orders",
+        section_url(crypto_section, "transactions"),
         {
             "account_id": crypto_account["id"],
-            "symbol": crypto_symbol,
+            "instrument_id": crypto["id"],
             "trade_date": "2026-07-25",
             "operation_type": "buy",
             "quantity": 0.001,
@@ -679,15 +708,18 @@ def test_manual_transaction_reuses_currency_snapshot_for_create_and_edit(
 ) -> None:
     client, user = traded_context
     workspace = user.memberships.get().workspace
+    funds_section = section_for(workspace, "funds")
     account = Account.objects.create(
         workspace=workspace,
         name="Synthetic USD funds",
         kind=Account.Kind.FUNDS,
+        section=funds_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         provider_label="Synthetic broker",
         currency="USD",
     )
     fund = Instrument.objects.get(kind=Instrument.Kind.FUND)
-    isin = fund.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
+    instrument_id = str(fund.pk)
     FxRate.objects.create(
         quote_currency="USD",
         base_currency="EUR",
@@ -704,10 +736,10 @@ def test_manual_transaction_reuses_currency_snapshot_for_create_and_edit(
     )
 
     created = client.post(
-        "/api/orders",
+        section_url(funds_section, "transactions"),
         {
             "account_id": str(account.id),
-            "isin": isin,
+            "instrument_id": instrument_id,
             "trade_date": "2026-08-01",
             "settlement_date": "2026-08-03",
             "operation_type": "buy",
@@ -731,12 +763,13 @@ def test_manual_transaction_reuses_currency_snapshot_for_create_and_edit(
     assert item.fx_rate_date == date(2026, 8, 3)
     assert item.fx_source == "synthetic-market"
 
-    edited = client.put(
-        f"/api/orders/{item.id}",
+    edited = client.patch(
+        section_url(funds_section, f"transactions/{item.id}"),
         {
             "account_id": str(account.id),
-            "isin": isin,
+            "instrument_id": instrument_id,
             "trade_date": "2026-08-05",
+            "settlement_date": None,
             "operation_type": "sell",
             "quantity": "1.5",
             "unit_price": "12",
@@ -773,15 +806,18 @@ def test_manual_transaction_requires_fx_before_persisting(
 ) -> None:
     client, user = traded_context
     workspace = user.memberships.get().workspace
+    funds_section = section_for(workspace, "funds")
     account = Account.objects.create(
         workspace=workspace,
         name="Synthetic missing-rate funds",
         kind=Account.Kind.FUNDS,
+        section=funds_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         provider_label="Synthetic broker",
         currency="USD",
     )
     fund = Instrument.objects.get(kind=Instrument.Kind.FUND)
-    isin = fund.identifiers.get(scheme=InstrumentIdentifier.Scheme.ISIN).value
+    instrument_id = str(fund.pk)
 
     def unavailable(*_args: object, **_kwargs: object) -> object:
         raise CurrencyConversionError("Synthetic exchange rate unavailable")
@@ -790,7 +826,7 @@ def test_manual_transaction_requires_fx_before_persisting(
     before_count = Transaction.objects.count()
     payload = {
         "account_id": str(account.id),
-        "isin": isin,
+        "instrument_id": instrument_id,
         "trade_date": "2026-08-10",
         "operation_type": "buy",
         "quantity": "2",
@@ -800,7 +836,7 @@ def test_manual_transaction_requires_fx_before_persisting(
         "currency": "USD",
     }
 
-    created = client.post("/api/orders", payload, format="json")
+    created = client.post(section_url(funds_section, "transactions"), payload, format="json")
 
     assert created.status_code == 400
     assert "Synthetic exchange rate unavailable" in created.json()["error"]
@@ -825,8 +861,8 @@ def test_manual_transaction_requires_fx_before_persisting(
         "fx_rate_date",
         "fx_source",
     ).get(pk=existing.pk)
-    rejected_edit = client.put(
-        f"/api/orders/{existing.id}",
+    rejected_edit = client.patch(
+        section_url(funds_section, f"transactions/{existing.id}"),
         {**payload, "account_id": str(existing.account_id)},
         format="json",
     )
@@ -857,16 +893,17 @@ def test_manual_transaction_requires_fx_before_persisting(
 def test_stock_cashback_is_only_available_for_trade_republic(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
-    trade_republic = client.get("/api/stock-accounts").json()[0]
-    stock = client.get("/api/stocks").json()[0]
-    stock_isin = next(item["value"] for item in stock["identifiers"] if item["scheme"] == "isin")
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    stocks_section = section_for(workspace, "stocks_etfs")
+    trade_republic = client.get(section_url(stocks_section, "accounts")).json()[0]
+    stock = client.get(section_url(stocks_section, "instruments")).json()[0]
 
     created = client.post(
-        "/api/stock-orders",
+        section_url(stocks_section, "transactions"),
         {
             "account_id": trade_republic["id"],
-            "isin": stock_isin,
+            "instrument_id": stock["id"],
             "trade_date": "2026-07-25",
             "operation_type": "buy",
             "quantity": 1,
@@ -882,19 +919,19 @@ def test_stock_cashback_is_only_available_for_trade_republic(
     assert created.json()["is_saveback"] is True
 
     other_account = client.post(
-        "/api/stock-accounts",
+        section_url(stocks_section, "accounts"),
         {
             "name": "Broker secundario",
             "platform": "Otro broker",
-            "importer_slug": "none",
+            "importer_slug": "",
         },
         format="json",
     ).json()
     rejected_cashback = client.post(
-        "/api/stock-orders",
+        section_url(stocks_section, "transactions"),
         {
             "account_id": other_account["id"],
-            "isin": stock_isin,
+            "instrument_id": stock["id"],
             "trade_date": "2026-07-25",
             "operation_type": "buy",
             "quantity": 1,
@@ -909,10 +946,14 @@ def test_stock_cashback_is_only_available_for_trade_republic(
     assert rejected_cashback.status_code == 201
     assert rejected_cashback.json()["is_saveback"] is False
 
-    regular = client.get(f"/api/stock-analysis?account_id={trade_republic['id']}").json()
-    cashback_as_benefit = client.get(
-        f"/api/stock-analysis?account_id={trade_republic['id']}&ignore_savebacks=true"
+    regular = client.get(
+        section_url(stocks_section, f"analysis?account_id={trade_republic['id']}")
     ).json()
-    regular_cost = sum(row["cost"] for row in regular)
-    benefit_cost = sum(row["cost"] for row in cashback_as_benefit)
+    cashback_as_benefit = client.get(
+        section_url(
+            stocks_section, f"analysis?account_id={trade_republic['id']}&ignore_savebacks=true"
+        )
+    ).json()
+    regular_cost = sum(row["cost"] for row in regular["positions"])
+    benefit_cost = sum(row["cost"] for row in cashback_as_benefit["positions"])
     assert benefit_cost < regular_cost

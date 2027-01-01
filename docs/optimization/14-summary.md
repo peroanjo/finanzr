@@ -2,6 +2,10 @@
 
 Fase 10 en `perf/overview-query-scope` · [Fase 9](13-transaction-projection.md) · [Plan](04-roadmap.md)
 
+> Nota histórica. Los endpoints de categoría citados eran los de la rama
+> medida. Ahora los contratos financieros usan `/api/sections/<section_id>/...`.
+> Véase [ADR 0007](../adr/0007-custom-workspace-sections.md).
+
 ## Cierre de deuda preexistente
 
 1. **[test_demo_seed.py](../../backend/tests/test_demo_seed.py#L47):** contrastado el contrato de `GET /api/investments/accounts` con su proyección, el serializer de respuesta, `test_shared_workspaces.py` y el tipo `InvestmentAccount` del frontend. Todos coinciden en incluir `workspace_id` y `workspace_name`. La prueba conserva la comparación exacta de claves (7 campos) y valida además el UUID de cuenta y la procedencia del espacio `demo`.

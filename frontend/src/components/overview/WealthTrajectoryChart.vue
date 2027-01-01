@@ -2,6 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import ChartTooltip, { type ChartTooltipRow } from "../charts/ChartTooltip.vue";
+import {
+  activeBoundaryPath,
+  buildMonotonePath,
+  computeMonotoneSegments,
+  reverseSegmentsToPath,
+  segmentsToPath,
+} from "../charts/monotoneCurve";
 import { reportingCurrency } from "../../i18n";
 import { formatCompactCurrency, niceScale } from "./overviewPalette";
 
@@ -17,6 +24,7 @@ const props = defineProps<{
   values: number[];
   series: TrajectorySeries[];
   mode: "total" | "composition";
+  highlightedKey?: string | null;
   chartLabel: string;
   totalLabel: string;
 }>();
@@ -62,11 +70,26 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
 });
 
-const stackedLayers = computed(() => {
+const activeSeries = computed(() => {
   const count = props.values.length;
   if (!count || !props.series.length) return [];
+  // Stack larger / steadier wealth sources at the bottom so upper bands stay calm.
+  return props.series
+    .map((item, originalIndex) => ({
+      item,
+      originalIndex,
+      weight: item.values.reduce((sum, v) => sum + Math.max(0, v), 0),
+    }))
+    .filter(({ weight }) => weight > 0)
+    .sort((a, b) => b.weight - a.weight || a.originalIndex - b.originalIndex)
+    .map(({ item }) => item);
+});
+
+const stackedLayers = computed(() => {
+  const count = props.values.length;
+  if (!count || !activeSeries.value.length) return [];
   const running = new Array<number>(count).fill(0);
-  return props.series.map((item) => {
+  return activeSeries.value.map((item) => {
     const base = [...running];
     const top = item.values.map((val, idx) => {
       const next = running[idx] + Math.max(0, val);
@@ -81,7 +104,9 @@ const scale = computed(() => {
   if (!props.values.length) {
     return { min: 0, max: 100, ticks: [0, 50, 100] };
   }
-  if (props.mode === "composition" && stackedLayers.value.length) {
+  // Keep a single shared Y-axis scale across Total and Composition so the
+  // net-worth curve stays anchored in place while composition unfolds beneath it.
+  if (stackedLayers.value.length) {
     const maxTop = Math.max(
       ...props.values,
       ...stackedLayers.value.at(-1)!.top,
@@ -146,30 +171,11 @@ const xTicks = computed(() => {
     .map((index) => ({ index, x: xFor(index), label: props.labels[index] }));
 });
 
-function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
-  if (!points.length) return "";
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
-  let path = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const tension = 0.16;
-    const cp1x = p1.x + (p2.x - p0.x) * tension;
-    const cp1y = p1.y + (p2.y - p0.y) * tension;
-    const cp2x = p2.x - (p3.x - p1.x) * tension;
-    const cp2y = p2.y - (p3.y - p1.y) * tension;
-    path += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
-  }
-  return path;
-}
-
 const totalPoints = computed(() =>
   props.values.map((value, index) => ({ x: xFor(index), y: yFor(value) })),
 );
 
-const totalLinePath = computed(() => buildSmoothPath(totalPoints.value));
+const totalLinePath = computed(() => buildMonotonePath(totalPoints.value));
 
 const totalAreaPath = computed(() => {
   const pts = totalPoints.value;
@@ -187,25 +193,38 @@ const isNegativeTrend = computed(() => {
   return props.values.at(-1)! < props.values[0];
 });
 
-const stackedAreaPaths = computed(() =>
-  stackedLayers.value.map((layer) => {
+const chartId = Math.random().toString(36).slice(2, 8);
+const totalGradientId = `wt-fill-${chartId}`;
+const underTotalClipId = `wt-under-total-${chartId}`;
+
+const stackedAreaPaths = computed(() => {
+  const count = props.values.length;
+  if (count < 2 || !stackedLayers.value.length) return [];
+  const zeroPts = props.values.map((_, i) => ({ x: xFor(i), y: yFor(0) }));
+  let prevSegments = computeMonotoneSegments(zeroPts);
+  const lastIdx = stackedLayers.value.length - 1;
+
+  return stackedLayers.value.map((layer, idx) => {
     const topPts = layer.top.map((v, i) => ({ x: xFor(i), y: yFor(v) }));
-    const basePts = [...layer.base]
-      .map((v, i) => ({ x: xFor(i), y: yFor(v) }))
-      .reverse();
-    if (topPts.length < 2) {
-      return { ...layer, areaPath: "", linePath: "" };
-    }
-    const topPath = buildSmoothPath(topPts);
-    const reverseLine = basePts
-      .map((pt) => `L ${pt.x.toFixed(2)} ${pt.y.toFixed(2)}`)
-      .join(" ");
+    const topSegments = computeMonotoneSegments(topPts, prevSegments);
+    const areaPath = `${segmentsToPath(topSegments)} ${reverseSegmentsToPath(prevSegments)} Z`;
+    const activeTopPath = activeBoundaryPath(topSegments, layer.values);
+    const separatorPath = idx < lastIdx ? activeTopPath : "";
+    prevSegments = topSegments;
     return {
       ...layer,
-      linePath: topPath,
-      areaPath: `${topPath} ${reverseLine} Z`,
+      areaPath,
+      separatorPath,
+      highlightPath: activeTopPath,
+      gradientId: `wt-band-${chartId}-${idx}`,
     };
-  }),
+  });
+});
+
+const activeHighlightKey = computed(() =>
+  props.mode === "composition" && props.highlightedKey
+    ? props.highlightedKey
+    : null,
 );
 
 const hoveredPoint = computed(() => {
@@ -305,7 +324,7 @@ function onKeydown(event: KeyboardEvent) {
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id="wt-total-fill" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient :id="totalGradientId" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="var(--wt-stroke)" stop-opacity="0.16" />
           <stop
             offset="75%"
@@ -314,6 +333,21 @@ function onKeydown(event: KeyboardEvent) {
           />
           <stop offset="100%" stop-color="var(--wt-stroke)" stop-opacity="0" />
         </linearGradient>
+        <linearGradient
+          v-for="layer in stackedAreaPaths"
+          :id="layer.gradientId"
+          :key="layer.gradientId"
+          x1="0"
+          y1="0"
+          x2="0"
+          y2="1"
+        >
+          <stop offset="0%" :stop-color="layer.color" stop-opacity="0.22" />
+          <stop offset="100%" :stop-color="layer.color" stop-opacity="0.08" />
+        </linearGradient>
+        <clipPath v-if="totalAreaPath" :id="underTotalClipId">
+          <path :d="totalAreaPath" />
+        </clipPath>
       </defs>
 
       <!-- Subtle horizontal grid lines & right-aligned scale labels -->
@@ -338,59 +372,79 @@ function onKeydown(event: KeyboardEvent) {
         </template>
       </g>
 
-      <!-- Period start reference baseline (total mode) -->
-      <line
-        v-if="mode === 'total' && baselineY !== null"
-        :x1="padLeft"
-        :x2="padLeft + plotWidth"
-        :y1="baselineY"
-        :y2="baselineY"
-        class="wt-start-baseline"
-      />
-
-      <!-- Composition stacked areas -->
-      <g v-if="mode === 'composition' && stackedAreaPaths.length">
-        <path
-          v-for="layer in stackedAreaPaths"
-          :key="layer.key"
-          :d="layer.areaPath"
-          :fill="layer.color"
-          class="wt-comp-area"
+      <!-- Total wealth baseline & gradient wash (fades beneath the stationary total curve) -->
+      <g
+        class="wt-layer wt-layer--total"
+        :class="{
+          'is-active': mode === 'total' || !stackedAreaPaths.length,
+        }"
+      >
+        <line
+          v-if="baselineY !== null"
+          :x1="padLeft"
+          :x2="padLeft + plotWidth"
+          :y1="baselineY"
+          :y2="baselineY"
+          class="wt-start-baseline"
         />
-        <path
-          v-for="layer in stackedAreaPaths"
-          :key="`${layer.key}-line`"
-          :d="layer.linePath"
-          :stroke="layer.color"
-          class="wt-comp-line"
-        />
-        <path
-          v-if="totalPoints.length > 1"
-          :d="totalLinePath"
-          class="wt-total-overlay"
-        />
-      </g>
-
-      <!-- Total wealth clean curve -->
-      <g v-else>
         <path
           v-if="totalAreaPath"
           :d="totalAreaPath"
-          fill="url(#wt-total-fill)"
-        />
-        <path
-          v-if="totalPoints.length > 1"
-          :d="totalLinePath"
-          class="wt-total-line"
-        />
-        <circle
-          v-if="totalPoints.length === 1"
-          :cx="totalPoints[0].x"
-          :cy="totalPoints[0].y"
-          r="5"
-          class="wt-active-dot"
+          :fill="`url(#${totalGradientId})`"
         />
       </g>
+
+      <!-- Editorial stacked composition clipped cleanly beneath the stationary total line -->
+      <g
+        v-if="stackedAreaPaths.length"
+        class="wt-layer wt-layer--composition"
+        :class="{ 'is-active': mode === 'composition' }"
+        :clip-path="totalAreaPath ? `url(#${underTotalClipId})` : undefined"
+      >
+        <g
+          v-for="(layer, idx) in stackedAreaPaths"
+          :key="layer.key"
+          class="wt-comp-band"
+          :class="{
+            'is-highlighted': activeHighlightKey === layer.key,
+            'is-dimmed':
+              activeHighlightKey !== null && activeHighlightKey !== layer.key,
+          }"
+          :style="{ '--wt-layer-delay': `${Math.min(idx, 5) * 28}ms` }"
+        >
+          <path
+            :d="layer.areaPath"
+            :fill="`url(#${layer.gradientId})`"
+            class="wt-comp-area"
+          />
+          <path
+            v-if="layer.separatorPath"
+            :d="layer.separatorPath"
+            class="wt-comp-separator"
+          />
+          <path
+            v-if="layer.highlightPath"
+            :d="layer.highlightPath"
+            :stroke="layer.color"
+            class="wt-comp-highlight"
+          />
+        </g>
+      </g>
+
+      <!-- Persistent Total net worth trajectory always anchored on top -->
+      <path
+        v-if="totalPoints.length > 1"
+        :d="totalLinePath"
+        class="wt-total-line"
+        :class="{ 'is-dimmed': activeHighlightKey !== null }"
+      />
+      <circle
+        v-else-if="totalPoints.length === 1"
+        :cx="totalPoints[0].x"
+        :cy="totalPoints[0].y"
+        r="5"
+        class="wt-active-dot"
+      />
 
       <!-- Interactive crosshair -->
       <g v-if="hoveredPoint" class="wt-crosshair">
@@ -496,31 +550,81 @@ function onKeydown(event: KeyboardEvent) {
   font-variant-numeric: tabular-nums;
 }
 
+.wt-layer {
+  opacity: 0;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.wt-layer.is-active {
+  opacity: 1;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.wt-layer--composition {
+  opacity: 1;
+}
+
+.wt-comp-band {
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.wt-layer--composition.is-active .wt-comp-band {
+  opacity: 1;
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1)
+    var(--wt-layer-delay, 0ms);
+}
+
+.wt-layer--composition.is-active .wt-comp-band.is-dimmed {
+  opacity: 0.22;
+  transition: opacity 180ms ease;
+}
+
+.wt-comp-area {
+  opacity: 0.9;
+  transition: opacity 180ms ease;
+}
+
+.wt-comp-band.is-highlighted .wt-comp-area {
+  opacity: 1;
+}
+
+.wt-comp-separator {
+  fill: none;
+  stroke: var(--fz-surface);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wt-comp-highlight {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.wt-comp-band.is-highlighted .wt-comp-highlight {
+  opacity: 0.92;
+}
+
 .wt-total-line {
   fill: none;
   stroke: var(--wt-stroke);
   stroke-width: 2.25;
   stroke-linecap: round;
   stroke-linejoin: round;
+  transition:
+    stroke 260ms ease,
+    stroke-width 260ms ease,
+    opacity 260ms ease;
 }
 
-.wt-total-overlay {
-  fill: none;
-  stroke: var(--fz-ink);
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: 0.72;
-}
-
-.wt-comp-area {
-  opacity: 0.24;
-}
-
-.wt-comp-line {
-  fill: none;
-  stroke-width: 1.4;
-  opacity: 0.85;
+.wt-total-line.is-dimmed {
+  opacity: 0.45;
 }
 
 .wt-crosshair-line {
@@ -538,5 +642,17 @@ function onKeydown(event: KeyboardEvent) {
   fill: var(--wt-stroke);
   stroke: var(--fz-surface);
   stroke-width: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-layer,
+  .wt-layer.is-active,
+  .wt-comp-band,
+  .wt-layer--composition.is-active .wt-comp-band,
+  .wt-comp-area,
+  .wt-comp-highlight,
+  .wt-total-line {
+    transition: none;
+  }
 }
 </style>

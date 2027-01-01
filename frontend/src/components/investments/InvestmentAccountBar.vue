@@ -1,128 +1,127 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, toRef } from "vue";
 import { useI18n } from "vue-i18n";
-import { hasAccountImporter } from "../../composables/useImporterCatalog";
-import ImportStatementDialog from "../ImportStatementDialog.vue";
-import type { ImportStatementDialogHandle } from "../ImportStatementDialog.vue";
+import { useAccountWorkspaceTags } from "../../composables/useAccountWorkspaceTags";
+import type { TradedAccount } from "../../types/api";
 import ImporterCatalogStatus from "./ImporterCatalogStatus.vue";
 
-export interface InvestmentAccountBarLabels {
-  portfolioView: string;
-  accountAria: string;
-  allAccounts: string;
-  importStatement: string;
-  manage: string;
-  add: string;
-}
-
-export interface InvestmentImportConfig {
-  endpoint: string;
-  accountsEndpoint: string;
-  accountId: string;
-  accountLabel: string;
-  importerLabel: string;
-  compatibility: string;
-  accept: string;
-  fileHint: string;
-}
-
 const props = defineProps<{
-  accounts: Array<{ id: string; name: string; importer_slug?: string | null }>;
-  selectedAccount: string;
-  selectedAccountLabel: string;
-  labels: InvestmentAccountBarLabels;
-  importConfig: InvestmentImportConfig | null;
-  importerCatalogLoading?: boolean;
-  importerCatalogError?: string;
+  accounts: TradedAccount[];
+  selectedAccountId: string;
+  selectedAccount?: TradedAccount;
+  readOnly: boolean;
+  canImport: boolean;
+  importerCatalogLoading: boolean;
+  importerCatalogError: string;
 }>();
 
 const emit = defineEmits<{
-  "change-account": [value: string];
-  "open-account-dialog": [];
-  "open-account-editor": [];
-  imported: [];
+  "change-account": [id: string];
+  "add-account": [];
+  "edit-account": [account: TradedAccount];
+  "open-import": [account: TradedAccount];
   "retry-importers": [];
 }>();
 
 const { t } = useI18n();
-const importDialog = ref<ImportStatementDialogHandle>();
-const accountHasImporter = computed(() =>
-  hasAccountImporter(
-    props.accounts.find((item) => String(item.id) === props.selectedAccount) ??
-      null,
-  ),
+const workspaceTags = useAccountWorkspaceTags(toRef(props, "accounts"));
+const showWorkspaceTags = computed(
+  () =>
+    workspaceTags.value.size > 1 ||
+    props.accounts.some((account) => account.is_shared),
 );
-
-function changeAccount(event: Event) {
-  emit("change-account", (event.target as HTMLSelectElement).value);
-}
 </script>
 
 <template>
   <div class="fund-account-bar investment-account-bar">
-    <div class="inv-scope-left fund-account-copy">
-      <span class="inv-scope-label">{{ labels.portfolioView }}</span>
-      <span class="sr-only">{{ selectedAccountLabel }}</span>
+    <div
+      class="inv-scope-pills"
+      role="group"
+      :aria-label="t('tradedSection.labels.account')"
+    >
+      <button
+        type="button"
+        class="inv-account-pill"
+        :aria-pressed="selectedAccountId === 'all'"
+        @click="emit('change-account', 'all')"
+      >
+        {{ t("tradedSection.labels.allAccounts") }}
+      </button>
+      <button
+        v-for="account in accounts"
+        :key="account.id"
+        type="button"
+        class="inv-account-pill"
+        :aria-pressed="selectedAccountId === account.id"
+        @click="emit('change-account', account.id)"
+      >
+        {{ account.name }}
+        <small
+          v-if="showWorkspaceTags && account.workspace_name"
+          class="inv-workspace-tag"
+          :style="{
+            '--tag-accent': workspaceTags.get(account.workspace_id)?.color,
+          }"
+        >
+          {{ account.workspace_name }}
+        </small>
+      </button>
     </div>
 
-    <div class="fund-account-actions scope-actions">
-      <label class="inv-scope-select-wrap">
-        <span class="sr-only">{{ labels.accountAria }}</span>
-        <select
-          :value="selectedAccount"
-          :aria-label="labels.accountAria"
-          @change="changeAccount"
+    <div class="fund-account-actions">
+      <template v-if="selectedAccount?.can_edit && !readOnly">
+        <button
+          v-if="canImport"
+          type="button"
+          class="inv-secondary-btn"
+          @click="emit('open-import', selectedAccount)"
         >
-          <option value="all">{{ labels.allAccounts }}</option>
-          <option
-            v-for="account in accounts"
-            :key="account.id"
-            :value="account.id"
-          >
-            {{ account.name }}
-          </option>
-        </select>
-      </label>
-      <span class="inv-scope-spacer" aria-hidden="true" />
-      <button v-if="importConfig" type="button" @click="importDialog?.open()">
-        {{ labels.importStatement }}
-      </button>
-      <button
-        v-else-if="accountHasImporter && importerCatalogLoading"
-        type="button"
-        class="import-catalog-loading"
-        disabled
-        aria-busy="true"
+          {{ t("tradedSection.action.import") }}
+        </button>
+        <button
+          v-else-if="
+            importerCatalogLoading &&
+            selectedAccount.importer_slug &&
+            (!selectedAccount.allowed_importer_slugs ||
+              selectedAccount.allowed_importer_slugs.includes(
+                selectedAccount.importer_slug,
+              ))
+          "
+          type="button"
+          class="inv-secondary-btn"
+          disabled
+          aria-busy="true"
+        >
+          {{ t("shared.importerCatalog.loadingAction") }}
+        </button>
+        <button
+          type="button"
+          class="inv-secondary-btn"
+          @click="emit('edit-account', selectedAccount)"
+        >
+          {{ t("tradedSection.dialog.editAccount") }}
+        </button>
+      </template>
+      <span
+        v-else-if="selectedAccount && !selectedAccount.can_edit && !readOnly"
+        class="inv-account-readonly"
       >
-        {{ t("shared.importerCatalog.loadingAction") }}
-      </button>
-      <ImportStatementDialog
-        v-if="importConfig"
-        ref="importDialog"
-        :endpoint="importConfig.endpoint"
-        :accounts-endpoint="importConfig.accountsEndpoint"
-        :account-id="importConfig.accountId"
-        :account-label="importConfig.accountLabel"
-        :importer-label="importConfig.importerLabel"
-        :compatibility="importConfig.compatibility"
-        :accept="importConfig.accept"
-        :file-hint="importConfig.fileHint"
-        @imported="emit('imported')"
-      />
+        {{ t("tradedSection.labels.accountReadOnly") }}
+      </span>
       <button
-        v-if="selectedAccount !== 'all'"
+        v-if="!readOnly"
         type="button"
-        @click="emit('open-account-editor')"
+        class="inv-secondary-btn"
+        :aria-label="t('tradedSection.action.addAccount')"
+        @click="emit('add-account')"
       >
-        {{ labels.manage }}
-      </button>
-      <button type="button" @click="emit('open-account-dialog')">
-        <span aria-hidden="true">+</span> {{ labels.add }}
+        <span aria-hidden="true">+</span>
+        {{ t("tradedSection.action.addAccount") }}
       </button>
     </div>
 
     <ImporterCatalogStatus
-      v-if="accountHasImporter && !importConfig"
+      v-if="!readOnly"
       variant="bar"
       :loading="importerCatalogLoading"
       :error="importerCatalogError"
@@ -132,120 +131,73 @@ function changeAccount(event: Event) {
 </template>
 
 <style scoped>
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 .investment-account-bar {
-  padding: 8px 12px 8px 16px;
+  padding: 8px 12px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: 8px 16px;
   border: 1px solid var(--fz-line);
   border-radius: 12px;
   background: var(--fz-surface);
   box-shadow: 0 1px 2px rgba(15, 23, 18, 0.02);
 }
 
-.inv-scope-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
+.inv-scope-pills,
 .fund-account-actions {
-  flex: 1;
   display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
-.inv-scope-spacer {
-  flex: 1;
-}
-
-.inv-scope-label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--fz-muted);
-}
-
-.inv-scope-select-wrap select {
-  height: 32px;
-  min-width: 170px;
-  padding: 0 28px 0 10px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
-  background: var(--fz-surface-soft);
-  color: var(--fz-ink);
-  font-size: 12px;
-  font-weight: 620;
-  cursor: pointer;
-}
-
-.fund-account-actions button {
-  height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
+.inv-account-pill {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
   color: var(--fz-muted);
+  font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 650;
   cursor: pointer;
-  white-space: nowrap;
-  transition:
-    border-color 0.14s ease,
-    color 0.14s ease,
-    background 0.14s ease;
 }
 
-.fund-account-actions button:hover {
-  border-color: color-mix(
-    in srgb,
-    var(--inv-accent, var(--fz-accent)) 45%,
-    var(--fz-line)
-  );
+.inv-account-pill:hover,
+.inv-account-pill[aria-pressed="true"] {
+  border-color: var(--fz-line);
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
 }
 
-.fund-account-actions button span {
-  margin-right: 2px;
-  color: var(--inv-accent, var(--fz-accent));
-  font-weight: 700;
+.inv-account-readonly {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--fz-line);
+  border-radius: 8px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
-.fund-account-actions .import-catalog-loading {
-  opacity: 0.65;
-  cursor: wait;
-}
-
-@media (max-width: 720px) {
-  .investment-account-bar {
-    align-items: stretch;
-    flex-direction: column;
-    padding: 10px 12px;
-  }
-  .inv-scope-left {
-    justify-content: space-between;
-  }
-  .inv-scope-select-wrap {
-    flex: 1;
-  }
-  .inv-scope-select-wrap select {
-    width: 100%;
-    min-width: 0;
-  }
+.inv-workspace-tag {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--tag-accent, var(--inv-accent)) 14%,
+    var(--fz-surface)
+  );
+  color: var(--fz-ink);
+  font-size: 10px;
 }
 </style>

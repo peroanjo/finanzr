@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from apps.accounts.models import Account
-from apps.api import analysis_views, overview_queries, performance_views
+from apps.api import overview_queries, performance_views, section_traded_queries
 from apps.api.market_data_projection import stock_split_calculation_rows
 from apps.market_data.fx import FxConversion
 from apps.market_data.models import (
@@ -185,12 +185,40 @@ def test_stock_split_calculation_rows_keep_workspace_and_instrument_filters_expl
 def test_analysis_passes_identifierless_split_to_stock_calculator(
     api_session: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.section_helpers import section_for, section_url
+
     client, user = api_session
     workspace = user.memberships.get().workspace
+    section = section_for(workspace, "stocks_etfs")
+    account = Account.objects.create(
+        workspace=workspace,
+        section=section,
+        tracking_mode=Account.TrackingMode.TRADED,
+        name="Synthetic analysis stock account",
+        kind=Account.Kind.STOCKS,
+        currency="EUR",
+    )
     instrument = Instrument.objects.create(
         kind=Instrument.Kind.STOCK,
         name="Synthetic analysis identifierless stock",
         quote_currency="EUR",
+    )
+    WorkspaceInstrument.objects.create(workspace=workspace, instrument=instrument)
+    Transaction.objects.create(
+        account=account,
+        instrument=instrument,
+        trade_date=date(2026, 1, 1),
+        operation_type=Transaction.OperationType.BUY,
+        cash_flow_type=Transaction.CashFlowType.CONTRIBUTION,
+        quantity=1,
+        unit_price=10,
+        net_amount=10,
+        fee=0,
+        currency="EUR",
+        base_currency="EUR",
+        base_unit_price=10,
+        base_net_amount=10,
+        base_fee=0,
     )
     StockSplit.objects.create(
         workspace=workspace,
@@ -208,12 +236,12 @@ def test_analysis_passes_identifierless_split_to_stock_calculator(
         return []
 
     monkeypatch.setattr(
-        analysis_views,
+        section_traded_queries,
         "calculate_stock_positions",
         capture_analysis,
     )
 
-    response = client.get("/api/stock-analysis")
+    response = client.get(section_url(section, "analysis"))
 
     assert response.status_code == 200
     assert projected == [[{"isin": "", "fecha": "2026-02-01", "ratio": 2.0}]]
@@ -290,13 +318,54 @@ def test_overview_passes_identifierless_split_to_stock_calculator(
 def test_performance_ignores_identifierless_split_rows(
     api_session: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from tests.section_helpers import section_for, section_url
+
     client, user = api_session
     workspace = user.memberships.get().workspace
+    section = section_for(workspace, "stocks_etfs")
+    account = Account.objects.create(
+        workspace=workspace,
+        section=section,
+        tracking_mode=Account.TrackingMode.TRADED,
+        name="Synthetic performance stock account",
+        kind=Account.Kind.STOCKS,
+        currency="EUR",
+    )
+    identified = Instrument.objects.create(
+        kind=Instrument.Kind.STOCK,
+        name="Synthetic performance identified stock",
+        quote_currency="EUR",
+    )
+    InstrumentIdentifier.objects.create(
+        instrument=identified,
+        scheme=InstrumentIdentifier.Scheme.ISIN,
+        value="SYNTHETIC-PERFORMANCE",
+        venue="",
+        is_primary=True,
+    )
+    WorkspaceInstrument.objects.create(workspace=workspace, instrument=identified)
+    Transaction.objects.create(
+        account=account,
+        instrument=identified,
+        trade_date=date(2026, 1, 1),
+        operation_type=Transaction.OperationType.BUY,
+        cash_flow_type=Transaction.CashFlowType.CONTRIBUTION,
+        quantity=1,
+        unit_price=10,
+        net_amount=10,
+        fee=0,
+        currency="EUR",
+        base_currency="EUR",
+        base_unit_price=10,
+        base_net_amount=10,
+        base_fee=0,
+    )
     instrument = Instrument.objects.create(
         kind=Instrument.Kind.STOCK,
         name="Synthetic performance identifierless stock",
         quote_currency="EUR",
     )
+    WorkspaceInstrument.objects.create(workspace=workspace, instrument=instrument)
     StockSplit.objects.create(
         workspace=workspace,
         instrument=instrument,
@@ -306,20 +375,10 @@ def test_performance_ignores_identifierless_split_rows(
     )
     projected: list[list[dict[str, Any]]] = []
 
-    def capture_performance(_rows: Any, _histories: Any, **kwargs: Any) -> list[dict[str, Any]]:
+    def capture_performance(_rows: Any, _histories: Any, **kwargs: Any) -> list[Any]:
         projected.append(kwargs["splits"])
         return []
 
-    monkeypatch.setattr(
-        performance_views,
-        "transaction_calculation_rows",
-        lambda *_args: [{"isin": "SYNTHETIC-PERFORMANCE", "fecha_operacion": "2026-01-01"}],
-    )
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda *_args: type("SyntheticInstrument", (), {"kind": Instrument.Kind.STOCK})(),
-    )
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "SYNTHETIC")
     monkeypatch.setattr(
         performance_views,
@@ -338,12 +397,12 @@ def test_performance_ignores_identifierless_split_rows(
         },
     )
     monkeypatch.setattr(
-        performance_views,
-        "calculate_investment_performance",
+        section_traded_queries,
+        "investment_performance_valuations",
         capture_performance,
     )
 
-    response = client.get("/api/investment-performance/stock")
+    response = client.get(section_url(section, "performance"))
 
     assert response.status_code == 200
     assert response.json()["data"] == []

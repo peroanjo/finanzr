@@ -38,6 +38,7 @@ class User(AbstractUser):
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS: ClassVar[list[str]] = []
 
+    # This email-only model replaces AbstractUser's username-based manager.
     objects: ClassVar[UserManager] = UserManager()
 
     class Meta:

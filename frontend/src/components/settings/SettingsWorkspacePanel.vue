@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from "vue";
 import WorkspaceSharingBoard from "./WorkspaceSharingBoard.vue";
-import type {
-  ShareResource,
-  ResourceShare,
-  WorkspaceShares,
+import {
+  resourceKey,
+  type ResourceShare,
+  type ShareResource,
+  type WorkspaceShares,
 } from "./workspaceSharing";
 import WorkspaceVisibilityBadge from "../WorkspaceVisibilityBadge.vue";
 import { useI18n } from "vue-i18n";
@@ -195,21 +196,27 @@ async function updateSharing(action: () => Promise<void>) {
     busy.value = false;
   }
 }
-function shareResources(items: ShareResource[], access: string) {
+function shareResources(
+  items: ShareResource[],
+  access: string,
+  targetSections?: Record<string, string | null>,
+) {
   const target = settings.value?.id;
   if (!target || !items.length) return;
   return updateSharing(async () => {
     let completed = 0;
     for (const item of items) {
-      await api(
-        "/workspaces/shares",
-        json("POST", {
-          kind: item.kind,
-          resource_id: item.id,
-          target_id: target,
-          access,
-        }),
-      );
+      const payload: Record<string, unknown> = {
+        kind: item.kind,
+        resource_id: item.id,
+        target_id: target,
+        access,
+      };
+      const targetSectionId = targetSections?.[resourceKey(item)];
+      if (targetSectionId) {
+        payload.target_section_id = targetSectionId;
+      }
+      await api("/workspaces/shares", json("POST", payload));
       clearChartCache();
       completed++;
       sharingStatus.value = t("workspace.sharedProgress", {
@@ -217,26 +224,41 @@ function shareResources(items: ShareResource[], access: string) {
         total: items.length,
       });
     }
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
   });
 }
 function changeSharePermission(share: ResourceShare, access: string) {
-  return shareResources(
-    [
-      {
-        kind: share.kind,
-        id: share.resource_id,
-        name: share.name,
-        workspace_id: "",
-      },
-    ],
-    access,
-  );
+  return updateSharing(async () => {
+    await api(`/workspaces/shares/${share.id}`, json("PATCH", { access }));
+    clearChartCache();
+    sharingStatus.value = t("workspace.permissionUpdated", {
+      name: share.name,
+    });
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+  });
+}
+function changeShareTargetSection(
+  share: ResourceShare,
+  targetSectionId: string,
+) {
+  return updateSharing(async () => {
+    await api(
+      `/workspaces/shares/${share.id}`,
+      json("PATCH", { target_section_id: targetSectionId }),
+    );
+    clearChartCache();
+    sharingStatus.value = t("workspace.targetSectionUpdated", {
+      name: share.name,
+    });
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+  });
 }
 function revokeShare(share: ResourceShare) {
   return updateSharing(async () => {
     await api(`/workspaces/shares/${share.id}`, { method: "DELETE" });
     clearChartCache();
     sharingStatus.value = t("workspace.stoppedSharing", { name: share.name });
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
   });
 }
 onMounted(() => run(async () => {}));
@@ -430,6 +452,7 @@ onMounted(() => run(async () => {}));
       @share="shareResources"
       @revoke="revokeShare"
       @permission="changeSharePermission"
+      @target-section="changeShareTargetSection"
     />
     <section
       v-if="settings && !settings.is_personal && settings.role === 'owner'"
@@ -542,24 +565,29 @@ onMounted(() => run(async () => {}));
 .workspace-panel {
   container-type: inline-size;
   padding: 28px var(--gutter) 42px;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
 header p {
   margin: 0 0 4px;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 650;
 }
 header p,
 small {
   color: var(--fz-muted);
 }
 h3 {
-  font-size: 23px;
+  font-size: 21px;
+  font-weight: 680;
+  line-height: 1.25;
   letter-spacing: -0.03em;
   margin: 0;
 }
 h4 {
-  font-size: 15px;
+  font-size: 15.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
   margin: 8px 0;
 }
 section {
@@ -575,23 +603,44 @@ form {
 }
 label {
   display: grid;
-  gap: 5px;
+  gap: 6px;
   flex: 1;
   min-width: 130px;
+  color: var(--fz-muted);
+  font-size: 12.5px;
+  font-weight: 620;
 }
-input,
-select,
+input:not([type="checkbox"]),
+select {
+  max-width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+}
 button {
   max-width: 100%;
-  padding: 9px;
+  min-height: 36px;
+  padding: 0 13px;
   border: 1px solid var(--fz-line);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
   font: inherit;
-}
-button {
+  font-size: 12.5px;
+  font-weight: 620;
   cursor: pointer;
+}
+form > button {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 650;
 }
 button:disabled {
   opacity: 0.5;
@@ -612,24 +661,53 @@ li > span {
   flex: 1;
   overflow-wrap: anywhere;
 }
+li > select {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
 small {
   display: block;
+  font-size: 12px;
+  font-weight: 400;
 }
 .invitation-code {
   display: block;
+  margin-top: 6px;
   overflow-wrap: anywhere;
   user-select: all;
-  padding: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
   background: var(--fz-surface-soft);
+  font-size: 12.5px;
 }
 .confirmation {
   display: flex;
   align-items: center;
+  gap: 8px;
   margin-block: 12px;
+  color: var(--fz-ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.confirmation input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: 0 0 auto;
 }
 [role="alert"] {
   border-left: 3px solid var(--fz-accent);
-  padding: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .workspace-panel {
+    padding-block: 20px 32px;
+  }
+  h3 {
+    font-size: 19px;
+  }
 }
 </style>
 
@@ -642,7 +720,7 @@ small {
   margin: 22px 0 8px;
   padding: 12px;
   border: 1px solid var(--fz-line);
-  border-radius: 18px;
+  border-radius: 14px;
   background: var(--fz-surface-soft);
 }
 .workspace-selection {
@@ -688,9 +766,9 @@ small {
   border-radius: 10px;
   background: var(--fz-accent-soft);
   color: var(--fz-accent);
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: -0.05em;
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.04em;
 }
 .is-shared .workspace-monogram {
   background: var(--fz-workspace-shared-bg, #eaf1ff);
@@ -705,8 +783,8 @@ small {
 }
 .workspace-selection-caption {
   color: var(--fz-muted);
-  font-size: 10px;
-  font-weight: 650;
+  font-size: 11.5px;
+  font-weight: 620;
   line-height: 1.3;
 }
 .workspace-selection-name {
@@ -714,10 +792,10 @@ small {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fz-ink);
-  font-size: 16px;
-  font-weight: 750;
-  line-height: 1.4;
-  letter-spacing: -0.035em;
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -0.025em;
 }
 .workspace-switch-icon {
   width: 18px;
@@ -761,11 +839,11 @@ small {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 40px;
-  padding: 10px 12px;
+  min-height: 38px;
+  padding: 0 13px;
   border-radius: 9px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 650;
   line-height: 1.25;
   white-space: nowrap;
 }
@@ -864,13 +942,15 @@ small {
   gap: 12px;
 }
 .workspace-dialog-header h3 {
-  font-size: 20px;
+  font-size: 19px;
+  font-weight: 680;
 }
 .workspace-dialog-header button {
   width: 34px;
   height: 34px;
+  min-height: 34px;
   padding: 0;
-  font-size: 22px;
+  font-size: 20px;
   flex-shrink: 0;
 }
 .workspace-action-dialog form {

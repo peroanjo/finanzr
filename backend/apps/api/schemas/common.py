@@ -12,6 +12,19 @@ class ApiErrorSerializer(serializers.Serializer[dict[str, Any]]):
     code = serializers.CharField(required=False)
 
 
+# DRF validation errors can be field-keyed, including arrays and nested fields.
+API_BAD_REQUEST_SCHEMA = {
+    "type": "object",
+    "additionalProperties": {
+        "anyOf": [
+            {"type": "string"},
+            {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object"}]}},
+            {"type": "object"},
+        ]
+    },
+}
+
+
 class ApiPayloadSerializer(serializers.Serializer[dict[str, Any]]):
     """Common request fields accepted by legacy-shaped non-transaction endpoints."""
 

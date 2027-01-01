@@ -79,7 +79,12 @@ async function csrf(): Promise<string> {
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const generation = workspaceGeneration;
   const context = workspaceId;
-  const scoped = !["/auth/csrf", "/auth/login", "/auth/logout"].includes(path);
+  const scoped = ![
+    "/auth/csrf",
+    "/auth/login",
+    "/auth/logout",
+    "/auth/setup",
+  ].includes(path);
   const method = (init.method ?? "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (scoped && context && path !== "/auth/me")
@@ -109,6 +114,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
         errorText(body?.message) ||
           errorText(body?.error) ||
           errorText(body?.detail) ||
+          errorText(body) ||
           `HTTP error ${response.status}`,
       );
     }

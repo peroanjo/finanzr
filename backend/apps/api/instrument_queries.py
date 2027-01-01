@@ -1,23 +1,14 @@
 from __future__ import annotations
 
-from typing import Any
-
 from django.db.models import Q, QuerySet
 from django.shortcuts import get_object_or_404
-from rest_framework.request import Request
 
-from apps.api.context import workspace
-from apps.api.market_data_projection import instrument_row
 from apps.api.sharing import visible_accounts_for_workspace
 from apps.market_data.models import (
     Instrument,
     InstrumentIdentifier,
 )
 from apps.workspaces.models import Workspace
-
-
-def workspace_instruments(request: Request, kind: str) -> QuerySet[Instrument]:
-    return workspace_instruments_for_workspace(workspace(request), kind)
 
 
 def workspace_instruments_for_workspace(
@@ -32,10 +23,6 @@ def workspace_instruments_for_workspace(
         .prefetch_related("identifiers")
         .distinct()
     )
-
-
-def workspace_instrument(request: Request, scheme: str, value: str) -> Instrument:
-    return workspace_instrument_for_workspace(workspace(request), scheme, value)
 
 
 def workspace_instrument_for_workspace(
@@ -57,7 +44,3 @@ def workspace_instrument_for_workspace(
 
         raise Http404
     return identity.instrument
-
-
-def instrument_rows(request: Request, kind: str) -> list[dict[str, Any]]:
-    return [instrument_row(item) for item in workspace_instruments(request, kind)]

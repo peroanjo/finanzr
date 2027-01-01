@@ -1,4 +1,4 @@
-name: Release draft
+name: Release
 
 on:
   push:
@@ -6,13 +6,18 @@ on:
       - "v*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  draft:
-    name: Verify tag and create draft
+  verify:
+    name: Verify tag and version metadata
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      deployed_at: ${{ steps.meta.outputs.deployed_at }}
     steps:
       - name: Check out tagged source
         uses: actions/checkout@v7
@@ -25,14 +30,145 @@ jobs:
       - name: Check version and tag coherence
         run: python scripts/check_release.py --tag "$GITHUB_REF_NAME"
 
-      - name: Create draft pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Compute release metadata
+        id: meta
         run: |
           version=$(sed -n '1p' VERSION)
-          gh release create "$GITHUB_REF_NAME" \
-            --draft \
-            --prerelease \
-            --title "Finanzr $GITHUB_REF_NAME" \
-            --notes-file ".github/release-notes/$version.md" \
-            --verify-tag
+          case "$version" in
+            *-*) is_prerelease=true ;;
+            *) is_prerelease=false ;;
+          esac
+          {
+            echo "version=$version"
+            echo "is_prerelease=$is_prerelease"
+            echo "short_sha=$(git rev-parse --short=7 HEAD)"
+            echo "deployed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+
+  publish-images:
+    name: Publish ${{ matrix.component }} image to GHCR
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: backend
+            dockerfile: backend/Dockerfile
+            image_suffix: finanzr-backend
+          - component: web
+            dockerfile: frontend/Dockerfile
+            image_suffix: finanzr-web
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags and build arguments
+        id: image
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+          SHORT_SHA: ${{ needs.verify.outputs.short_sha }}
+          DEPLOYED_AT: ${{ needs.verify.outputs.deployed_at }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          IMAGE_SUFFIX: ${{ matrix.image_suffix }}
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          owner=$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/${owner}/${IMAGE_SUFFIX}"
+          tags="${base}:${GITHUB_REF_NAME}"$'\n'"${base}:${VERSION}"
+          if [ "$IS_PRERELEASE" != "true" ]; then
+            major=$(printf '%s' "$VERSION" | cut -d. -f1)
+            minor=$(printf '%s' "$VERSION" | cut -d. -f2)
+            tags="${tags}"$'\n'"${base}:${major}.${minor}"$'\n'"${base}:${major}"$'\n'"${base}:latest"
+          fi
+          {
+            echo "tags<<EOF"
+            printf '%s\n' "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$COMPONENT" = "backend" ]; then
+            build_args=$(printf 'FINANZR_GIT_BRANCH=main\nFINANZR_GIT_COMMIT=%s' "$GITHUB_SHA")
+          else
+            build_args=$(printf 'FINANZR_VERSION=%s\nFINANZR_COMMIT=%s\nFINANZR_DEPLOYED_AT=%s' "$VERSION" "$SHORT_SHA" "$DEPLOYED_AT")
+          fi
+          {
+            echo "build_args<<EOF"
+            printf '%s\n' "$build_args"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: production
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.image.outputs.tags }}
+          build-args: ${{ steps.image.outputs.build_args }}
+          labels: |
+            org.opencontainers.image.title=Finanzr (${{ matrix.component }})
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+          cache-from: type=gha,scope=release-${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.component }}
+
+  draft:
+    name: Create GitHub release draft
+    needs: [verify, publish-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v7
+
+      - name: Create release draft with install assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            gh release create "$GITHUB_REF_NAME" \
+              --draft \
+              --prerelease \
+              --title "Finanzr $GITHUB_REF_NAME" \
+              --notes-file ".github/release-notes/$VERSION.md" \
+              --verify-tag \
+              compose.release.yaml \
+              .env.release.example \
+              scripts/setup.sh
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --draft \
+              --title "Finanzr $GITHUB_REF_NAME" \
+              --notes-file ".github/release-notes/$VERSION.md" \
+              --verify-tag \
+              compose.release.yaml \
+              .env.release.example \
+              scripts/setup.sh
+          fi

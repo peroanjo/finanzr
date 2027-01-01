@@ -44,52 +44,52 @@ defineEmits<{
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
 }
 
 .investment-movement-action {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  border: 1px solid var(--fz-line);
-  border-radius: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
   background: transparent;
   color: var(--fz-muted);
   cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    color 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .investment-movement-action svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.7;
+  stroke-width: 1.75;
 }
 
 .investment-movement-action:hover {
-  border-color: var(--fz-accent);
-  background: color-mix(in srgb, var(--fz-accent) 8%, transparent);
+  border-color: var(--fz-line);
+  background: var(--fz-surface);
   color: var(--fz-ink);
 }
 
 .investment-movement-action:focus-visible {
-  outline: 2px solid var(--fz-accent);
+  outline: 2px solid var(--inv-accent, var(--fz-accent));
   outline-offset: 2px;
 }
 
-.investment-movement-action--delete {
-  border-color: color-mix(in srgb, var(--fz-negative) 32%, var(--fz-line));
-  color: var(--fz-negative);
-}
-
 .investment-movement-action--delete:hover {
-  border-color: var(--fz-negative);
-  background: color-mix(in srgb, var(--fz-negative) 10%, transparent);
+  border-color: color-mix(in srgb, var(--fz-negative) 32%, var(--fz-line));
+  background: color-mix(in srgb, var(--fz-negative) 9%, var(--fz-surface));
   color: var(--fz-negative);
 }
 

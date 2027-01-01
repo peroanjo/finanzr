@@ -47,6 +47,15 @@ def default_summary_sources() -> list[str]:
     return list(DEFAULT_SUMMARY_SOURCES)
 
 
+def installation_summary_sources(installation: Any) -> list[str]:
+    if installation is not None:
+        try:
+            return normalize_summary_sources(installation.default_summary_sources)
+        except ValidationError:
+            pass
+    return default_summary_sources()
+
+
 def effective_summary_sources(
     user: Any, workspace: Any, installation: Any = None
 ) -> tuple[list[str], str]:
@@ -58,16 +67,13 @@ def effective_summary_sources(
     preference = SummaryPreference.objects.filter(user=user, workspace=workspace).first()
     if preference is not None:
         try:
-            return normalize_summary_sources(preference.included_sources), "personal"
+            sources = normalize_summary_sources(preference.included_sources)
+            if preference.uses_section_ids:
+                selected = set(sources) - {"manual_assets"}
+                if preference.include_manual_assets:
+                    selected.add("manual_assets")
+                sources = [key for key in SUMMARY_SOURCE_KEYS if key in selected]
+            return sources, "personal"
         except ValidationError:
-            try:
-                return (
-                    normalize_summary_sources(installation.default_summary_sources),
-                    "installation",
-                )
-            except ValidationError:
-                return default_summary_sources(), "installation"
-    try:
-        return normalize_summary_sources(installation.default_summary_sources), "installation"
-    except ValidationError:
-        return default_summary_sources(), "installation"
+            pass
+    return installation_summary_sources(installation), "installation"

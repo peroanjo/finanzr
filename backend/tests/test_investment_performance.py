@@ -1,37 +1,103 @@
 """Domain and API coverage for investment performance."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from apps.accounts.models import Account
-from apps.api import performance_views
+from apps.api import performance_views, section_traded_queries
 from apps.market_data.fx import FxConversion
+from apps.market_data.history import invalidate_instrument_chart_cache
 from apps.market_data.models import (
     Instrument,
     InstrumentIdentifier,
+    MarketPrice,
     WorkspaceInstrument,
 )
 from apps.market_data.yahoo import MarketDataError
 from apps.transactions.models import Transaction
 from apps.users.models import User
-from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.models import Workspace, WorkspaceMembership, WorkspaceSection
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from finanzr.domain.investment_performance import (
+    PerformanceValuation,
     _record_sort_key,
     calculate_investment_performance,
 )
+from tests.section_helpers import section_for, section_url
+
+
+def _seed_section_position(
+    workspace: Workspace,
+    template_key: str,
+    *,
+    kind: str,
+    identity: str,
+    trade_date: str = "2026-01-01",
+    quantity: Decimal = Decimal("1"),
+    net_amount: Decimal = Decimal("100"),
+    operation_type: str = Transaction.OperationType.BUY,
+) -> tuple[WorkspaceSection, Account, Instrument]:
+    section = section_for(workspace, template_key)
+    account_kind = {
+        Instrument.Kind.FUND: Account.Kind.FUNDS,
+        Instrument.Kind.STOCK: Account.Kind.STOCKS,
+        Instrument.Kind.CRYPTO: Account.Kind.CRYPTO,
+    }[Instrument.Kind(kind)]
+    account, _ = Account.objects.get_or_create(
+        workspace=workspace,
+        section=section,
+        name=f"Synthetic {kind} account",
+        defaults={
+            "kind": account_kind,
+            "tracking_mode": Account.TrackingMode.TRADED,
+            "currency": workspace.base_currency,
+        },
+    )
+    scheme = (
+        InstrumentIdentifier.Scheme.CRYPTO_SYMBOL
+        if kind == Instrument.Kind.CRYPTO
+        else InstrumentIdentifier.Scheme.ISIN
+    )
+    instrument = Instrument.objects.create(
+        kind=kind, name=f"Synthetic {identity}", quote_currency="EUR"
+    )
+    InstrumentIdentifier.objects.create(
+        instrument=instrument, scheme=scheme, value=identity, is_primary=True
+    )
+    WorkspaceInstrument.objects.create(workspace=workspace, instrument=instrument)
+    Transaction.objects.create(
+        account=account,
+        instrument=instrument,
+        trade_date=date.fromisoformat(trade_date),
+        operation_type=operation_type,
+        cash_flow_type=Transaction.CashFlowType.CONTRIBUTION
+        if operation_type == Transaction.OperationType.BUY
+        else Transaction.CashFlowType.WITHDRAWAL,
+        quantity=quantity,
+        unit_price=net_amount / quantity,
+        net_amount=net_amount,
+        fee=Decimal("0"),
+        currency="EUR",
+        base_currency="EUR",
+        base_unit_price=net_amount / quantity,
+        base_net_amount=net_amount,
+        base_fee=Decimal("0"),
+    )
+    return section, account, instrument
 
 
 @pytest.mark.django_db(transaction=True)
 def test_fund_performance_uses_market_history_and_filters_by_account(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    funds_section = section_for(user.memberships.get().workspace, "funds")
     created = client.post(
-        "/api/fund-accounts",
+        section_url(funds_section, "accounts"),
         {
             "name": "Cuenta de prueba",
             "platform": "MyInvestor",
@@ -39,6 +105,7 @@ def test_fund_performance_uses_market_history_and_filters_by_account(
         },
         format="json",
     )
+    assert created.status_code == 201
     account_id = created.json()["id"]
     account = Account.objects.get(pk=account_id)
     source = Transaction.objects.filter(instrument__kind="fund").first()
@@ -68,7 +135,9 @@ def test_fund_performance_uses_market_history_and_filters_by_account(
         ),
     )
 
-    response = client.get(f"/api/investment-performance/fund?account_id={account_id}&range=1y")
+    response = client.get(
+        section_url(funds_section, f"performance?account_id={account_id}&range=1y")
+    )
 
     assert response.status_code == 200
     assert response.json() == {
@@ -93,8 +162,8 @@ def test_fund_performance_uses_market_history_and_filters_by_account(
         ],
     }
 
-    analysis = client.get(f"/api/fund-analysis?account_id={account_id}")
-    orders = client.get(f"/api/orders?account_id={account_id}")
+    analysis = client.get(section_url(funds_section, f"analysis?account_id={account_id}"))
+    orders = client.get(section_url(funds_section, f"transactions?account_id={account_id}"))
     assert analysis.status_code == 200
     assert len(analysis.json()["positions"]) == 1
     assert analysis.json()["realized_pnl"] == pytest.approx(0)
@@ -106,16 +175,15 @@ def test_fund_performance_uses_market_history_and_filters_by_account(
 def test_fund_performance_rejects_an_incomplete_custom_range(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
-    response = client.get("/api/investment-performance/fund?account_id=all&start=2026-01-01")
+    client, user = traded_context
+    funds_section = section_for(user.memberships.get().workspace, "funds")
+    response = client.get(section_url(funds_section, "performance?account_id=all&start=2026-01-01"))
     assert response.status_code == 400
     assert response.json()["error"] == "Debes indicar fecha inicial y final"
 
 
 def _workspace_client(slug: str) -> tuple[Workspace, APIClient]:
     workspace = Workspace.objects.create(name=slug, slug=slug, base_currency="EUR")
-    from apps.users.models import User
-
     user = User.objects.create_user(email=f"{slug}@example.com", password="password123")
     WorkspaceMembership.objects.create(workspace=workspace, user=user, role="owner")
     client = APIClient()
@@ -392,39 +460,20 @@ def test_canonical_endpoint_serves_all_kinds_and_removes_legacy_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace, client = _workspace_client("performance-api")
-    fund_account = Account.objects.create(
-        workspace=workspace,
-        name="Funds",
-        kind=Account.Kind.FUNDS,
-        currency="EUR",
-        external_id="legacy:funds:1",
+    funds_sec, fund_account, _ = _seed_section_position(
+        workspace, "funds", kind=Instrument.Kind.FUND, identity="FUND"
     )
-    rows_by_kind = {
-        "fund": [_record(1, "FUND", "2026-01-01", "SUSCRIPCION", 1, 100)],
-        "stock": [_record(1, "STOCK", "2026-01-01", "Compra", 1, 100, kind="stock")],
-        "crypto": [_record(1, "BTC", "2026-01-01", "Compra", 1, 100, kind="crypto")],
-    }
-    kind_names = {"fund": "fund", "stock": "stock", "crypto": "crypto"}
-
-    monkeypatch.setattr(
-        performance_views,
-        "transaction_calculation_rows",
-        lambda _request, kind, _selected_account=None: rows_by_kind[kind_names[str(kind)]],
+    stocks_sec, _, _ = _seed_section_position(
+        workspace, "stocks_etfs", kind=Instrument.Kind.STOCK, identity="STOCK"
     )
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda _request, _scheme, asset: type(
-            "InstrumentStub",
-            (),
-            {"kind": "crypto" if asset == "BTC" else "fund" if asset == "FUND" else "stock"},
-        )(),
+    crypto_sec, _, _ = _seed_section_position(
+        workspace, "crypto", kind=Instrument.Kind.CRYPTO, identity="BTC"
     )
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda instrument: instrument.kind)
     monkeypatch.setattr(
         performance_views,
         "yahoo_chart",
-        lambda ticker, **_kwargs: ({"currency": "EUR"}, [{"fecha": "2026-01-01", "precio": 110}]),
+        lambda _ticker, **_kwargs: ({"currency": "EUR"}, [{"fecha": "2026-01-01", "precio": 110}]),
     )
     monkeypatch.setattr(
         performance_views,
@@ -434,8 +483,8 @@ def test_canonical_endpoint_serves_all_kinds_and_removes_legacy_alias(
         },
     )
 
-    for kind in ("fund", "stock", "crypto"):
-        response = client.get(f"/api/investment-performance/{kind}")
+    for section in (funds_sec, stocks_sec, crypto_sec):
+        response = client.get(section_url(section, "performance"))
         assert response.status_code == 200
         assert set(response.json()) == {"range", "account_id", "base_currency", "data"}
         assert response.json()["base_currency"] == workspace.base_currency
@@ -443,7 +492,9 @@ def test_canonical_endpoint_serves_all_kinds_and_removes_legacy_alias(
 
     alias = client.get("/api/account-performance")
     assert alias.status_code == 404
-    canonical_account = client.get(f"/api/investment-performance/fund?account_id={fund_account.pk}")
+    canonical_account = client.get(
+        section_url(funds_sec, f"performance?account_id={fund_account.pk}")
+    )
     assert canonical_account.status_code == 200
     assert canonical_account.json()["account_id"] == str(fund_account.pk)
 
@@ -451,50 +502,58 @@ def test_canonical_endpoint_serves_all_kinds_and_removes_legacy_alias(
 @pytest.mark.django_db
 def test_performance_rejects_wrong_kind_foreign_accounts_and_invalid_ranges() -> None:
     workspace, client = _workspace_client("performance-isolation")
+    funds_section = section_for(workspace, "funds")
+    stocks_section = section_for(workspace, "stocks_etfs")
     stock_account = Account.objects.create(
         workspace=workspace,
+        section=stocks_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         name="Stocks",
         kind=Account.Kind.STOCKS,
         currency="EUR",
         external_id="legacy:stocks:7",
     )
     foreign = Workspace.objects.create(name="Foreign", slug="performance-foreign")
+    foreign_funds = section_for(foreign, "funds")
     foreign_account = Account.objects.create(
         workspace=foreign,
+        section=foreign_funds,
+        tracking_mode=Account.TrackingMode.TRADED,
         name="Funds",
         kind=Account.Kind.FUNDS,
         currency="EUR",
         external_id="legacy:funds:8",
     )
+    savings_section = section_for(workspace, "savings")
 
-    wrong_kind = client.get(f"/api/investment-performance/fund?account_id={stock_account.pk}")
-    foreign_response = client.get(
-        f"/api/investment-performance/fund?account_id={foreign_account.pk}"
+    wrong_kind = client.get(
+        section_url(funds_section, f"performance?account_id={stock_account.pk}")
     )
-    invalid_account = client.get("/api/investment-performance/fund?account_id=not-a-uuid")
-    incomplete = client.get("/api/investment-performance/fund?start=2026-01-01")
-    reversed_range = client.get("/api/investment-performance/fund?start=2026-02-01&end=2026-01-01")
-    invalid_kind = client.get("/api/investment-performance/bond")
+    foreign_response = client.get(
+        section_url(funds_section, f"performance?account_id={foreign_account.pk}")
+    )
+    invalid_account = client.get(section_url(funds_section, "performance?account_id=not-a-uuid"))
+    incomplete = client.get(section_url(funds_section, "performance?start=2026-01-01"))
+    reversed_range = client.get(
+        section_url(funds_section, "performance?start=2026-02-01&end=2026-01-01")
+    )
+    wrong_engine = client.get(section_url(savings_section, "performance"))
 
     assert wrong_kind.status_code == 404
     assert foreign_response.status_code == 404
     assert invalid_account.status_code == 400
     assert incomplete.status_code == 400
     assert reversed_range.status_code == 400
-    assert invalid_kind.status_code == 400
+    assert wrong_engine.status_code == 400
 
 
 @pytest.mark.django_db
 def test_custom_bounds_are_inclusive_and_history_uses_point_date_fx(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _workspace, client = _workspace_client("performance-custom")
-    rows = [_record(1, "FUND", "2026-01-01", "SUSCRIPCION", 1, 100)]
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda *_args: type("InstrumentStub", (), {"kind": "fund"})(),
+    workspace, client = _workspace_client("performance-custom")
+    funds_section, _, _ = _seed_section_position(
+        workspace, "funds", kind=Instrument.Kind.FUND, identity="FUND"
     )
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "FUND")
     monkeypatch.setattr(
@@ -522,7 +581,7 @@ def test_custom_bounds_are_inclusive_and_history_uses_point_date_fx(
         },
     )
 
-    response = client.get("/api/investment-performance/fund?start=2026-01-01&end=2026-02-01")
+    response = client.get(section_url(funds_section, "performance?start=2026-01-01&end=2026-02-01"))
 
     assert response.status_code == 200
     assert response.json()["range"] == "2026-01-01_2026-02-01"
@@ -548,19 +607,33 @@ def test_custom_bounds_are_inclusive_and_history_uses_point_date_fx(
 def test_named_range_bounds_exclude_old_and_future_transactions_but_keep_terminal_sale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _workspace, client = _workspace_client("performance-named-bounds")
-    rows = [
-        _record(1, "FUND", "2025-01-01", "SUSCRIPCION", 1, 100),
-        _record(1, "FUND", "2026-08-22", "REEMBOLSO", 1, 130),
-        _record(1, "FUND", "2026-08-24", "SUSCRIPCION", 1, 200),
-    ]
-    monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 8, 23))
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda *_args: type("InstrumentStub", (), {"kind": "fund"})(),
+    workspace, client = _workspace_client("performance-named-bounds")
+    funds_section, account, instrument = _seed_section_position(
+        workspace, "funds", kind=Instrument.Kind.FUND, identity="FUND", trade_date="2025-01-01"
     )
+    for day, op, amount in (
+        ("2026-08-22", Transaction.OperationType.SELL, Decimal("130")),
+        ("2026-08-24", Transaction.OperationType.BUY, Decimal("200")),
+    ):
+        Transaction.objects.create(
+            account=account,
+            instrument=instrument,
+            trade_date=date.fromisoformat(day),
+            operation_type=op,
+            cash_flow_type=Transaction.CashFlowType.WITHDRAWAL
+            if op == Transaction.OperationType.SELL
+            else Transaction.CashFlowType.CONTRIBUTION,
+            quantity=Decimal("1"),
+            unit_price=amount,
+            net_amount=amount,
+            fee=Decimal("0"),
+            currency="EUR",
+            base_currency="EUR",
+            base_unit_price=amount,
+            base_net_amount=amount,
+            base_fee=Decimal("0"),
+        )
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 8, 23))
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "FUND")
     monkeypatch.setattr(
         performance_views,
@@ -578,7 +651,7 @@ def test_named_range_bounds_exclude_old_and_future_transactions_but_keep_termina
         },
     )
 
-    response = client.get("/api/investment-performance/fund?range=6m")
+    response = client.get(section_url(funds_section, "performance?range=6m"))
 
     assert response.status_code == 200
     assert [point["date"] for point in response.json()["data"]] == [
@@ -593,15 +666,11 @@ def test_named_range_bounds_exclude_old_and_future_transactions_but_keep_termina
 def test_transient_history_failure_retries_on_next_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _workspace, client = _workspace_client("performance-failure")
-    rows = [_record(1, "FUND", "2026-01-01", "SUSCRIPCION", 1, 100)]
-    calls: list[int] = []
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda *_args: type("InstrumentStub", (), {"kind": "fund"})(),
+    workspace, client = _workspace_client("performance-failure")
+    funds_section, _, _ = _seed_section_position(
+        workspace, "funds", kind=Instrument.Kind.FUND, identity="FUND"
     )
+    calls: list[int] = []
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "FUND")
 
     def chart(*_args: object, **_kwargs: object) -> tuple[dict[str, str], list[dict[str, object]]]:
@@ -619,8 +688,8 @@ def test_transient_history_failure_retries_on_next_request(
         },
     )
 
-    first = client.get("/api/investment-performance/fund")
-    second = client.get("/api/investment-performance/fund")
+    first = client.get(section_url(funds_section, "performance"))
+    second = client.get(section_url(funds_section, "performance"))
 
     assert first.json()["data"] == []
     assert second.json()["data"][0]["value"] == 110.0
@@ -628,18 +697,14 @@ def test_transient_history_failure_retries_on_next_request(
 
 
 @pytest.mark.django_db
-def test_successful_history_is_reloaded_on_next_request(
+def test_successful_history_is_reloaded_after_cache_invalidation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _workspace, client = _workspace_client("performance-history-refresh")
-    rows = [_record(1, "FUND", "2026-01-01", "SUSCRIPCION", 1, 100)]
-    calls: list[int] = []
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda *_args: type("InstrumentStub", (), {"kind": "fund"})(),
+    workspace, client = _workspace_client("performance-history-refresh")
+    funds_section, _, instrument = _seed_section_position(
+        workspace, "funds", kind=Instrument.Kind.FUND, identity="FUND"
     )
+    calls: list[int] = []
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "FUND")
 
     def chart(*_args: object, **_kwargs: object) -> tuple[dict[str, str], list[dict[str, object]]]:
@@ -655,9 +720,13 @@ def test_successful_history_is_reloaded_on_next_request(
         },
     )
 
-    query = "?start=2026-01-01&end=2026-02-01"
-    first = client.get(f"/api/investment-performance/fund{query}")
-    second = client.get(f"/api/investment-performance/fund{query}")
+    query = "performance?start=2026-01-01&end=2026-02-01"
+    first = client.get(section_url(funds_section, query))
+    warm = client.get(section_url(funds_section, query))
+    assert warm.json() == first.json()
+    assert len(calls) == 1
+    invalidate_instrument_chart_cache(instrument.pk)
+    second = client.get(section_url(funds_section, query))
 
     assert first.json()["data"][0]["value"] == 110.0
     assert second.json()["data"][0]["value"] == 120.0
@@ -668,19 +737,19 @@ def test_successful_history_is_reloaded_on_next_request(
 def test_transient_ticker_discovery_failure_retries_on_next_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _workspace, client = _workspace_client("performance-ticker-failure")
-    rows = [_record(1, "FUND", "2026-01-01", "SUSCRIPCION", 1, 100)]
+    workspace, client = _workspace_client("performance-ticker-failure")
+    funds_section, _, _ = _seed_section_position(
+        workspace, "funds", kind=Instrument.Kind.FUND, identity="FUND"
+    )
     discoveries: list[int] = []
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
 
-    def instrument(*_args: object) -> object:
+    def ticker(_instrument: object) -> str:
         discoveries.append(1)
         if len(discoveries) == 1:
             raise MarketDataError("temporary ticker failure")
-        return type("InstrumentStub", (), {"kind": "fund"})()
+        return "FUND"
 
-    monkeypatch.setattr(performance_views, "workspace_instrument", instrument)
-    monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "FUND")
+    monkeypatch.setattr(performance_views, "yahoo_ticker", ticker)
     monkeypatch.setattr(
         performance_views,
         "yahoo_chart",
@@ -694,8 +763,8 @@ def test_transient_ticker_discovery_failure_retries_on_next_request(
         },
     )
 
-    first = client.get("/api/investment-performance/fund")
-    second = client.get("/api/investment-performance/fund")
+    first = client.get(section_url(funds_section, "performance"))
+    second = client.get(section_url(funds_section, "performance"))
 
     assert first.json()["data"] == []
     assert second.json()["data"][0]["value"] == 110.0
@@ -707,22 +776,10 @@ def test_performance_recalculates_after_stock_split_mutation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace, client = _workspace_client("performance-split-cache")
-    instrument = Instrument.objects.create(kind="stock", name="Stock", quote_currency="EUR")
-    InstrumentIdentifier.objects.create(
-        instrument=instrument,
-        scheme=InstrumentIdentifier.Scheme.ISIN,
-        value="STOCK",
-        is_primary=True,
+    stocks_section, _, instrument = _seed_section_position(
+        workspace, "stocks_etfs", kind=Instrument.Kind.STOCK, identity="STOCK"
     )
-    WorkspaceInstrument.objects.create(workspace=workspace, instrument=instrument)
-    rows = [_record(1, "STOCK", "2026-01-01", "buy", 1, 100, kind="stock")]
     calculations: list[int] = []
-    monkeypatch.setattr(performance_views, "transaction_calculation_rows", lambda *_args: rows)
-    monkeypatch.setattr(
-        performance_views,
-        "workspace_instrument",
-        lambda *_args: type("InstrumentStub", (), {"kind": "stock"})(),
-    )
     monkeypatch.setattr(performance_views, "yahoo_ticker", lambda _instrument: "STOCK")
     monkeypatch.setattr(
         performance_views,
@@ -737,27 +794,19 @@ def test_performance_recalculates_after_stock_split_mutation(
         },
     )
 
-    def calculate(*_args: object, **_kwargs: object) -> list[dict[str, object]]:
+    def calculate(*_args: Any, **_kwargs: Any) -> list[PerformanceValuation]:
         calculations.append(1)
-        value = len(calculations)
-        return [
-            {
-                "fecha": "2026-01-01",
-                "valor": value,
-                "invertido": 100,
-                "pnl": value,
-                "pnl_pct": value,
-            }
-        ]
+        value = Decimal(len(calculations))
+        return [PerformanceValuation("2026-01-01", value, Decimal("100"), value, Decimal("100"))]
 
-    monkeypatch.setattr(performance_views, "calculate_investment_performance", calculate)
+    monkeypatch.setattr(section_traded_queries, "investment_performance_valuations", calculate)
 
-    first = client.get("/api/investment-performance/stock")
+    first = client.get(section_url(stocks_section, "performance"))
     assert first.status_code == 200
     assert first.json()["data"][0]["value"] == 1
 
     response = client.post(
-        "/api/stock-splits",
+        section_url(stocks_section, "splits"),
         {
             "instrument_id": str(instrument.pk),
             "effective_date": "2026-02-01",
@@ -767,7 +816,86 @@ def test_performance_recalculates_after_stock_split_mutation(
     )
 
     assert response.status_code == 200
-    second = client.get("/api/investment-performance/stock")
+    second = client.get(section_url(stocks_section, "performance"))
     assert second.status_code == 200
     assert second.json()["data"][0]["value"] == 2
     assert len(calculations) == 2
+
+
+@pytest.mark.django_db
+def test_performance_carries_prior_close_across_window_boundary_holiday(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Assets closed on window_start (e.g. EU holiday while US trades) use their prior close."""
+    workspace, client = _workspace_client("performance-boundary-holiday")
+    funds_section, _, us_fund = _seed_section_position(
+        workspace,
+        "funds",
+        kind=Instrument.Kind.FUND,
+        identity="US0000000001",
+        trade_date="2025-06-01",
+        quantity=Decimal("10"),
+        net_amount=Decimal("100"),
+    )
+    _, _, eu_fund = _seed_section_position(
+        workspace,
+        "funds",
+        kind=Instrument.Kind.FUND,
+        identity="EU0000000002",
+        trade_date="2025-06-01",
+        quantity=Decimal("10"),
+        net_amount=Decimal("900"),
+    )
+    MarketPrice.objects.create(
+        instrument=eu_fund,
+        quoted_at=datetime(2025, 12, 23, 0, 0, tzinfo=UTC),
+        granularity=MarketPrice.Granularity.DAY,
+        close=Decimal("95"),
+        currency="EUR",
+        source="yahoo",
+    )
+
+    monkeypatch.setattr(
+        performance_views,
+        "yahoo_ticker",
+        lambda inst: "USFUND" if inst.pk == us_fund.pk else "EUFUND",
+    )
+
+    def fake_chart(ticker: str, **_kwargs: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        if ticker == "USFUND":
+            return (
+                {"currency": "EUR"},
+                [
+                    {"fecha": "2025-12-26", "precio": 11},
+                    {"fecha": "2025-12-29", "precio": 11.2},
+                ],
+            )
+        return (
+            {"currency": "EUR"},
+            [
+                {"fecha": "2025-12-29", "precio": 96},
+            ],
+        )
+
+    monkeypatch.setattr(performance_views, "yahoo_chart", fake_chart)
+    monkeypatch.setattr(
+        performance_views,
+        "rates_to_base",
+        lambda _quote, _base, dates, **_kwargs: {
+            value: FxConversion(Decimal("1"), value, "test") for value in dates
+        },
+    )
+
+    response = client.get(
+        section_url(funds_section, "performance"),
+        {"start": "2025-12-26", "end": "2025-12-29"},
+    )
+    assert response.status_code == 200
+    points = response.json()["data"]
+    assert [point["date"] for point in points] == ["2025-12-26", "2025-12-29"]
+    # 2025-12-26 carries EU fund's 2025-12-23 close (10*95 = 950) + US fund (10*11 = 110) = 1060
+    assert points[0]["value"] == 1060.0
+    assert points[0]["invested"] == 1000.0
+    # 2025-12-29 uses both fresh closes: 10*96 + 10*11.2 = 1072
+    assert points[1]["value"] == 1072.0
+    assert points[1]["invested"] == 1000.0

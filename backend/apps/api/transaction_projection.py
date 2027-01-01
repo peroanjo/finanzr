@@ -203,6 +203,6 @@ def transaction_row(item: Transaction) -> dict[str, Any]:
         "provider_operation_type": item.provider_operation_type,
     }
     row["symbol" if is_crypto else "isin"] = internal["symbol" if is_crypto else "isin"]
-    if instrument.kind == Instrument.Kind.STOCK:
+    if instrument.kind in {Instrument.Kind.STOCK, Instrument.Kind.ETF}:
         row["is_saveback"] = item.is_saveback
     return row

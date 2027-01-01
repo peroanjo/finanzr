@@ -69,10 +69,15 @@ def test_only_admin_can_list_and_create_users() -> None:
 
 @pytest.mark.django_db
 def test_administratively_created_user_cannot_read_the_creators_balances() -> None:
+    from tests.section_helpers import section_for, section_url
+
     workspace = Workspace.objects.create(name="Creator", slug="creator")
     admin = create_member(workspace, "admin@example.com", User.Role.ADMIN)
+    creator_section = section_for(workspace, "savings")
     Account.objects.create(
         workspace=workspace,
+        section=creator_section,
+        tracking_mode=Account.TrackingMode.BALANCE,
         name="Creator secret balance",
         kind=Account.Kind.SAVINGS,
         external_id="synthetic:creator-account",
@@ -94,10 +99,12 @@ def test_administratively_created_user_cannot_read_the_creators_balances() -> No
 
     created = User.objects.get(email="isolated@example.com")
     client.force_authenticate(created)
-    balances = client.get("/api/savings/accounts")
+    sections = client.get("/api/sections")
+    creator_accounts = client.get(section_url(creator_section, "accounts"))
 
-    assert balances.status_code == 200
-    assert balances.json() == []
+    assert sections.status_code == 200
+    assert sections.json() == []
+    assert creator_accounts.status_code == 404
     assert not WorkspaceMembership.objects.filter(user=created, workspace=workspace).exists()
 
 

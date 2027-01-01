@@ -131,7 +131,12 @@ export const settingsMessages = defineMessageCatalog(
       interfaceDescription: "Language and appearance",
       sectionsDescription: "Overview and investment settings",
       sectionsOptionsAria: "Finanzr section settings",
+      sectionsManageTab: "Sections",
+      sectionsManageSubtitle: "Workspace structure",
       overviewSection: "Overview",
+      portfolioSection: "Portfolio",
+      installationSection: "Installation",
+      installationDefaultsSubtitle: "Default starter kit",
       interfaceOptionsAria: "Interface options",
       languageCategory: "Language",
       regionalPreference: "Regional preference",
@@ -164,7 +169,7 @@ export const settingsMessages = defineMessageCatalog(
       withholdings: "Withholdings",
       summarySources: "Overview sources",
       summarySourcesDescription:
-        "Choose which balances belong in your net worth overview.",
+        "Choose which sections and manual assets belong in your Overview (evolution and positions).",
       summarySourcesAria: "Overview source preference",
       summarySourcesOptionsAria: "Overview source options",
       summarySourcesAvailable: "Available sources",
@@ -178,8 +183,42 @@ export const settingsMessages = defineMessageCatalog(
       summarySourcesError: "Unable to update overview sources",
       summarySourcesScopePersonal: "Personal preference",
       summarySourcesScopeInstallation: "Following installation default",
+      summarySourcesScopeWorkspaceDefault: "Following workspace defaults",
       summarySourcesHint:
         "Select one or more sources and use the arrows to move them between lists.",
+      summarySectionsHint:
+        "Toggle which active workspace sections and manual assets count toward your Overview evolution and position breakdown.",
+      summarySectionsReset: "Reset to workspace defaults",
+      summarySectionsResetSaved: "Overview reset to workspace defaults",
+      manualAssetsLabel: "Manual assets",
+      manualAssetsDescription:
+        "Manual positions managed from the Overview Positions tab.",
+      workspaceDefaultBadge: "Workspace default",
+      portfolioSources: "Portfolio sections",
+      portfolioSourcesDescription:
+        "Choose which active workspace sections (balance accounts, traded portfolios, cash-flow projects) and manual assets appear in your Portfolio exposure.",
+      portfolioSourcesAria: "Portfolio section preference",
+      portfolioSourcesHint:
+        "Every workspace member can customize their own Portfolio composition without changing workspace defaults.",
+      portfolioSourcesEmpty:
+        "This workspace has no active sections yet. You can still toggle manual assets below.",
+      portfolioSourcesSave: "Save portfolio preferences",
+      portfolioSourcesSaved: "Portfolio preferences updated",
+      portfolioSourcesResetSaved: "Portfolio reset to workspace defaults",
+      portfolioSourcesError: "Unable to update portfolio preferences",
+      installationDefaultsTitle: "Installation defaults",
+      installationDefaultsIntro:
+        "Default starter kit applied when configuring new workspaces in this Finanzr installation.",
+      starterKitTitle: "Default starter kit",
+      starterKitHelp:
+        "Template bundle suggested when configuring a new empty workspace.",
+      starterKitLabel: "Default starter kit",
+      starterKitBadge: "Default kit",
+      saveStarterKit: "Save starter kit",
+      starterKitSaved: "Default starter kit updated",
+      starterKitError: "Unable to update the default starter kit",
+      adminsOnlyStarterKitNotice:
+        "Only administrators can update the installation default starter kit.",
       withholdingsDescription: "Taxes and applied rates",
       withholdingsOptionsAria: "Withholding options",
       crowdfunding: "Crowdfunding",
@@ -386,7 +425,12 @@ export const settingsMessages = defineMessageCatalog(
       interfaceDescription: "Idioma y apariencia",
       sectionsDescription: "Resumen y configuración de inversiones",
       sectionsOptionsAria: "Configuración de las secciones de Finanzr",
+      sectionsManageTab: "Secciones",
+      sectionsManageSubtitle: "Estructura del espacio",
       overviewSection: "Resumen",
+      portfolioSection: "Portfolio",
+      installationSection: "Instalación",
+      installationDefaultsSubtitle: "Kit inicial predeterminado",
       interfaceOptionsAria: "Opciones de interfaz",
       languageCategory: "Idioma",
       regionalPreference: "Preferencia regional",
@@ -421,7 +465,7 @@ export const settingsMessages = defineMessageCatalog(
       withholdings: "Retenciones",
       summarySources: "Fuentes del resumen",
       summarySourcesDescription:
-        "Elige qué saldos forman parte de tu resumen patrimonial.",
+        "Elige qué secciones y activos manuales forman parte de tu Resumen (evolución y posiciones).",
       summarySourcesAria: "Preferencia de fuentes del resumen",
       summarySourcesOptionsAria: "Opciones de fuentes del resumen",
       summarySourcesAvailable: "Fuentes disponibles",
@@ -436,8 +480,46 @@ export const settingsMessages = defineMessageCatalog(
       summarySourcesScopePersonal: "Preferencia personal",
       summarySourcesScopeInstallation:
         "Siguiendo el predeterminado de la instalación",
+      summarySourcesScopeWorkspaceDefault:
+        "Siguiendo los predeterminados del espacio",
       summarySourcesHint:
         "Selecciona una o varias fuentes y usa las flechas para moverlas entre las listas.",
+      summarySectionsHint:
+        "Activa qué secciones del espacio y activos manuales forman parte de la evolución y el desglose de posiciones en tu Resumen.",
+      summarySectionsReset: "Restablecer predeterminados del espacio",
+      summarySectionsResetSaved:
+        "Resumen restablecido a los predeterminados del espacio",
+      manualAssetsLabel: "Activos manuales",
+      manualAssetsDescription:
+        "Posiciones manuales gestionadas desde la pestaña Posiciones del Resumen.",
+      workspaceDefaultBadge: "Predeterminado del espacio",
+      portfolioSources: "Secciones de Portfolio",
+      portfolioSourcesDescription:
+        "Elige qué secciones activas del espacio (cuentas de saldo, carteras cotizadas, proyectos de flujo) y activos manuales entran en tu exposición de Portfolio.",
+      portfolioSourcesAria: "Preferencia de secciones de Portfolio",
+      portfolioSourcesHint:
+        "Cada miembro del espacio puede personalizar su vista de Portfolio sin alterar los predeterminados del espacio.",
+      portfolioSourcesEmpty:
+        "Este espacio aún no tiene secciones activas. Puedes activar o desactivar los activos manuales debajo.",
+      portfolioSourcesSave: "Guardar preferencias de Portfolio",
+      portfolioSourcesSaved: "Preferencias de Portfolio actualizadas",
+      portfolioSourcesResetSaved:
+        "Portfolio restablecido a los predeterminados del espacio",
+      portfolioSourcesError:
+        "No se pudieron actualizar las preferencias de Portfolio",
+      installationDefaultsTitle: "Predeterminados de la instalación",
+      installationDefaultsIntro:
+        "Kit inicial predeterminado aplicado al configurar nuevos espacios en esta instalación de Finanzr.",
+      starterKitTitle: "Kit inicial predeterminado",
+      starterKitHelp:
+        "Conjunto de plantillas sugerido al configurar un nuevo espacio vacío.",
+      starterKitLabel: "Kit inicial predeterminado",
+      starterKitBadge: "Kit inicial",
+      saveStarterKit: "Guardar kit inicial",
+      starterKitSaved: "Kit inicial predeterminado actualizado",
+      starterKitError: "No se pudo actualizar el kit inicial predeterminado",
+      adminsOnlyStarterKitNotice:
+        "Solo los administradores pueden modificar el kit inicial predeterminado de la instalación.",
       withholdingsDescription: "Impuestos y tipos aplicables",
       withholdingsOptionsAria: "Opciones de retenciones",
       crowdfunding: "Crowdfunding",

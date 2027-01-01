@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import type { InvestmentOverviewPosition } from "../../domain/investments";
@@ -93,5 +94,18 @@ describe("InvestmentOverview", () => {
       .map((item) => item.text());
     expect(identifiers).toEqual(["LU0000000001", "US0000000002", "BTC"]);
     expect(uuids.some((uuid) => wrapper.text().includes(uuid))).toBe(false);
+    expect(wrapper.props("coverageNotice")).toBe("");
+    expect(wrapper.find(".fund-kpi-notice").exists()).toBe(false);
   });
+});
+
+it("uses native CSS selectors for the global investment dialog styles", () => {
+  const stylesheet = readFileSync(
+    "src/components/investments/investmentsNext.css",
+    "utf8",
+  );
+  expect(stylesheet).not.toContain(":deep(");
+  for (const element of ["label", "span", "input"]) {
+    expect(stylesheet).toContain(`.inv-dialog-fields ${element} {`);
+  }
 });

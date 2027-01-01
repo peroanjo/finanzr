@@ -440,10 +440,15 @@ describe("CryptoCandlestickChart", () => {
       is_saveback: false,
       chartAdjustment: {
         id: "stock-splits:split-test",
-        label: "Stock splits · 3:1 · 2025-06-10",
+        kind: "stock_splits" as const,
+        splits: [{ id: "split-test", ratio: 3, effective_date: "2025-06-10" }],
       },
     } as StockOrder & {
-      chartAdjustment: { id: string; label: string };
+      chartAdjustment: {
+        id: string;
+        kind: "stock_splits";
+        splits: Array<{ id: string; ratio: number; effective_date: string }>;
+      };
     };
     const syntheticPoints: NormalizedCandlestickChartPoint[] = [
       {
@@ -461,6 +466,7 @@ describe("CryptoCandlestickChart", () => {
         close: 11.4,
       },
     ];
+    applyLocale("es-ES", false);
     const wrapper = mount(CryptoCandlestickChart, {
       props: {
         points: syntheticPoints,
@@ -477,8 +483,78 @@ describe("CryptoCandlestickChart", () => {
       .replaceAll("\u00a0", " ");
     expect(detail).toContain("3 SYNTHETIC-ISIN · 11 € / ud.");
     expect(detail).toContain(
-      "Ajuste gráfico · Stock splits · 3:1 · 2025-06-10",
+      "Ajuste gráfico · Desdoblamientos · 3:1 · 2025-06-10",
     );
+    expect(detail).not.toContain("Stock splits");
+
+    applyLocale("en", false);
+    await wrapper.vm.$nextTick();
+    expect(
+      wrapper.get(".operation-tooltip").text().replaceAll("\u00a0", " "),
+    ).toContain("Chart adjustment · Stock splits · 3:1 · 2025-06-10");
+  });
+
+  it("uses custom price and quantity formatters with quantity_exact for small crypto assets", async () => {
+    applyLocale("en", false);
+    const tinyPoints: NormalizedCandlestickChartPoint[] = [
+      {
+        date: "2026-07-09",
+        open: 0.0004,
+        high: 0.00045,
+        low: 0.00038,
+        close: 0.00042,
+      },
+      {
+        date: "2026-07-10",
+        open: 0.00042,
+        high: 0.00048,
+        low: 0.00041,
+        close: 0.00046,
+      },
+    ];
+    const tinyOperation: CryptoOrder = {
+      ...operations[0],
+      id: "tiny-buy",
+      symbol: "SYN",
+      quantity: 0.000000123456789,
+      quantity_exact: "0.000000123456789012",
+      unit_price: 0.00042,
+      base_unit_price: 0.00042,
+      net_amount: 42,
+      base_net_amount: 42,
+    };
+    const formatSmallPrice = (value: number) =>
+      new Intl.NumberFormat("en", {
+        style: "currency",
+        currency: "EUR",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 7,
+      }).format(value);
+    const formatCryptoQuantity = (value: number | string) =>
+      new Intl.NumberFormat("en", {
+        maximumFractionDigits: 18,
+      }).format(value as number | `${number}`);
+
+    const wrapper = mount(CryptoCandlestickChart, {
+      props: {
+        points: tinyPoints,
+        operations: [tinyOperation],
+        averagePrice: 0.00042,
+        formatPrice: formatSmallPrice,
+        formatUnitPrice: formatSmallPrice,
+        formatQuantity: formatCryptoQuantity,
+      },
+    });
+
+    await wrapper.get(".operation-marker").trigger("pointerenter");
+    const detail = wrapper
+      .get(".operation-tooltip")
+      .text()
+      .replaceAll("\u00a0", " ");
+    expect(detail).toContain("0.000000123456789012 SYN");
+    expect(detail).toContain("€0.00042 / unit");
+    expect(detail).not.toContain("€0 / unit");
+    expect(detail).not.toContain("€0.00 / unit");
   });
 
   it("translates chart details and regional formats to English", async () => {

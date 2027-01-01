@@ -10,7 +10,7 @@ from apps.imports.models import ImportBatch, ImportIssue
 from apps.market_data.models import Instrument, InstrumentIdentifier, WorkspaceInstrument
 from apps.transactions.models import Transaction
 from apps.users.models import User
-from apps.workspaces.models import Workspace
+from apps.workspaces.models import Workspace, WorkspaceSection
 from django.utils.translation import override
 
 pytestmark = pytest.mark.django_db
@@ -123,6 +123,27 @@ def test_unexpected_record_failure_rolls_back_batch_and_first_trade(
 
     assert not ImportBatch.objects.filter(account=crypto_account).exists()
     assert not Transaction.objects.filter(account=crypto_account).exists()
+    assert not Instrument.objects.exists()
+
+
+def test_incompatible_section_rejects_import_and_rolls_back_batch(crypto_account: Account) -> None:
+    crypto_account.section = WorkspaceSection.objects.create(
+        workspace=crypto_account.workspace,
+        name="Synthetic ETFs",
+        slug="etfs",
+        engine="traded_portfolio",
+        config={"allowed_instrument_kinds": ["etf"]},
+    )
+    crypto_account.save(update_fields=("section",))
+
+    with (
+        override("en"),
+        pytest.raises(services.ImportPersistenceError, match="asset does not belong"),
+    ):
+        import_crypto(crypto_account, HEADER + TRADE)
+
+    assert not ImportBatch.objects.filter(account=crypto_account).exists()
+    assert not crypto_account.transactions.exists()
     assert not Instrument.objects.exists()
 
 

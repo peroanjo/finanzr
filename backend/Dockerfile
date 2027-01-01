@@ -27,8 +27,16 @@ CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 
 FROM base AS production
 
+ARG FINANZR_GIT_BRANCH=
+ARG FINANZR_GIT_COMMIT=
+
+ENV FINANZR_GIT_BRANCH=${FINANZR_GIT_BRANCH} \
+    FINANZR_GIT_COMMIT=${FINANZR_GIT_COMMIT}
+
 RUN addgroup --system --gid 10001 finanzr \
-    && adduser --system --uid 10001 --ingroup finanzr --home /nonexistent --no-create-home finanzr
+    && adduser --system --uid 10001 --ingroup finanzr --home /nonexistent --no-create-home finanzr \
+    && mkdir -p /backups \
+    && chown finanzr:finanzr /backups
 
 COPY --chown=finanzr:finanzr backend /app/backend
 COPY --chown=finanzr:finanzr finanzr /app/finanzr

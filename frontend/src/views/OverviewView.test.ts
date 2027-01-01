@@ -1,9 +1,12 @@
 import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setWorkspaceContext } from "../api/client";
 import type { MonthlyPulseSeries } from "../components/overview/MonthlyPulseChart.vue";
 import { applyLocale, registerMessages } from "../i18n";
 import { viewMessagesA } from "../i18n/viewMessagesA";
+import { useSessionStore } from "../stores/session";
+import type { UserSession, WorkspaceSection } from "../types/api";
 
 registerMessages(viewMessagesA);
 
@@ -59,6 +62,26 @@ const defaultSummary = {
   total_interest: 45,
 };
 
+const cashflowSummary = {
+  ...defaultSummary,
+  total_real_estate: 1000,
+  net_worth: 3500,
+  has_cashflow_sections: true,
+  section_breakdown: [
+    {
+      section_id: "sec-crowd",
+      slug: "crowdfunding",
+      name: "Crowdfunding",
+      engine: "cashflow_projects",
+      patrimony_bucket: "invested",
+      icon: "building",
+      color: "",
+      value: 1000,
+      included: true,
+    },
+  ],
+};
+
 function okResponse(data: unknown) {
   return {
     ok: true,
@@ -89,24 +112,23 @@ describe("OverviewView", () => {
     fetchMock.mockImplementation(async (path: string) => {
       if (path === "/api/overview")
         return okResponse({ summary: defaultSummary, history });
-      if (path === "/api/real-estate") return okResponse([]);
       throw new Error(`Unexpected path: ${path}`);
     });
   });
 
   afterEach(() => {
     setWorkspaceContext(null);
+    setActivePinia(undefined);
   });
 
-  it("renders consolidated net worth, attribution math, allocation ledger, and period recalculation using two GET requests", async () => {
+  it("renders consolidated net worth, attribution math, allocation ledger, and period recalculation using one overview GET request", async () => {
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     await flushPromises();
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
       "/api/overview",
-      "/api/real-estate",
     ]);
 
     expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
@@ -343,7 +365,6 @@ describe("OverviewView", () => {
           history: propertyHistory,
         });
       }
-      if (path === "/api/real-estate") return okResponse([]);
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -396,7 +417,6 @@ describe("OverviewView", () => {
           history,
         });
       }
-      if (path === "/api/real-estate") return okResponse([]);
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -409,12 +429,12 @@ describe("OverviewView", () => {
     );
     expect(wrapper.find(".ca-maturity").exists()).toBe(false);
     expect(refreshCount).toBe(1);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
     await flushPromises();
     expect(refreshCount).toBe(2);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
       "2,00 €",
     );
@@ -453,7 +473,6 @@ describe("OverviewView", () => {
           ],
         });
       }
-      if (path === "/api/real-estate") return okResponse([]);
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -489,21 +508,15 @@ describe("OverviewView", () => {
     fetchMock.mockImplementation(async (path: string) => {
       if (path === "/api/overview") {
         return okResponse({
-          summary: {
-            total_savings: 1800,
-            total_investments: 700,
-            total_real_estate: 1000,
-            net_worth: 3500,
-            net_worth_change: 200,
-            total_interest: 45,
-          },
+          summary: cashflowSummary,
           history,
         });
       }
-      if (path === "/api/real-estate") {
+      if (path === "/api/sections/sec-crowd/projects") {
         return okResponse([
           {
             id: "11111111-1111-4111-8111-111111111111",
+            section_id: "sec-crowd",
             name: "Madrid Norte",
             platform: "Urbanitae",
             status: "active",
@@ -522,6 +535,7 @@ describe("OverviewView", () => {
             movements: [],
             origin: "",
             tax_rate: null,
+            effective_default_tax_rate: 19,
             currency: "EUR",
           },
         ]);
@@ -559,15 +573,15 @@ describe("OverviewView", () => {
     wrapper.unmount();
   });
 
-  it("keeps overview data visible when /api/real-estate fails", async () => {
+  it("keeps overview data visible when a cashflow section projects request fails", async () => {
     fetchMock.mockImplementation(async (path: string) => {
       if (path === "/api/overview")
-        return okResponse({ summary: defaultSummary, history });
-      if (path === "/api/real-estate")
+        return okResponse({ summary: cashflowSummary, history });
+      if (path === "/api/sections/sec-crowd/projects")
         return {
           ok: false,
           status: 500,
-          json: async () => ({ detail: "Real estate unavailable" }),
+          json: async () => ({ detail: "Projects unavailable" }),
         };
       throw new Error(`Unexpected path: ${path}`);
     });
@@ -578,7 +592,7 @@ describe("OverviewView", () => {
 
     expect(wrapper.find(".ov-error").exists()).toBe(false);
     expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
-      "2700,00 €",
+      "3500,00 €",
     );
     expect(wrapper.find(".ca-maturity").exists()).toBe(false);
     wrapper.unmount();
@@ -596,7 +610,6 @@ describe("OverviewView", () => {
           ? firstOverview.promise
           : secondOverview.promise;
       }
-      if (path === "/api/real-estate") return Promise.resolve(okResponse([]));
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -634,7 +647,6 @@ describe("OverviewView", () => {
           ? thirdOverview.promise
           : fourthOverview.promise;
       }
-      if (path === "/api/real-estate") return Promise.resolve(okResponse([]));
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -675,7 +687,8 @@ describe("OverviewView", () => {
     fetchMock.mockImplementation((path: string, init?: RequestInit) => {
       signals.push(init?.signal ?? undefined);
       if (path === "/api/overview") return overviewRequest.promise;
-      if (path === "/api/real-estate") return projectsRequest.promise;
+      if (path === "/api/sections/sec-crowd/projects")
+        return projectsRequest.promise;
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -683,15 +696,16 @@ describe("OverviewView", () => {
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
     try {
-      expect(signals).toHaveLength(2);
+      expect(signals).toHaveLength(1);
 
       overviewRequest.resolve(
         okResponse({
-          summary: { ...defaultSummary, net_worth: 9999 },
+          summary: { ...cashflowSummary, net_worth: 9999 },
           history,
         }),
       );
       await flushPromises();
+      expect(signals).toHaveLength(2);
 
       setWorkspaceContext("synthetic-shared");
       expect(signals[1]?.aborted).toBe(true);
@@ -704,20 +718,17 @@ describe("OverviewView", () => {
       expect(wrapper.text()).not.toContain("9999,00");
 
       const nextOverview = createDeferred<ReturnType<typeof okResponse>>();
-      const nextProjects = createDeferred<ReturnType<typeof okResponse>>();
       fetchMock.mockImplementation((path: string, init?: RequestInit) => {
         signals.push(init?.signal ?? undefined);
         if (path === "/api/overview") return nextOverview.promise;
-        if (path === "/api/real-estate") return nextProjects.promise;
         throw new Error(`Unexpected path: ${path}`);
       });
 
       window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
-      expect(signals).toHaveLength(4);
+      expect(signals).toHaveLength(3);
 
       setWorkspaceContext("synthetic-third");
       expect(signals[2]?.aborted).toBe(true);
-      expect(signals[3]?.aborted).toBe(true);
 
       nextOverview.resolve(
         okResponse({
@@ -725,7 +736,6 @@ describe("OverviewView", () => {
           history,
         }),
       );
-      nextProjects.resolve(okResponse([]));
       await flushPromises();
 
       expect(wrapper.find(".ov-loading").exists()).toBe(true);
@@ -738,17 +748,15 @@ describe("OverviewView", () => {
 
   it("ignores late responses after unmount and stops listening for reloads", async () => {
     const overviewRequest = createDeferred<ReturnType<typeof okResponse>>();
-    const projectsRequest = createDeferred<ReturnType<typeof okResponse>>();
 
     fetchMock.mockImplementation((path: string) => {
       if (path === "/api/overview") return overviewRequest.promise;
-      if (path === "/api/real-estate") return projectsRequest.promise;
       throw new Error(`Unexpected path: ${path}`);
     });
 
     const { default: OverviewView } = await import("./OverviewView.vue");
     const wrapper = mount(OverviewView, { global: { stubs: chartStubs } });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
 
     wrapper.unmount();
     overviewRequest.resolve(
@@ -757,12 +765,11 @@ describe("OverviewView", () => {
         history,
       }),
     );
-    projectsRequest.reject(new Error("Late failure after unmount"));
     await flushPromises();
 
     window.dispatchEvent(new CustomEvent("finanzr:summary-sources-updated"));
     await flushPromises();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("ignores real fetch AbortErrors triggered by a workspace switch", async () => {
@@ -781,7 +788,7 @@ describe("OverviewView", () => {
           ? Promise.race([firstOverview.promise, abortOnSignal])
           : abortOnSignal;
       }
-      if (path === "/api/real-estate") return abortOnSignal;
+      if (path === "/api/sections/sec-crowd/projects") return abortOnSignal;
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -791,7 +798,7 @@ describe("OverviewView", () => {
     try {
       firstOverview.resolve(
         okResponse({
-          summary: { ...defaultSummary, net_worth: 9999 },
+          summary: { ...cashflowSummary, net_worth: 9999 },
           history,
         }),
       );
@@ -825,7 +832,6 @@ describe("OverviewView", () => {
         }
         return okResponse({ summary: defaultSummary, history });
       }
-      if (path === "/api/real-estate") return okResponse([]);
       throw new Error(`Unexpected path: ${path}`);
     });
 
@@ -850,11 +856,11 @@ describe("OverviewView", () => {
     }
   });
 
-  it("degrades /api/real-estate to an empty list when it aborts without a workspace change", async () => {
+  it("degrades section projects to an empty list when it aborts without a workspace change", async () => {
     fetchMock.mockImplementation(async (path: string) => {
       if (path === "/api/overview")
-        return okResponse({ summary: defaultSummary, history });
-      if (path === "/api/real-estate") {
+        return okResponse({ summary: cashflowSummary, history });
+      if (path === "/api/sections/sec-crowd/projects") {
         throw new DOMException("The operation was aborted.", "AbortError");
       }
       throw new Error(`Unexpected path: ${path}`);
@@ -868,11 +874,624 @@ describe("OverviewView", () => {
       expect(wrapper.find(".ov-loading").exists()).toBe(false);
       expect(wrapper.find(".ov-error").exists()).toBe(false);
       expect(normalizeSpace(wrapper.get(".ov-net-worth").text())).toContain(
-        "2700,00 €",
+        "3500,00 €",
       );
       expect(wrapper.find(".ca-maturity").exists()).toBe(false);
     } finally {
       wrapper.unmount();
     }
+  });
+
+  it("renders dynamic section_breakdown with liquid/invested totals and skips /api/real-estate when has_cashflow_sections is false", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const sections: WorkspaceSection[] = [
+      {
+        id: "sec-cash",
+        workspace_id: "ws-1",
+        name: "Colchón",
+        slug: "colchon",
+        engine: "balance_accounts",
+        template_key: "savings",
+        patrimony_bucket: "liquid",
+        icon: "wallet",
+        color: "#148a62",
+        sort_order: 0,
+        include_in_net_worth: true,
+        include_in_portfolio: false,
+        archived_at: null,
+        owned_resource_count: 1,
+        incoming_share_count: 0,
+        config: { terminology_preset: "savings", allow_contributions: true },
+      },
+      {
+        id: "sec-etfs",
+        workspace_id: "ws-1",
+        name: "ETF globales",
+        slug: "etf-globales",
+        engine: "traded_portfolio",
+        template_key: "etfs_only",
+        patrimony_bucket: "invested",
+        icon: "layers",
+        color: "#2e8b8b",
+        sort_order: 1,
+        include_in_net_worth: true,
+        include_in_portfolio: true,
+        archived_at: null,
+        owned_resource_count: 1,
+        incoming_share_count: 0,
+        config: {
+          terminology_preset: "etfs",
+          allowed_instrument_kinds: ["etf"],
+          enable_transfers: false,
+          enable_splits: true,
+          enable_savebacks: true,
+          enable_candlesticks: true,
+        },
+      },
+    ];
+    useSessionStore().user = {
+      id: "u1",
+      email: "synthetic@example.com",
+      display_name: "Synthetic",
+      role: "user",
+      active_workspace_id: "ws-1",
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "Personal",
+          slug: "personal",
+          base_currency: "EUR",
+          role: "owner",
+        },
+      ],
+      language: "es-ES",
+      preferred_language: "es-ES",
+      default_language: "es-ES",
+      sections,
+    } as UserSession;
+
+    let overviewCalls = 0;
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/overview") {
+        overviewCalls += 1;
+        return okResponse({
+          summary: {
+            ...defaultSummary,
+            net_worth: 3000,
+            total_liquid: 1000,
+            total_invested: 2000,
+            has_cashflow_sections: false,
+            overview_include_manual_assets: true,
+            manual_assets_value: 250,
+            section_breakdown: [
+              {
+                section_id: "sec-cash",
+                slug: "colchon",
+                name: "Colchón",
+                engine: "balance_accounts",
+                patrimony_bucket: "liquid",
+                icon: "wallet",
+                color: "#148a62",
+                value: 1000,
+                included: true,
+              },
+              {
+                section_id: "sec-etfs",
+                slug: "etf-globales",
+                name: "ETF globales",
+                engine: "traded_portfolio",
+                patrimony_bucket: "invested",
+                icon: "layers",
+                color: "#2e8b8b",
+                value: 1750,
+                included: true,
+              },
+            ],
+          },
+          history,
+        });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { plugins: [pinia], stubs: chartStubs },
+    });
+    await flushPromises();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.map(([p]) => p)).toEqual(["/api/overview"]);
+
+    const links = wrapper.findAllComponents(RouterLinkStub);
+    expect(links.map((link) => link.props("to"))).toEqual([
+      "/s/etf-globales",
+      "/s/colchon",
+      "/?tab=positions",
+    ]);
+    expect(normalizeSpace(wrapper.get(".ca-buckets").text())).toContain(
+      "1000,00 €",
+    );
+    expect(normalizeSpace(wrapper.get(".ca-buckets").text())).toContain(
+      "2000,00 €",
+    );
+    expect(wrapper.find(".ca-maturity").exists()).toBe(false);
+
+    window.dispatchEvent(new CustomEvent("finanzr:sections-updated"));
+    window.dispatchEvent(
+      new CustomEvent("finanzr:overview-preferences-updated"),
+    );
+    await flushPromises();
+    expect(overviewCalls).toBe(3);
+    wrapper.unmount();
+  });
+
+  it("fetches maturities from included cashflow_projects sections and links to the section route", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const maturity = new Date();
+    maturity.setMonth(maturity.getMonth() + 1);
+    const maturityDate = [
+      maturity.getFullYear(),
+      String(maturity.getMonth() + 1).padStart(2, "0"),
+      String(maturity.getDate()).padStart(2, "0"),
+    ].join("-");
+
+    useSessionStore().user = {
+      id: "u1",
+      email: "synthetic@example.com",
+      display_name: "Synthetic",
+      role: "user",
+      active_workspace_id: "ws-1",
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "Personal",
+          slug: "personal",
+          base_currency: "EUR",
+          role: "owner",
+        },
+      ],
+      language: "es-ES",
+      preferred_language: "es-ES",
+      default_language: "es-ES",
+      sections: [
+        {
+          id: "sec-cf",
+          workspace_id: "ws-1",
+          name: "Préstamos P2P",
+          slug: "prestamos-p2p",
+          engine: "cashflow_projects",
+          template_key: "crowdlending_p2p",
+          patrimony_bucket: "invested",
+          icon: "handshake",
+          color: "",
+          sort_order: 0,
+          include_in_net_worth: true,
+          include_in_portfolio: true,
+          archived_at: null,
+          owned_resource_count: 1,
+          incoming_share_count: 0,
+          config: {
+            terminology_preset: "crowdlending",
+            default_tax_rate: null,
+          },
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/overview") {
+        return okResponse({
+          summary: {
+            ...defaultSummary,
+            has_cashflow_sections: true,
+            section_breakdown: [
+              {
+                section_id: "sec-cf",
+                slug: "prestamos-p2p",
+                name: "Préstamos P2P",
+                engine: "cashflow_projects",
+                patrimony_bucket: "invested",
+                icon: "handshake",
+                color: "",
+                value: 1500,
+                included: true,
+              },
+            ],
+          },
+          history,
+        });
+      }
+      if (path === "/api/sections/sec-cf/projects") {
+        return okResponse([
+          {
+            id: "proj-1",
+            section_id: "sec-cf",
+            name: "Proyecto Solar",
+            platform: "Mintos",
+            status: "active",
+            initial_capital: 1500,
+            new_capital: 1500,
+            returned_capital: 0,
+            realized_profit: 0,
+            net_realized_profit: 0,
+            expected_profit: 120,
+            net_expected_profit: 97.2,
+            expected_irr_percent: 8,
+            expected_term_months: 12,
+            start_date: "2025-01-01",
+            maturity_date: maturityDate,
+            return_date: null,
+            movements: [],
+            origin: "",
+            tax_rate: null,
+            effective_default_tax_rate: 19,
+            currency: "EUR",
+            workspace_id: "ws-1",
+            workspace_name: "Personal",
+            is_shared: false,
+            can_edit: true,
+            can_delete: true,
+          },
+        ]);
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { plugins: [pinia], stubs: chartStubs },
+    });
+    await flushPromises();
+
+    expect(fetchMock.mock.calls.map(([p]) => p)).toEqual([
+      "/api/overview",
+      "/api/sections/sec-cf/projects",
+    ]);
+    const maturityLink = wrapper
+      .findAllComponents(RouterLinkStub)
+      .find((link) => link.classes().includes("ca-maturity"));
+    expect(maturityLink?.props("to")).toBe("/s/prestamos-p2p");
+    expect(wrapper.get(".ca-maturity-name").text()).toBe("Proyecto Solar");
+    wrapper.unmount();
+  });
+
+  it("renders StarterKitOnboarding when the workspace has zero sections and no history", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useSessionStore().user = {
+      id: "u1",
+      email: "synthetic@example.com",
+      display_name: "Synthetic",
+      role: "user",
+      active_workspace_id: "ws-1",
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "Personal",
+          slug: "personal",
+          base_currency: "EUR",
+          role: "owner",
+        },
+      ],
+      language: "es-ES",
+      preferred_language: "es-ES",
+      default_language: "es-ES",
+      sections: [],
+    };
+
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/overview") {
+        return okResponse({
+          summary: {
+            total_savings: 0,
+            total_investments: 0,
+            total_real_estate: 0,
+            net_worth: 0,
+            net_worth_change: 0,
+            total_interest: 0,
+            has_cashflow_sections: false,
+            section_breakdown: [],
+          },
+          history: [],
+        });
+      }
+      if (path === "/api/section-templates") {
+        return okResponse({ templates: [], starter_kits: [] });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { plugins: [pinia], stubs: chartStubs },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(".sk-card").exists()).toBe(true);
+    expect(wrapper.find(".ov-hero").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("uses authoritative needs_onboarding flag to hide onboarding on non-empty workspaces with zero active sections", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    useSessionStore().user = {
+      id: "u1",
+      email: "synthetic@example.com",
+      display_name: "Synthetic",
+      role: "user",
+      active_workspace_id: "ws-1",
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "Personal",
+          slug: "personal",
+          base_currency: "EUR",
+          role: "owner",
+        },
+      ],
+      language: "es-ES",
+      preferred_language: "es-ES",
+      default_language: "es-ES",
+      sections: [],
+      needs_onboarding: false,
+    };
+
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/overview") {
+        return okResponse({
+          summary: {
+            total_savings: 0,
+            total_investments: 0,
+            total_real_estate: 0,
+            net_worth: 0,
+            net_worth_change: 0,
+            total_interest: 0,
+            has_cashflow_sections: false,
+            section_breakdown: [],
+            manual_assets_value: 0,
+          },
+          history: [],
+        });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { plugins: [pinia], stubs: chartStubs },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(".sk-card").exists()).toBe(false);
+    expect(wrapper.find(".ov-hero").exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("fires only one /api/overview fetch on updateOverviewPreferences and on StarterKitOnboarding apply", async () => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const session = useSessionStore();
+    const emptyUser: UserSession = {
+      id: "u1",
+      email: "synthetic@example.com",
+      display_name: "Synthetic",
+      role: "user",
+      active_workspace_id: "ws-1",
+      workspaces: [
+        {
+          id: "ws-1",
+          name: "Personal",
+          slug: "personal",
+          base_currency: "EUR",
+          role: "owner",
+        },
+      ],
+      language: "es-ES",
+      preferred_language: "es-ES",
+      default_language: "es-ES",
+      sections: [],
+      needs_onboarding: true,
+    };
+    const populatedUser: UserSession = {
+      ...emptyUser,
+      needs_onboarding: false,
+      sections: [
+        {
+          id: "sec-1",
+          workspace_id: "ws-1",
+          name: "Ahorro",
+          slug: "savings",
+          engine: "balance_accounts",
+          template_key: "savings",
+          patrimony_bucket: "liquid",
+          icon: "wallet",
+          color: "#148a62",
+          sort_order: 0,
+          include_in_net_worth: true,
+          include_in_portfolio: false,
+          archived_at: null,
+          owned_resource_count: 0,
+          incoming_share_count: 0,
+          config: { terminology_preset: "savings", allow_contributions: true },
+        },
+      ],
+    };
+    session.user = emptyUser;
+
+    let overviewCalls = 0;
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/auth/csrf") {
+        return okResponse({ csrfToken: "synthetic-csrf" });
+      }
+      if (path === "/api/overview") {
+        overviewCalls += 1;
+        return okResponse({
+          summary: {
+            total_savings: 0,
+            total_investments: 0,
+            total_real_estate: 0,
+            net_worth: 0,
+            net_worth_change: 0,
+            total_interest: 0,
+            has_cashflow_sections: false,
+            section_breakdown: [],
+          },
+          history: [],
+        });
+      }
+      if (path === "/api/section-templates") {
+        return okResponse({
+          templates: [
+            {
+              key: "savings",
+              name: "Ahorro",
+              description: "Ahorro",
+              engine: "balance_accounts",
+              patrimony_bucket: "liquid",
+              include_in_net_worth: true,
+              include_in_portfolio: false,
+              config: { terminology_preset: "savings" },
+            },
+          ],
+          starter_kits: [
+            {
+              key: "simple_saver",
+              name: "Ahorro sencillo",
+              description: "Ahorro",
+              template_keys: ["savings"],
+            },
+          ],
+        });
+      }
+      if (path === "/api/sections/apply-starter-kit") {
+        return okResponse(populatedUser.sections);
+      }
+      if (path === "/api/auth/me") {
+        return okResponse(populatedUser);
+      }
+      if (path === "/api/auth/preferences") {
+        return okResponse(populatedUser);
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { plugins: [pinia], stubs: chartStubs },
+    });
+    await flushPromises();
+    expect(overviewCalls).toBe(1);
+
+    // Apply starter kit -> should fire exactly 1 additional /api/overview fetch
+    await wrapper.get(".sk-apply-btn").trigger("click");
+    await flushPromises();
+    expect(overviewCalls).toBe(2);
+
+    // Save overview preferences -> should fire exactly 1 additional /api/overview fetch
+    await session.updateOverviewPreferences(["sec-1"], true);
+    await flushPromises();
+    expect(overviewCalls).toBe(3);
+    wrapper.unmount();
+  });
+
+  it("switches between Evolution and Positions tabs, loads overview-scoped positions lazily, and opens summary sources settings", async () => {
+    const portfolioPayload = {
+      total: 2700,
+      items: [
+        {
+          id: "balance:1",
+          nombre: "Cuenta ahorro",
+          identificador: "",
+          clase: "Ahorro",
+          subtipo: "Ahorro",
+          cuenta: "Cuenta ahorro",
+          cuenta_id: "balance:1",
+          plataforma: "Synthetic Bank",
+          valor: 1800,
+          peso: 1800 / 2700,
+          origen: "balance_account",
+          patrimony_bucket: "liquid",
+        },
+        {
+          id: "fund:1:AAA",
+          nombre: "Fondo global",
+          identificador: "AAA",
+          clase: "Fondos",
+          subtipo: "Fondo de inversión",
+          cuenta: "Cartera",
+          cuenta_id: "fund:1",
+          plataforma: "MyInvestor",
+          valor: 900,
+          peso: 900 / 2700,
+          origen: "fund",
+          patrimony_bucket: "invested",
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/overview") {
+        return okResponse({ summary: defaultSummary, history });
+      }
+      if (path === "/api/portfolio-analysis?scope=overview") {
+        return okResponse(portfolioPayload);
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const settingsEvents: Array<unknown> = [];
+    const onOpenSettings = (event: Event) => {
+      settingsEvents.push((event as CustomEvent).detail);
+    };
+    window.addEventListener("finanzr:open-settings", onOpenSettings);
+
+    const { default: OverviewView } = await import("./OverviewView.vue");
+    const wrapper = mount(OverviewView, {
+      global: { stubs: chartStubs },
+    });
+    await flushPromises();
+
+    // Evolution tab active by default; portfolio-analysis not called yet
+    expect(wrapper.get("#ov-tab-evolution").attributes("aria-selected")).toBe(
+      "true",
+    );
+    expect(fetchMock.mock.calls.map(([p]) => p)).toEqual(["/api/overview"]);
+
+    // Click Configure sources inside popover -> opens unified sections -> summary
+    await wrapper.get(".ov-sources-trigger").trigger("click");
+    await wrapper.get(".ov-sources-config-link").trigger("click");
+    expect(settingsEvents).toEqual([{ area: "sections", tab: "summary" }]);
+
+    // Bridge button in CapitalAllocationCard switches to Positions tab
+    await wrapper.get(".ca-positions-bridge").trigger("click");
+    await vi.dynamicImportSettled();
+    await flushPromises();
+
+    expect(wrapper.get("#ov-tab-positions").attributes("aria-selected")).toBe(
+      "true",
+    );
+    expect(
+      fetchMock.mock.calls.some(
+        ([p]) => p === "/api/portfolio-analysis?scope=overview",
+      ),
+    ).toBe(true);
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toBe("2700,00 €");
+
+    // Scope toggle appears because both liquid & invested buckets exist
+    const scopeButtons = wrapper.findAll(".ov-scope-group button");
+    expect(scopeButtons.map((b) => b.text())).toEqual([
+      "Todo",
+      "Invertido",
+      "Liquidez",
+    ]);
+    await scopeButtons[1].trigger("click");
+    expect(normalizeSpace(wrapper.get(".pf-total").text())).toBe("900,00 €");
+
+    window.removeEventListener("finanzr:open-settings", onOpenSettings);
+    wrapper.unmount();
   });
 });

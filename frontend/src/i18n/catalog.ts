@@ -21,3 +21,7 @@ export function defineMessageCatalog<const English extends MessageTree>(
 ) {
   return { en, "es-ES": esES } as const;
 }
+
+export { cashflowSectionMessages } from "./cashflowSectionMessages";
+export { sectionsMessages } from "./sectionsMessages";
+export { tradedSectionMessages } from "./tradedSectionMessages";

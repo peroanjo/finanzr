@@ -132,8 +132,8 @@ const rules = computed(() => [
 <style scoped>
 .importer-guide {
   padding: 28px var(--gutter) 42px;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .guide-header,
@@ -149,7 +149,12 @@ h3,
 h4 {
   margin: 0;
 }
-.guide-header p,
+.guide-header p {
+  margin-bottom: 4px;
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 650;
+}
 .guide-section header > span,
 code,
 small,
@@ -158,8 +163,8 @@ b {
   font-size: 12px;
 }
 .guide-header h3 {
-  font-size: 23px;
-  line-height: 1.35;
+  font-size: 21px;
+  line-height: 1.25;
   letter-spacing: -0.03em;
   font-weight: 680;
 }
@@ -175,7 +180,8 @@ b {
   border-bottom: 1px solid var(--fz-line);
 }
 h4 {
-  font-size: 16px;
+  font-size: 15.5px;
+  font-weight: 660;
   letter-spacing: -0.02em;
 }
 .step-list {
@@ -256,10 +262,10 @@ h4 {
 }
 @media (max-width: 720px) {
   .importer-guide {
-    padding-block: 20px;
+    padding-block: 20px 32px;
   }
   .guide-header h3 {
-    font-size: 21px;
+    font-size: 19px;
   }
   .step-row {
     grid-template-columns: 1fr;

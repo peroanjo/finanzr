@@ -20,12 +20,15 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from django.db import connection
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
 
 @pytest.mark.django_db(transaction=True)
 def test_crypto_chart_returns_ohlc_data(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    crypto_section = section_for(user.memberships.get().workspace, "crypto")
     monkeypatch.setattr(
         market_views,
         "yahoo_chart",
@@ -45,7 +48,7 @@ def test_crypto_chart_returns_ohlc_data(
     )
 
     crypto_id = Instrument.objects.get(kind=Instrument.Kind.CRYPTO).pk
-    response = client.get(f"/api/crypto-chart/{crypto_id}?range=1m&interval=4h")
+    response = client.get(section_url(crypto_section, f"chart/{crypto_id}?range=1m&interval=4h"))
 
     assert response.status_code == 200
     assert response.json()["instrument_id"] == str(crypto_id)
@@ -74,7 +77,13 @@ def test_crypto_chart_returns_ohlc_data(
 def test_market_charts_use_native_uuid_rows_and_per_date_fx(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
+    sections = {
+        "fund": section_for(workspace, "funds"),
+        "stock": section_for(workspace, "stocks_etfs"),
+        "crypto": section_for(workspace, "crypto"),
+    }
     instrument_ids: dict[str, str] = {
         "fund": str(Instrument.objects.get(kind=Instrument.Kind.FUND).pk),
         "stock": str(Instrument.objects.get(kind=Instrument.Kind.STOCK).pk),
@@ -133,8 +142,11 @@ def test_market_charts_use_native_uuid_rows_and_per_date_fx(
         "crypto": {"date", "open", "high", "low", "close"},
     }.items():
         response = client.get(
-            f"/api/{kind}-chart/{instrument_ids[kind]}"
-            "?range=2y&interval=invalid&start=2026-01-01&end=2026-01-02"
+            section_url(
+                sections[kind],
+                f"chart/{instrument_ids[kind]}"
+                "?range=2y&interval=invalid&start=2026-01-01&end=2026-01-02",
+            )
         )
         assert response.status_code == 200
         payload = response.json()
@@ -177,7 +189,8 @@ def test_market_charts_use_native_uuid_rows_and_per_date_fx(
 def test_market_chart_uuid_scope_rejects_before_provider_access(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    stocks_section = section_for(user.memberships.get().workspace, "stocks_etfs")
     fund = Instrument.objects.get(kind=Instrument.Kind.FUND)
     foreign_workspace = Workspace.objects.create(
         name="Foreign chart workspace",
@@ -199,14 +212,14 @@ def test_market_chart_uuid_scope_rejects_before_provider_access(
         raise AssertionError("Rejected chart requests must not access the provider")
 
     monkeypatch.setattr(market_views, "yahoo_ticker", unexpected_ticker)
-    for path in (
-        f"/api/stock-chart/{UUID(int=0)}",
-        f"/api/stock-chart/{fund.pk}",
-        f"/api/stock-chart/{foreign_stock.pk}",
-        "/api/stock-chart/not-a-uuid",
-        "/api/stock-chart/SYNTH-STOCK-001",
+    for suffix in (
+        f"chart/{UUID(int=0)}",
+        f"chart/{fund.pk}",
+        f"chart/{foreign_stock.pk}",
+        "chart/not-a-uuid",
+        "chart/SYNTH-STOCK-001",
     ):
-        res = client.get(path)
+        res = client.get(section_url(stocks_section, suffix))
         assert res.status_code == 404
     assert provider_calls == 0
 
@@ -215,7 +228,8 @@ def test_market_chart_uuid_scope_rejects_before_provider_access(
 def test_market_chart_preserves_provider_and_currency_errors(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    stocks_section = section_for(user.memberships.get().workspace, "stocks_etfs")
     stock = Instrument.objects.get(kind=Instrument.Kind.STOCK)
     monkeypatch.setattr(market_views, "yahoo_ticker", lambda _instrument: "SYNTH")
 
@@ -223,7 +237,7 @@ def test_market_chart_preserves_provider_and_currency_errors(
         raise MarketDataError("synthetic provider error")
 
     monkeypatch.setattr(market_views, "yahoo_chart", unavailable_chart)
-    provider_error = client.get(f"/api/stock-chart/{stock.pk}")
+    provider_error = client.get(section_url(stocks_section, f"chart/{stock.pk}"))
     assert provider_error.status_code == 502
     assert provider_error.json() == {"error": "synthetic provider error"}
 
@@ -240,7 +254,7 @@ def test_market_chart_preserves_provider_and_currency_errors(
         raise CurrencyConversionError("synthetic currency error")
 
     monkeypatch.setattr(market_views, "rates_to_base", unavailable_rates)
-    currency_error = client.get(f"/api/stock-chart/{stock.pk}")
+    currency_error = client.get(section_url(stocks_section, f"chart/{stock.pk}"))
     assert currency_error.status_code == 502
     assert currency_error.json() == {"error": "synthetic currency error"}
 
@@ -250,10 +264,13 @@ def test_stock_split_mutations_target_the_canonical_instrument_only(
     traded_context: tuple[APIClient, User],
 ) -> None:
     client, owner = traded_context
+    workspace = Workspace.objects.get(memberships__user=owner)
+    stocks_section = section_for(workspace, "stocks_etfs")
     canonical = "SPLIT-SHARED-001"
     first = client.post(
-        "/api/stocks",
+        section_url(stocks_section, "instruments"),
         {
+            "kind": "stock",
             "name": "Split canonical owner",
             "identifiers": [
                 {"scheme": "isin", "value": canonical, "venue": "", "is_primary": True},
@@ -263,8 +280,9 @@ def test_stock_split_mutations_target_the_canonical_instrument_only(
         format="json",
     )
     second = client.post(
-        "/api/stocks",
+        section_url(stocks_section, "instruments"),
         {
+            "kind": "stock",
             "name": "Split alias owner",
             "identifiers": [
                 {"scheme": "isin", "value": "SPLIT-B-001", "venue": "", "is_primary": True},
@@ -285,7 +303,6 @@ def test_stock_split_mutations_target_the_canonical_instrument_only(
         identifiers__scheme=InstrumentIdentifier.Scheme.ISIN,
         identifiers__value="SPLIT-B-001",
     )
-    workspace = Workspace.objects.get(memberships__user=owner)
     split_date = date(2026, 8, 1)
     first_split = StockSplit.objects.create(
         workspace=workspace,
@@ -302,7 +319,7 @@ def test_stock_split_mutations_target_the_canonical_instrument_only(
         source="second",
     )
 
-    deleted = client.delete(f"/api/stock-splits/{first_split.pk}")
+    deleted = client.delete(section_url(stocks_section, f"splits/{first_split.pk}"))
     assert deleted.status_code == 200
     assert not StockSplit.objects.filter(pk=first_split.pk).exists()
     second_split.refresh_from_db()
@@ -313,7 +330,7 @@ def test_stock_split_mutations_target_the_canonical_instrument_only(
     )
 
     created = client.post(
-        "/api/stock-splits",
+        section_url(stocks_section, "splits"),
         {
             "instrument_id": str(first_instrument.pk),
             "effective_date": split_date.isoformat(),
@@ -341,6 +358,8 @@ def test_native_stock_split_contract_rejects_invalid_payloads_without_mutation(
     traded_context: tuple[APIClient, User],
 ) -> None:
     client, owner = traded_context
+    stocks_section = section_for(owner.memberships.get().workspace, "stocks_etfs")
+    splits_url = section_url(stocks_section, "splits")
     stock = Instrument.objects.get(
         identifiers__scheme=InstrumentIdentifier.Scheme.ISIN,
         identifiers__value="SYNTH-STOCK-001",
@@ -351,7 +370,7 @@ def test_native_stock_split_contract_rejects_invalid_payloads_without_mutation(
     )
     split = StockSplit.objects.get(instrument=stock)
 
-    listed = client.get("/api/stock-splits")
+    listed = client.get(splits_url)
     assert listed.status_code == 200
     listed_row = next(row for row in listed.json() if row["id"] == str(split.pk))
     assert set(listed_row) == {
@@ -366,7 +385,7 @@ def test_native_stock_split_contract_rejects_invalid_payloads_without_mutation(
     assert listed_row["ratio"] == 2.0
 
     updated = client.post(
-        "/api/stock-splits",
+        splits_url,
         {
             "instrument_id": str(stock.pk),
             "effective_date": split.effective_date.isoformat(),
@@ -381,7 +400,7 @@ def test_native_stock_split_contract_rejects_invalid_payloads_without_mutation(
 
     split_count = StockSplit.objects.filter(workspace=split.workspace).count()
     minimum = client.post(
-        "/api/stock-splits",
+        splits_url,
         {
             "instrument_id": str(stock.pk),
             "effective_date": split.effective_date.isoformat(),
@@ -395,7 +414,7 @@ def test_native_stock_split_contract_rejects_invalid_payloads_without_mutation(
     maximum = None
     if connection.vendor != "sqlite":
         maximum = client.post(
-            "/api/stock-splits",
+            splits_url,
             {
                 "instrument_id": str(stock.pk),
                 "effective_date": split.effective_date.isoformat(),
@@ -437,12 +456,15 @@ def test_native_stock_split_contract_rejects_invalid_payloads_without_mutation(
         {**valid_body, "fuente": "manual"},
         {**valid_body, "effective_date": "not-a-date"},
         {**valid_body, "instrument_id": "not-a-uuid"},
-        {**valid_body, "instrument_id": str(fund.pk)},
-        {**valid_body, "instrument_id": str(UUID(int=0))},
     ]
     for body in invalid_payloads:
-        response = client.post("/api/stock-splits", body, format="json")
+        response = client.post(splits_url, body, format="json")
         assert response.status_code == 400, (body, response.content)
+    for out_of_scope_id in (str(fund.pk), str(UUID(int=0))):
+        response = client.post(
+            splits_url, {**valid_body, "instrument_id": out_of_scope_id}, format="json"
+        )
+        assert response.status_code == 404
 
     split.refresh_from_db()
     if maximum is not None:
@@ -485,6 +507,8 @@ def test_stock_split_instrument_isolation_rejects_foreign_post_and_hides_foreign
 ) -> None:
     client, _ = traded_context
     current_workspace = _active_workspace(client)
+    stocks_section = section_for(current_workspace, "stocks_etfs")
+    splits_url = section_url(stocks_section, "splits")
     current_stock = Instrument.objects.get(
         identifiers__scheme=InstrumentIdentifier.Scheme.ISIN,
         identifiers__value="SYNTH-STOCK-001",
@@ -493,12 +517,12 @@ def test_stock_split_instrument_isolation_rejects_foreign_post_and_hides_foreign
     foreign_split = _foreign_stock_split("post")
     foreign_stock = foreign_split.instrument
 
-    listed_ids = {row["id"] for row in client.get("/api/stock-splits").json()}
+    listed_ids = {row["id"] for row in client.get(splits_url).json()}
     assert str(current_split.pk) in listed_ids
     assert str(foreign_split.pk) not in listed_ids
 
     response = client.post(
-        "/api/stock-splits",
+        splits_url,
         {
             "instrument_id": str(foreign_stock.pk),
             "effective_date": "2026-02-01",
@@ -506,7 +530,7 @@ def test_stock_split_instrument_isolation_rejects_foreign_post_and_hides_foreign
         },
         format="json",
     )
-    assert response.status_code == 400
+    assert response.status_code == 404
     assert StockSplit.objects.filter(pk=current_split.pk).exists()
     assert StockSplit.objects.filter(pk=foreign_split.pk).exists()
 
@@ -518,6 +542,8 @@ def test_stock_split_delete_is_scoped_and_rejects_non_native_routes(
 ) -> None:
     client, _ = traded_context
     current_workspace = _active_workspace(client)
+    stocks_section = section_for(current_workspace, "stocks_etfs")
+    splits_url = section_url(stocks_section, "splits")
     current_split = StockSplit.objects.get(workspace=current_workspace)
     wrong_kind_split = None
     if target == "wrong-kind":
@@ -534,11 +560,11 @@ def test_stock_split_delete_is_scoped_and_rejects_non_native_routes(
         )
     foreign_split = _foreign_stock_split("delete") if target == "foreign" else None
     targets = {
-        "foreign": f"/api/stock-splits/{foreign_split.pk}" if foreign_split else "",
-        "missing": f"/api/stock-splits/{UUID(int=0)}",
-        "wrong-kind": f"/api/stock-splits/{wrong_kind_split.pk}" if wrong_kind_split else "",
-        "malformed": "/api/stock-splits/not-a-uuid",
-        "legacy": "/api/stock-splits/SYNTH-STOCK-001/2026-01-01",
+        "foreign": f"{splits_url}/{foreign_split.pk}" if foreign_split else "",
+        "missing": f"{splits_url}/{UUID(int=0)}",
+        "wrong-kind": f"{splits_url}/{wrong_kind_split.pk}" if wrong_kind_split else "",
+        "malformed": f"{splits_url}/not-a-uuid",
+        "legacy": f"{splits_url}/SYNTH-STOCK-001/2026-01-01",
     }
     response = client.delete(targets[target])
     assert response.status_code == 404
@@ -555,6 +581,8 @@ def test_viewer_cannot_mutate_stock_splits(
 ) -> None:
     client, _ = traded_context
     current_workspace = _active_workspace(client)
+    stocks_section = section_for(current_workspace, "stocks_etfs")
+    splits_url = section_url(stocks_section, "splits")
     split = StockSplit.objects.get(workspace=current_workspace)
     stock = split.instrument
     viewer = User.objects.create_user(email="stock-split-viewer@example.com")
@@ -574,8 +602,8 @@ def test_viewer_cannot_mutate_stock_splits(
         "effective_date": split.effective_date.isoformat(),
         "ratio": 2,
     }
-    post = viewer_client.post("/api/stock-splits", body, format="json")
-    delete = viewer_client.delete(f"/api/stock-splits/{split.pk}")
+    post = viewer_client.post(splits_url, body, format="json")
+    delete = viewer_client.delete(f"{splits_url}/{split.pk}")
     assert post.status_code == delete.status_code == 403
     assert StockSplit.objects.filter(pk=split.pk).exists()
 
@@ -584,7 +612,8 @@ def test_viewer_cannot_mutate_stock_splits(
 def test_price_refresh_endpoints_share_the_internal_handler(
     traded_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    workspace = user.memberships.get().workspace
     monkeypatch.setattr(market_views, "yahoo_ticker", lambda _instrument: "TEST")
     monkeypatch.setattr(market_views, "quote_price", lambda _ticker: (100.0, "USD"))
     monkeypatch.setattr(
@@ -593,11 +622,8 @@ def test_price_refresh_endpoints_share_the_internal_handler(
         lambda *_args, **_kwargs: FxConversion(Decimal("0.9"), date(2026, 1, 1), "test"),
     )
 
-    for endpoint in (
-        "/api/fund-prices/fetch",
-        "/api/stock-prices/fetch",
-        "/api/crypto-prices/fetch",
-    ):
+    for template_key in ("funds", "stocks_etfs", "crypto"):
+        endpoint = section_url(section_for(workspace, template_key), "prices/fetch")
         response = client.post(endpoint, format="json")
 
         assert response.status_code == 200, (endpoint, response.content)
@@ -610,7 +636,8 @@ def test_price_refresh_endpoints_share_the_internal_handler(
 def test_stock_prices_and_analysis_use_only_the_latest_spot_quote(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    stocks_section = section_for(user.memberships.get().workspace, "stocks_etfs")
     transaction = (
         Transaction.objects.filter(instrument__kind="stock").select_related("instrument").first()
     )
@@ -625,8 +652,8 @@ def test_stock_prices_and_analysis_use_only_the_latest_spot_quote(
         source="test-latest",
     )
 
-    prices = client.get("/api/stock-prices")
-    analysis = client.get("/api/stock-analysis")
+    prices = client.get(section_url(stocks_section, "prices"))
+    analysis = client.get(section_url(stocks_section, "analysis"))
 
     assert prices.status_code == 200
     matching_prices = [row for row in prices.json() if row["instrument_id"] == str(instrument.id)]
@@ -646,5 +673,7 @@ def test_stock_prices_and_analysis_use_only_the_latest_spot_quote(
         }
     ]
     assert analysis.status_code == 200
-    position = next(row for row in analysis.json() if row["instrument_id"] == str(instrument.id))
+    position = next(
+        row for row in analysis.json()["positions"] if row["instrument_id"] == str(instrument.id)
+    )
     assert position["current_price"] == 123.45

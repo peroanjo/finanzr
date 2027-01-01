@@ -5,8 +5,8 @@
 <p>A self-hosted dashboard for tracking savings, investments and net worth.</p>
 
 <p>
-  <a href="docs/roadmap.md"><img alt="Status: Beta" src="https://img.shields.io/badge/status-beta-3b82f6?style=flat-square"></a>
-  <a href="https://github.com/peroanjo/finanzr/releases"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/peroanjo/finanzr?include_prereleases&sort=semver&style=flat-square"></a>
+  <a href="docs/roadmap.md"><img alt="Status: Stable" src="https://img.shields.io/badge/status-stable-157f58?style=flat-square"></a>
+  <a href="https://github.com/peroanjo/finanzr/releases"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/peroanjo/finanzr?sort=semver&style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-4bd2a0?style=flat-square"></a>
   <a href="frontend/package.json"><img alt="Vue" src="https://img.shields.io/badge/Vue-42b883?style=flat-square&logo=vuedotjs&logoColor=white"></a>
   <a href="backend/requirements/base.txt"><img alt="Django" src="https://img.shields.io/badge/Django-0c4b33?style=flat-square&logo=django&logoColor=white"></a>
@@ -28,8 +28,8 @@
 </div>
 
 > [!NOTE]
-> Finanzr is beta software under active development. Always verify financial,
-> tax and investment figures against the original statements.
+> Finanzr is self-hosted personal-finance software. Always verify financial,
+> tax and investment figures against your original bank and broker statements.
 
 ## Overview
 
@@ -37,7 +37,13 @@ Finanzr runs on infrastructure you control and keeps data separated into
 workspaces. It supports cookie sessions, CSRF protection and `owner`, `editor`
 and `viewer` roles. Accounts, balances, holdings and transactions can be
 managed from the interface. Supported broker and exchange statements can also
-be imported into fund, stock and crypto accounts.
+be imported into compatible traded accounts.
+
+Workspace owners can add, rename and reorder sections from templates or a
+starter kit. Each section tracks periodic balances, traded holdings or
+cash-flow projects. A traded section can combine funds, stocks, ETFs and
+crypto. Overview and Portfolio let each member choose which sections to
+include.
 
 ## See it in action
 
@@ -70,6 +76,8 @@ holdings and values are synthetic.
 </table>
 
 ## What you can track
+
+The table shows example section templates and workspace-wide features.
 
 | Area        | Highlights                                                                  |
 | ----------- | --------------------------------------------------------------------------- |
@@ -116,23 +124,91 @@ contract, registration steps and test requirements.
 
 ## Quick start
 
-You need Docker Engine with the Compose plugin.
+You need Docker Engine with the Compose plugin (`docker compose`). Prebuilt
+multi-architecture images (`linux/amd64` and `linux/arm64`) are published to
+GitHub Container Registry on every release, and database migrations run
+automatically on startup.
 
-For an installation intended to be retained, select a published release before
-starting. The source archive for a release is already fixed to that version; in
-a Git checkout, fetch tags and check out the tag explicitly:
+### Option 1: Guided setup
+
+Download and run the setup script. It downloads `compose.release.yaml`,
+generates unique cryptographic secrets in `.env` (mode `600`), asks whether you
+want local, LAN, or HTTPS reverse-proxy access, and starts the stack:
 
 ```bash
-git fetch --tags
-git checkout v0.2.0-beta.1
-python3 scripts/check_release.py --tag v0.2.0-beta.1
+curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/setup.sh
+sh setup.sh
 ```
 
-Do not deploy a moving branch when you intend to install or update to a release.
-Dependency versions come from the committed Python lockfiles, npm lockfile and
-digest-pinned Dockerfiles/Compose files.
+Then open **<http://localhost:8080/app/>** (or your configured address) in your
+browser. On a fresh database with no users, Finanzr redirects automatically to
+the initial setup page where you create the first administrator account, choose
+your workspace base currency, and sign in immediately. Once any user exists, the
+web setup page closes permanently.
 
-### 1. Start the application
+### Option 2: Manual Docker Compose (also for Portainer, Dockge, and NAS)
+
+No repository clone or local build is required. Download the self-contained
+release compose file and environment template:
+
+```bash
+mkdir finanzr && cd finanzr
+curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/compose.release.yaml
+curl -fsSLO https://github.com/peroanjo/finanzr/releases/latest/download/.env.release.example
+cp .env.release.example .env
+```
+
+Edit `.env` and replace the three placeholder secrets (`POSTGRES_PASSWORD`,
+`DJANGO_SECRET_KEY`, and `EXTERNAL_CREDENTIALS_KEY`), then start Finanzr:
+
+```bash
+docker compose -f compose.release.yaml up -d
+```
+
+Open **<http://localhost:8080/app/>** to complete initial administrator setup.
+
+> [!IMPORTANT]
+> Back up `.env` (especially `EXTERNAL_CREDENTIALS_KEY`) outside the host:
+> encrypted database backups cannot be restored without that key.
+
+### Updating to a new release
+
+Back up your database first (see [`docs/security.md`](docs/security.md)), then
+pull the updated images and restart. The `migrate` service applies pending
+migrations automatically before the API starts:
+
+```bash
+docker compose -f compose.release.yaml pull
+docker compose -f compose.release.yaml up -d
+```
+
+To pin a specific version instead of `latest`, set `FINANZR_IMAGE_TAG=v1.0.0` in
+`.env` before pulling.
+
+### Optional: load the demo account
+
+```bash
+docker compose -f compose.release.yaml exec backend python manage.py seed_demo_data
+```
+
+Sign in with:
+
+- Email: `demo@finanzr.local`
+- Password: `finanzr-demo-local`
+
+The demo account is read-only. Re-running `seed_demo_data` resets it and
+rebuilds the `demo` workspace; do not reuse an existing email with `--email` or
+use `demo` as a normal workspace slug. See [`docs/demo.md`](docs/demo.md) for
+details.
+
+Shared workspaces can show the same original accounts and assets in personal and
+shared views. See [the workspace guide](docs/shared-workspaces.md) for invitations,
+permissions, and sharing without duplicate imports.
+
+## Local development
+
+Contributors who want hot-reloading source containers can run the development
+stack from a Git checkout:
 
 ```bash
 cp .env.example .env
@@ -140,15 +216,14 @@ docker compose up --build -d
 docker compose exec backend python manage.py migrate
 ```
 
-Starts Finanzr without creating users or loading data. Create an administrator
-account or load the demo workspace before signing in.
+| Service         | Local URL                           |
+| --------------- | ----------------------------------- |
+| Web application | <http://localhost:5173/app/>        |
+| API             | <http://localhost:8000/api/>        |
+| Health check    | <http://localhost:8000/api/health/> |
 
-### 2. Create an administrator account
-
-`bootstrap_owner` creates an application administrator with an empty workspace
-and an `owner` membership (not a Django superuser).
-
-Prompt for the password and pass it through standard input:
+Open **<http://localhost:5173/app/>** to use the initial setup page, or create
+an administrator account from the terminal before exposing the web interface:
 
 ```bash
 printf 'Owner password: '
@@ -168,37 +243,9 @@ printf '%s\n' "$FINANZR_LOCAL_OWNER_PASSWORD" | docker compose exec -T backend \
 unset FINANZR_LOCAL_OWNER_PASSWORD
 ```
 
-Sign in at **<http://localhost:5173/app/>**.
-
-### Optional: load the demo account
-
-```bash
-docker compose exec backend python manage.py seed_demo_data
-```
-
-Sign in at **<http://localhost:5173/app/>** with:
-
-- Email: `demo@finanzr.local`
-- Password: `finanzr-demo-local`
-
-The demo account is read-only. Re-running `seed_demo_data` resets it and
-rebuilds the `demo` workspace; do not reuse an existing email with `--email` or
-use `demo` as a normal workspace slug. See [`docs/demo.md`](docs/demo.md) for
-details.
-
-| Service         | Local URL                           |
-| --------------- | ----------------------------------- |
-| Web application | <http://localhost:5173/app/>        |
-| API             | <http://localhost:8000/api/>        |
-| Health check    | <http://localhost:8000/api/health/> |
-
 The development stack uses bind mounts and a local PostgreSQL volume. Stop it
 with `docker compose down`; add `-v` only when you intentionally want to delete
 that local database volume.
-
-Shared workspaces can show the same original accounts and assets in personal and
-shared views. See [the workspace guide](docs/shared-workspaces.md) for invitations,
-permissions, and sharing without duplicate imports.
 
 ## Architecture
 
@@ -220,6 +267,9 @@ flowchart LR
 - `backend/` contains the API, authentication, workspaces and persistence.
 - `finanzr/domain/` contains framework-independent financial rules.
 - `finanzr/importers/` contains deterministic import contracts and parsers.
+
+Section pages use `/s/<slug>` and section APIs use `/api/sections/<section_id>`.
+Workspace exports use `finanzr-workspace-v5`.
 
 Read [`docs/architecture.md`](docs/architecture.md) for ownership boundaries and
 [`docs/data-model.md`](docs/data-model.md) for the data model.
@@ -303,9 +353,9 @@ primary records.
 
 ## Project status
 
-Finanzr is beta software under active development. Current work is tracked in
-[`docs/roadmap.md`](docs/roadmap.md). Architecture decisions live in
-[`docs/adr/`](docs/adr/).
+Finanzr `1.0.x` is stable and actively maintained. Current priorities and future
+work are tracked in [`docs/roadmap.md`](docs/roadmap.md). Architecture
+decisions live in [`docs/adr/`](docs/adr/).
 
 Contributions are welcome, including new importers and translations. Start with
 [`CONTRIBUTING.md`](CONTRIBUTING.md) and review the support boundaries in

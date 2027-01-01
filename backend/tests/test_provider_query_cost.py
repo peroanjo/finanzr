@@ -9,9 +9,12 @@ from apps.accounts.models import Account, FinancialProvider
 from apps.common.models import SummaryPreference
 from apps.transactions.models import Transaction
 from apps.users.models import User
+from apps.workspaces.section_services import backfill_workspace_sections
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
+
+from tests.section_helpers import section_url
 
 PROVIDERS = (
     ("fund", Account.Kind.FUNDS, "Canonical Fund Bank"),
@@ -26,10 +29,10 @@ def _clone(seed: Transaction, index: int) -> Transaction:
     return row
 
 
-def _measure(client: APIClient) -> tuple[dict[str, Any], dict[str, int]]:
+def _measure(client: APIClient, transactions_url: str) -> tuple[dict[str, Any], dict[str, int]]:
     payloads: dict[str, Any] = {}
     counts: dict[str, int] = {}
-    for url in ("/api/overview", "/api/portfolio-analysis", "/api/stock-orders"):
+    for url in ("/api/overview", "/api/portfolio-analysis", transactions_url):
         with CaptureQueriesContext(connection) as captured:
             response = client.get(url)
         assert response.status_code == 200 and captured
@@ -45,6 +48,10 @@ def test_provider_queries_stay_constant(traded_context: tuple[APIClient, User]) 
     SummaryPreference.objects.create(
         user=user, workspace=workspace, included_sources=["funds", "stocks", "crypto"]
     )
+    backfill_workspace_sections(workspace)
+    stocks_section = workspace.sections.get(template_key="stocks_etfs")
+    transactions_url = section_url(stocks_section, "transactions")
+
     for origin, kind, name in PROVIDERS:
         account = Account.objects.get(workspace=workspace, kind=kind)
         assert account.provider_label and account.provider_label != name
@@ -58,14 +65,14 @@ def test_provider_queries_stay_constant(traded_context: tuple[APIClient, User]) 
     seeds = list(Transaction.objects.order_by("external_id"))
     Transaction.objects.bulk_create(_clone(s, i) for i in range(1, 4) for s in seeds)
     assert Transaction.objects.count() == 12
-    base, base_sql = _measure(client)
+    base, base_sql = _measure(client, transactions_url)
 
     Transaction.objects.bulk_create(_clone(s, i) for i in range(4, 40) for s in seeds)
     assert Transaction.objects.count() == 120
-    scaled, scaled_sql = _measure(client)
+    scaled, scaled_sql = _measure(client, transactions_url)
 
     assert scaled_sql == base_sql
-    assert len(base["/api/stock-orders"]) == 4 and len(scaled["/api/stock-orders"]) == 40
+    assert len(base[transactions_url]) == 4 and len(scaled[transactions_url]) == 40
     assert scaled["/api/portfolio-analysis"]["total"] > base["/api/portfolio-analysis"]["total"]
     expected = {origin: name for origin, _, name in PROVIDERS}
     for data in (base, scaled):

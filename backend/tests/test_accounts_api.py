@@ -14,20 +14,74 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from tests.section_helpers import section_for, section_url
+
+BALANCE_ACCOUNT_KEYS = {
+    "id",
+    "section_id",
+    "name",
+    "platform",
+    "subtype",
+    "currency",
+    "tracking_mode",
+    "allow_contributions",
+    "workspace_id",
+    "workspace_name",
+    "is_shared",
+    "can_edit",
+    "can_delete",
+}
+BALANCE_SNAPSHOT_KEYS = {
+    "id",
+    "account_id",
+    "date",
+    "value",
+    "contribution",
+    "earnings",
+    "currency",
+    "base_currency",
+    "base_value",
+    "base_contribution",
+    "base_earnings",
+    "fx_rate_to_base",
+    "fx_rate_date",
+    "fx_source",
+}
+TRADED_ACCOUNT_KEYS = {
+    "id",
+    "section_id",
+    "name",
+    "platform",
+    "subtype",
+    "currency",
+    "tracking_mode",
+    "importer_slug",
+    "allowed_instrument_kinds",
+    "enable_transfers",
+    "enable_savebacks",
+    "allowed_importer_slugs",
+    "workspace_id",
+    "workspace_name",
+    "is_shared",
+    "can_edit",
+    "can_delete",
+}
+
 
 @pytest.mark.django_db(transaction=True)
 def test_savings_account_can_be_edited(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account = client.get("/api/savings/accounts").json()[0]
+    client, user = snapshot_context
+    savings = section_for(user.memberships.get().workspace, "savings")
+    account = client.get(section_url(savings, "accounts")).json()[0]
 
-    response = client.put(
-        f"/api/savings/accounts/{account['id']}",
+    response = client.patch(
+        section_url(savings, f"accounts/{account['id']}"),
         {
             "name": f"{account['name']} principal",
-            "bank": account["bank"],
-            "type": account["type"],
+            "platform": account["platform"],
+            "subtype": account["subtype"],
         },
         format="json",
     )
@@ -40,17 +94,18 @@ def test_savings_account_can_be_edited(
 def test_savings_snapshot_is_saved_on_last_day_of_month(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account = client.get("/api/savings/accounts").json()[0]
+    client, user = snapshot_context
+    savings = section_for(user.memberships.get().workspace, "savings")
+    account = client.get(section_url(savings, "accounts")).json()[0]
 
     response = client.post(
-        "/api/savings/history",
+        section_url(savings, "history"),
         {
             "date": "2028-02-01",
             "account_id": account["id"],
-            "balance": 2500,
+            "value": 2500,
             "contribution": 100,
-            "interest": 4.5,
+            "earnings": 4.5,
         },
         format="json",
     )
@@ -63,74 +118,56 @@ def test_savings_snapshot_is_saved_on_last_day_of_month(
 def test_savings_native_contract_uses_uuid_and_english_fields(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account = client.get("/api/savings/accounts").json()[0]
-    assert set(account) == {
-        "id",
-        "name",
-        "bank",
-        "type",
-        "currency",
-        "workspace_id",
-        "workspace_name",
-    }
+    client, user = snapshot_context
+    workspace = user.memberships.get().workspace
+    savings = section_for(workspace, "savings")
+    accounts_url = section_url(savings, "accounts")
+    history_url = section_url(savings, "history")
+
+    account = client.get(accounts_url).json()[0]
+    assert set(account) == BALANCE_ACCOUNT_KEYS
     UUID(account["id"])
     assert account["workspace_id"] == str(client.get("/api/auth/me").json()["active_workspace_id"])
 
-    assert client.get("/api/savings/accounts/1").status_code == 404
-    assert client.get("/api/savings/history?cuenta_id=1").status_code == 400
+    assert client.get(f"{accounts_url}/1").status_code == 404
+    assert client.get(f"{history_url}?cuenta_id=1").status_code == 400
     rejected = client.post(
-        "/api/savings/history",
+        history_url,
         {"fecha": "2028-02-01", "cuenta_id": 1, "saldo": 100},
         format="json",
     )
     assert rejected.status_code == 400
 
     created = client.post(
-        "/api/savings/accounts",
-        {"name": "Native savings", "bank": "Native Bank", "type": "Cash"},
+        accounts_url,
+        {"name": "Native savings", "platform": "Native Bank", "subtype": "Cash"},
         format="json",
     )
     assert created.status_code == 201
     native = created.json()
-    assert set(native) == set(account)
+    assert set(native) == BALANCE_ACCOUNT_KEYS
     UUID(native["id"])
     assert native["workspace_id"] == account["workspace_id"]
     assert Account.objects.get(pk=native["id"]).external_id is None
 
     snapshot = client.post(
-        "/api/savings/history",
+        history_url,
         {
             "account_id": native["id"],
             "date": "2028-02-01",
-            "balance": 2500,
+            "value": 2500,
             "contribution": 100,
-            "interest": 4.5,
+            "earnings": 4.5,
         },
         format="json",
     )
     assert snapshot.status_code == 201
-    assert set(snapshot.json()) == {
-        "id",
-        "account_id",
-        "date",
-        "balance",
-        "balance_original",
-        "contribution",
-        "contribution_original",
-        "interest",
-        "interest_original",
-        "currency",
-        "base_currency",
-        "exchange_rate",
-        "exchange_rate_date",
-        "exchange_rate_source",
-    }
+    assert set(snapshot.json()) == BALANCE_SNAPSHOT_KEYS
     assert snapshot.json()["account_id"] == native["id"]
     assert snapshot.json()["date"] == "2028-02-29"
     assert UUID(snapshot.json()["id"])
 
-    filtered = client.get(f"/api/savings/history?account_id={native['id']}")
+    filtered = client.get(f"{history_url}?account_id={native['id']}")
     assert filtered.status_code == 200
     assert [item["account_id"] for item in filtered.json()] == [native["id"]]
     assert client.get("/api/summary").json()["total_savings"] == 3500
@@ -140,15 +177,17 @@ def test_savings_native_contract_uses_uuid_and_english_fields(
 def test_savings_native_account_update_delete_and_summary(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
+    client, user = snapshot_context
+    savings = section_for(user.memberships.get().workspace, "savings")
+    accounts_url = section_url(savings, "accounts")
     created = client.post(
-        "/api/savings/accounts",
-        {"name": "Temporary savings", "bank": "Bank", "type": "Cash"},
+        accounts_url,
+        {"name": "Temporary savings", "platform": "Bank", "subtype": "Cash"},
         format="json",
     )
     account_id = created.json()["id"]
-    updated = client.put(
-        f"/api/savings/accounts/{account_id}",
+    updated = client.patch(
+        f"{accounts_url}/{account_id}",
         {"name": "Updated savings", "currency": "USD"},
         format="json",
     )
@@ -156,15 +195,15 @@ def test_savings_native_account_update_delete_and_summary(
     assert updated.json()["name"] == "Updated savings"
     assert updated.json()["currency"] == "USD"
     assert (
-        client.put(
-            f"/api/savings/accounts/{account_id}",
+        client.patch(
+            f"{accounts_url}/{account_id}",
             {"nombre": "Rejected"},
             format="json",
         ).status_code
         == 400
     )
     assert client.get("/api/summary").status_code == 200
-    deleted = client.delete(f"/api/savings/accounts/{account_id}")
+    deleted = client.delete(f"{accounts_url}/{account_id}")
     assert deleted.status_code == 200
     assert not Account.objects.filter(pk=account_id).exists()
 
@@ -173,68 +212,78 @@ def test_savings_native_account_update_delete_and_summary(
 def test_savings_native_snapshot_preserves_currency_conversion(
     snapshot_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = snapshot_context
+    client, user = snapshot_context
+    savings = section_for(user.memberships.get().workspace, "savings")
     monkeypatch.setattr(
         account_services,
         "rate_to_base",
         lambda *_args, **_kwargs: FxConversion(Decimal("0.9"), date(2026, 7, 31), "synthetic"),
     )
     account = client.post(
-        "/api/savings/accounts",
+        section_url(savings, "accounts"),
         {"name": "USD savings", "currency": "USD"},
         format="json",
     ).json()
     response = client.post(
-        "/api/savings/history",
-        {"account_id": account["id"], "date": "2026-07-01", "balance": 100},
+        section_url(savings, "history"),
+        {"account_id": account["id"], "date": "2026-07-01", "value": 100},
         format="json",
     )
 
     assert response.status_code == 201
     assert response.json()["date"] == "2026-07-31"
-    assert response.json()["balance"] == 90
-    assert response.json()["balance_original"] == 100
+    assert response.json()["base_value"] == 90
+    assert float(response.json()["value"]) == 100
     assert response.json()["currency"] == "USD"
     assert response.json()["base_currency"] == "EUR"
-    assert response.json()["exchange_rate"] == 0.9
+    assert response.json()["fx_rate_to_base"] == 0.9
 
 
 @pytest.mark.django_db(transaction=True)
 def test_savings_native_rejects_invalid_or_out_of_scope_identifiers(
     api_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = api_context
-    account_id = client.get("/api/savings/accounts").json()[0]["id"]
+    client, user = api_context
+    workspace = user.memberships.get().workspace
+    savings = section_for(workspace, "savings")
+    section_for(workspace, "funds")
+    accounts_url = section_url(savings, "accounts")
+    history_url = section_url(savings, "history")
+
+    account_id = client.get(accounts_url).json()[0]["id"]
     fund_id = str(Account.objects.get(kind=Account.Kind.FUNDS).id)
     foreign_workspace = Workspace.objects.create(
         name="Foreign workspace", slug="foreign-workspace", base_currency="EUR"
     )
+    foreign_section = section_for(foreign_workspace, "savings")
     foreign_account = Account.objects.create(
         workspace=foreign_workspace,
+        section=foreign_section,
+        tracking_mode=Account.TrackingMode.BALANCE,
         name="Foreign savings",
         kind=Account.Kind.SAVINGS,
         external_id=None,
     )
 
-    assert client.get("/api/savings/history?account_id=not-a-uuid").status_code == 400
-    assert client.get("/api/savings/accounts/not-a-uuid").status_code == 404
+    assert client.get(f"{history_url}?account_id=not-a-uuid").status_code == 400
+    assert client.get(f"{accounts_url}/not-a-uuid").status_code == 404
     assert (
-        client.put(
-            f"/api/savings/accounts/{fund_id}",
+        client.patch(
+            f"{accounts_url}/{fund_id}",
             {"name": "Wrong type"},
             format="json",
         ).status_code
         == 404
     )
     assert (
-        client.put(
-            f"/api/savings/accounts/{foreign_account.id}",
+        client.patch(
+            f"{accounts_url}/{foreign_account.id}",
             {"name": "Wrong workspace"},
             format="json",
         ).status_code
         == 404
     )
-    invalid_date = client.delete(f"/api/savings/history/{account_id}/2026-02-30")
+    invalid_date = client.delete(f"{history_url}/{account_id}/2026-02-30")
     assert invalid_date.status_code == 400
     assert invalid_date.json()["error"]
 
@@ -243,16 +292,18 @@ def test_savings_native_rejects_invalid_or_out_of_scope_identifiers(
 def test_savings_native_account_fields_enforce_model_lengths(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account_id = client.get("/api/savings/accounts").json()[0]["id"]
-    for field, value in (("name", "N" * 161), ("bank", "B" * 161), ("type", "T" * 81)):
+    client, user = snapshot_context
+    savings = section_for(user.memberships.get().workspace, "savings")
+    accounts_url = section_url(savings, "accounts")
+    account_id = client.get(accounts_url).json()[0]["id"]
+    for field, value in (("name", "N" * 161), ("platform", "B" * 161), ("subtype", "T" * 81)):
         created = client.post(
-            "/api/savings/accounts",
+            accounts_url,
             {"name": "Valid", field: value},
             format="json",
         )
-        updated = client.put(
-            f"/api/savings/accounts/{account_id}",
+        updated = client.patch(
+            f"{accounts_url}/{account_id}",
             {field: value},
             format="json",
         )
@@ -264,39 +315,34 @@ def test_savings_native_account_fields_enforce_model_lengths(
 def test_manual_investment_account_and_snapshot_can_be_updated(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account = client.get("/api/investments/accounts").json()[0]
-    assert set(account) == {
-        "id",
-        "name",
-        "platform",
-        "type",
-        "currency",
-        "workspace_id",
-        "workspace_name",
-    }
+    client, user = snapshot_context
+    investments = section_for(user.memberships.get().workspace, "investment_accounts")
+    accounts_url = section_url(investments, "accounts")
+    history_url = section_url(investments, "history")
+    account = client.get(accounts_url).json()[0]
+    assert set(account) == BALANCE_ACCOUNT_KEYS
     UUID(account["id"])
     UUID(account["workspace_id"])
     assert (
         client.post(
-            "/api/investments/accounts",
+            accounts_url,
             {"nombre": "Legacy account"},
             format="json",
         ).status_code
         == 400
     )
 
-    edited = client.put(
-        f"/api/investments/accounts/{account['id']}",
+    edited = client.patch(
+        f"{accounts_url}/{account['id']}",
         {
             "name": f"{account['name']} manual",
             "platform": account["platform"],
-            "type": account["type"],
+            "subtype": account["subtype"],
         },
         format="json",
     )
     closed = client.post(
-        "/api/investments/history",
+        history_url,
         {
             "date": "2028-02-01",
             "account_id": account["id"],
@@ -310,10 +356,10 @@ def test_manual_investment_account_and_snapshot_can_be_updated(
     assert edited.json()["name"].endswith(" manual")
     assert closed.status_code == 201
     assert closed.json()["date"] == "2028-02-29"
-    assert isinstance(closed.json()["interest"], float)
-    deleted_history = client.delete(f"/api/investments/history/{account['id']}/2028-02-29")
+    assert isinstance(closed.json()["base_earnings"], float)
+    deleted_history = client.delete(f"{history_url}/{account['id']}/2028-02-29")
     assert deleted_history.status_code == 200
-    deleted_account = client.delete(f"/api/investments/accounts/{account['id']}")
+    deleted_account = client.delete(f"{accounts_url}/{account['id']}")
     assert deleted_account.status_code == 200
     assert not Account.objects.filter(pk=account["id"]).exists()
 
@@ -322,34 +368,30 @@ def test_manual_investment_account_and_snapshot_can_be_updated(
 def test_manual_investment_native_contract_calculates_or_accepts_interest(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
+    client, user = snapshot_context
+    investments = section_for(user.memberships.get().workspace, "investment_accounts")
+    accounts_url = section_url(investments, "accounts")
+    history_url = section_url(investments, "history")
+
     created = client.post(
-        "/api/investments/accounts",
-        {"name": "Native investment", "platform": "Broker", "type": "Managed"},
+        accounts_url,
+        {"name": "Native investment", "platform": "Broker", "subtype": "Managed"},
         format="json",
     )
     assert created.status_code == 201
     account = created.json()
-    assert set(account) == {
-        "id",
-        "name",
-        "platform",
-        "type",
-        "currency",
-        "workspace_id",
-        "workspace_name",
-    }
+    assert set(account) == BALANCE_ACCOUNT_KEYS
     UUID(account["id"])
     UUID(account["workspace_id"])
     assert Account.objects.get(pk=account["id"]).external_id is None
 
     first = client.post(
-        "/api/investments/history",
+        history_url,
         {"account_id": account["id"], "date": "2028-01-01", "value": 1000},
         format="json",
     )
     calculated = client.post(
-        "/api/investments/history",
+        history_url,
         {
             "account_id": account["id"],
             "date": "2028-02-01",
@@ -359,66 +401,54 @@ def test_manual_investment_native_contract_calculates_or_accepts_interest(
         format="json",
     )
     explicit = client.post(
-        "/api/investments/history",
+        history_url,
         {
             "account_id": account["id"],
             "date": "2028-03-01",
             "value": 1300,
             "contribution": 20,
-            "interest": -7.5,
+            "earnings": -7.5,
         },
         format="json",
     )
 
     assert first.status_code == calculated.status_code == explicit.status_code == 201
-    assert set(calculated.json()) == {
-        "id",
-        "account_id",
-        "date",
-        "value",
-        "value_original",
-        "contribution",
-        "contribution_original",
-        "interest",
-        "interest_original",
-        "currency",
-        "base_currency",
-        "exchange_rate",
-        "exchange_rate_date",
-        "exchange_rate_source",
-    }
-    assert calculated.json()["interest_original"] == 150
-    assert explicit.json()["interest_original"] == -7.5
-    assert client.get("/api/investments/history?cuenta_id=1").status_code == 400
-    filtered = client.get(f"/api/investments/history?account_id={account['id']}")
+    assert set(calculated.json()) == BALANCE_SNAPSHOT_KEYS
+    assert float(calculated.json()["earnings"]) == 150
+    assert float(explicit.json()["earnings"]) == -7.5
+    assert client.get(f"{history_url}?cuenta_id=1").status_code == 400
+    filtered = client.get(f"{history_url}?account_id={account['id']}")
     assert filtered.status_code == 200
     assert {row["account_id"] for row in filtered.json()} == {account["id"]}
 
 
 @pytest.mark.django_db(transaction=True)
-def test_manual_investment_native_distinguishes_implicit_zero_and_upserts_stably(
+def test_manual_investment_native_distinguishes_implicit_zero_and_updates_stably(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
+    client, user = snapshot_context
+    investments = section_for(user.memberships.get().workspace, "investment_accounts")
+    accounts_url = section_url(investments, "accounts")
+    history_url = section_url(investments, "history")
     account = client.post(
-        "/api/investments/accounts",
+        accounts_url,
         {"name": "Decimal investment", "platform": "Broker"},
         format="json",
     ).json()
 
     seed = client.post(
-        "/api/investments/history",
+        history_url,
         {
             "account_id": account["id"],
             "date": "2028-01-01",
             "value": "1000.005",
             "contribution": "0.005",
-            "interest": 0,
+            "earnings": 0,
         },
         format="json",
     )
     implicit = client.post(
-        "/api/investments/history",
+        history_url,
         {
             "account_id": account["id"],
             "date": "2028-02-01",
@@ -427,30 +457,41 @@ def test_manual_investment_native_distinguishes_implicit_zero_and_upserts_stably
         },
         format="json",
     )
-    explicit_zero = client.post(
-        "/api/investments/history",
+    duplicate = client.post(
+        history_url,
         {
             "account_id": account["id"],
             "date": "2028-02-15",
             "value": "1100.026",
             "contribution": "100.005",
-            "interest": 0,
+            "earnings": 0,
+        },
+        format="json",
+    )
+    explicit_zero = client.patch(
+        f"{history_url}/{account['id']}/2028-02-29",
+        {
+            "value": "1100.026",
+            "contribution": "100.005",
+            "earnings": 0,
         },
         format="json",
     )
 
-    assert seed.status_code == implicit.status_code == explicit_zero.status_code == 201
-    assert seed.json()["value_original"] == pytest.approx(1000.005)
-    assert seed.json()["interest_original"] == 0
+    assert seed.status_code == implicit.status_code == 201
+    assert duplicate.status_code == 409
+    assert explicit_zero.status_code == 200
+    assert float(seed.json()["value"]) == pytest.approx(1000.005)
+    assert float(seed.json()["earnings"]) == 0
     assert implicit.json()["date"] == "2028-02-29"
-    assert implicit.json()["value_original"] == pytest.approx(1100.016)
-    assert implicit.json()["contribution_original"] == pytest.approx(100.005)
-    assert implicit.json()["interest_original"] == pytest.approx(0.01)
+    assert float(implicit.json()["value"]) == pytest.approx(1100.016)
+    assert float(implicit.json()["contribution"]) == pytest.approx(100.005)
+    assert float(implicit.json()["earnings"]) == pytest.approx(0.006)
 
     assert explicit_zero.json()["date"] == "2028-02-29"
     assert explicit_zero.json()["id"] == implicit.json()["id"]
-    assert explicit_zero.json()["value_original"] == pytest.approx(1100.026)
-    assert explicit_zero.json()["interest_original"] == 0
+    assert float(explicit_zero.json()["value"]) == pytest.approx(1100.026)
+    assert float(explicit_zero.json()["earnings"]) == 0
     assert AccountSnapshot.objects.filter(account_id=account["id"], date="2028-02-29").count() == 1
 
 
@@ -458,61 +499,71 @@ def test_manual_investment_native_distinguishes_implicit_zero_and_upserts_stably
 def test_manual_investment_native_snapshot_preserves_currency_conversion(
     snapshot_context: tuple[APIClient, User], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client, _ = snapshot_context
+    client, user = snapshot_context
+    investments = section_for(user.memberships.get().workspace, "investment_accounts")
     monkeypatch.setattr(
         account_services,
         "rate_to_base",
         lambda *_args, **_kwargs: FxConversion(Decimal("0.9"), date(2028, 1, 31), "synthetic"),
     )
     account = client.post(
-        "/api/investments/accounts",
+        section_url(investments, "accounts"),
         {"name": "USD investment", "platform": "Broker", "currency": "USD"},
         format="json",
     ).json()
     response = client.post(
-        "/api/investments/history",
+        section_url(investments, "history"),
         {
             "account_id": account["id"],
             "date": "2028-01-01",
             "value": 100,
             "contribution": 10,
-            "interest": 5,
+            "earnings": 5,
         },
         format="json",
     )
 
     assert response.status_code == 201
-    assert response.json()["value"] == 90
-    assert response.json()["value_original"] == 100
-    assert response.json()["contribution"] == 9
-    assert response.json()["interest"] == 4.5
+    assert response.json()["base_value"] == 90
+    assert float(response.json()["value"]) == 100
+    assert response.json()["base_contribution"] == 9
+    assert response.json()["base_earnings"] == 4.5
     assert response.json()["currency"] == "USD"
     assert response.json()["base_currency"] == "EUR"
-    assert response.json()["exchange_rate"] == 0.9
+    assert response.json()["fx_rate_to_base"] == 0.9
 
 
 @pytest.mark.django_db(transaction=True)
 def test_manual_investment_native_rejects_legacy_and_out_of_scope_identifiers(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account_id = client.get("/api/investments/accounts").json()[0]["id"]
-    savings_id = client.get("/api/savings/accounts").json()[0]["id"]
+    client, user = snapshot_context
+    workspace = user.memberships.get().workspace
+    savings = section_for(workspace, "savings")
+    investments = section_for(workspace, "investment_accounts")
+    accounts_url = section_url(investments, "accounts")
+    history_url = section_url(investments, "history")
+
+    account_id = client.get(accounts_url).json()[0]["id"]
+    savings_id = client.get(section_url(savings, "accounts")).json()[0]["id"]
     foreign_workspace = Workspace.objects.create(
         name="Foreign investment workspace", slug="foreign-investment", base_currency="EUR"
     )
+    foreign_section = section_for(foreign_workspace, "investment_accounts")
     foreign_account = Account.objects.create(
         workspace=foreign_workspace,
+        section=foreign_section,
+        tracking_mode=Account.TrackingMode.BALANCE,
         name="Foreign investment",
         kind=Account.Kind.MANUAL_INVESTMENT,
         external_id=None,
     )
 
-    assert client.get("/api/investments/history?account_id=not-a-uuid").status_code == 400
-    assert client.get("/api/investments/accounts/1").status_code == 404
+    assert client.get(f"{history_url}?account_id=not-a-uuid").status_code == 400
+    assert client.get(f"{accounts_url}/1").status_code == 404
     assert (
-        client.put(
-            f"/api/investments/accounts/{savings_id}",
+        client.patch(
+            f"{accounts_url}/{savings_id}",
             {"name": "Wrong type"},
             format="json",
         ).status_code
@@ -520,18 +571,16 @@ def test_manual_investment_native_rejects_legacy_and_out_of_scope_identifiers(
     )
     assert (
         client.post(
-            "/api/investments/history",
+            history_url,
             {"account_id": savings_id, "date": "2028-01-01", "value": 100},
             format="json",
         ).status_code
         == 404
     )
+    assert client.get(f"{history_url}?account_id={foreign_account.id}").status_code == 404
     assert (
-        client.get(f"/api/investments/history?account_id={foreign_account.id}").status_code == 404
-    )
-    assert (
-        client.put(
-            f"/api/investments/accounts/{foreign_account.id}",
+        client.patch(
+            f"{accounts_url}/{foreign_account.id}",
             {"name": "Should remain hidden"},
             format="json",
         ).status_code
@@ -539,13 +588,13 @@ def test_manual_investment_native_rejects_legacy_and_out_of_scope_identifiers(
     )
     assert (
         client.post(
-            "/api/investments/history",
+            history_url,
             {"fecha": "2028-01-01", "cuenta_id": account_id, "valor": 100},
             format="json",
         ).status_code
         == 400
     )
-    invalid_date = client.delete(f"/api/investments/history/{account_id}/2028-02-30")
+    invalid_date = client.delete(f"{history_url}/{account_id}/2028-02-30")
     assert invalid_date.status_code == 400
     assert invalid_date.json()["error"]
 
@@ -554,20 +603,22 @@ def test_manual_investment_native_rejects_legacy_and_out_of_scope_identifiers(
 def test_manual_investment_native_account_fields_enforce_model_lengths(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
-    account_id = client.get("/api/investments/accounts").json()[0]["id"]
+    client, user = snapshot_context
+    investments = section_for(user.memberships.get().workspace, "investment_accounts")
+    accounts_url = section_url(investments, "accounts")
+    account_id = client.get(accounts_url).json()[0]["id"]
     for field, value in (
         ("name", "N" * 161),
         ("platform", "P" * 161),
-        ("type", "T" * 81),
+        ("subtype", "T" * 81),
     ):
         created = client.post(
-            "/api/investments/accounts",
+            accounts_url,
             {"name": "Valid", field: value},
             format="json",
         )
-        updated = client.put(
-            f"/api/investments/accounts/{account_id}",
+        updated = client.patch(
+            f"{accounts_url}/{account_id}",
             {field: value},
             format="json",
         )
@@ -576,18 +627,17 @@ def test_manual_investment_native_account_fields_enforce_model_lengths(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    "endpoint",
-    ("/api/fund-accounts", "/api/stock-accounts", "/api/crypto-accounts"),
-)
+@pytest.mark.parametrize("template_key", ("funds", "stocks_etfs", "crypto"))
 def test_traded_account_crud_uses_strict_native_contract(
-    traded_context: tuple[APIClient, User], endpoint: str
+    traded_context: tuple[APIClient, User], template_key: str
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    section = section_for(user.memberships.get().workspace, template_key)
+    endpoint = section_url(section, "accounts")
     body = {
         "name": "Synthetic account",
         "platform": "Synthetic broker",
-        "type": "Managed",
+        "subtype": "Managed",
         "currency": "EUR",
         "importer_slug": "none",
     }
@@ -597,26 +647,14 @@ def test_traded_account_crud_uses_strict_native_contract(
     assert created.status_code == 201
     account = created.json()
     UUID(account["id"])
-    assert set(account) == {
-        "id",
-        "name",
-        "platform",
-        "type",
-        "currency",
-        "importer_slug",
-        "importer_name",
-    }
-    assert account == {
-        "id": account["id"],
-        "name": "Synthetic account",
-        "platform": "Synthetic broker",
-        "type": "Managed",
-        "currency": "EUR",
-        "importer_slug": "",
-        "importer_name": "",
-    }
+    assert set(account) == TRADED_ACCOUNT_KEYS
+    assert account["name"] == "Synthetic account"
+    assert account["platform"] == "Synthetic broker"
+    assert account["subtype"] == "Managed"
+    assert account["currency"] == "EUR"
+    assert account["importer_slug"] == ""
 
-    updated = client.put(
+    updated = client.patch(
         f"{endpoint}/{account['id']}",
         {"name": "Updated account", "platform": "Updated broker"},
         format="json",
@@ -637,14 +675,15 @@ def test_traded_account_crud_uses_strict_native_contract(
 def test_savings_write_persists_to_database(
     snapshot_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = snapshot_context
+    client, user = snapshot_context
+    savings = section_for(user.memberships.get().workspace, "savings")
 
     response = client.post(
-        "/api/savings/history",
+        section_url(savings, "history"),
         {
             "date": "2026-07-31",
-            "account_id": client.get("/api/savings/accounts").json()[0]["id"],
-            "balance": 1234.56,
+            "account_id": client.get(section_url(savings, "accounts")).json()[0]["id"],
+            "value": 1234.56,
             "contribution": 10,
         },
         format="json",
@@ -662,17 +701,16 @@ def test_traded_account_delete_removes_import_dependents_atomically(
     traded_context: tuple[APIClient, User],
 ) -> None:
     client, user = traded_context
+    workspace = user.memberships.get().workspace
+    crypto_section = section_for(workspace, "crypto")
     account = Account.objects.get(kind=Account.Kind.CRYPTO)
     raw = (
         b"txid,pair,time,type,price,cost,fee,vol\n"
         b"delete-me,BTC/EUR,2026-07-22 12:00:00,buy,100000,100,1,0.001\n"
     )
     imported = client.post(
-        "/api/crypto-orders/upload-kraken-pro",
-        {
-            "account_id": str(account.id),
-            "file": SimpleUploadedFile("trades.csv", raw, content_type="text/csv"),
-        },
+        section_url(crypto_section, f"imports/{account.id}"),
+        {"file": SimpleUploadedFile("trades.csv", raw, content_type="text/csv")},
     )
     assert imported.status_code == 200
     batch = ImportBatch.objects.get(account=account)
@@ -685,15 +723,15 @@ def test_traded_account_delete_removes_import_dependents_atomically(
     )
     account_id = str(account.id)
     destination = client.post(
-        "/api/crypto-accounts",
+        section_url(crypto_section, "accounts"),
         {"name": "Destination", "platform": "Synthetic", "importer_slug": "none"},
         format="json",
     ).json()
-    moved = client.put(
-        f"/api/crypto-orders/{imported_transaction.id}",
+    moved = client.patch(
+        section_url(crypto_section, f"transactions/{imported_transaction.id}"),
         {
             "account_id": destination["id"],
-            "symbol": "BTC",
+            "instrument_id": str(imported_transaction.instrument_id),
             "trade_date": "2026-07-22",
             "operation_type": "buy",
             "quantity": "0.001",
@@ -706,14 +744,14 @@ def test_traded_account_delete_removes_import_dependents_atomically(
     )
     assert moved.status_code == 200
 
-    deleted = client.delete(f"/api/crypto-accounts/{account_id}")
+    deleted = client.delete(section_url(crypto_section, f"accounts/{account_id}"))
 
     assert deleted.status_code == 200
     assert not Account.objects.filter(pk=account_id).exists()
     assert not Transaction.objects.filter(account_id=account_id).exists()
     assert not ImportBatch.objects.filter(pk=batch.pk).exists()
     assert not ImportIssue.objects.filter(pk=issue.pk).exists()
-    assert not ImportBatch.objects.filter(workspace=user.memberships.get().workspace).exists()
+    assert not ImportBatch.objects.filter(workspace=workspace).exists()
     moved_transaction = Transaction.objects.get(external_id="delete-me")
     assert str(moved_transaction.account_id) == destination["id"]
     assert moved_transaction.import_batch_id is None
@@ -725,8 +763,11 @@ def test_traded_account_scope_and_roles_cover_archived_foreign_and_viewer_rows(
 ) -> None:
     client, user = traded_context
     workspace = user.memberships.get().workspace
+    funds_section = section_for(workspace, "funds")
     archived = Account.objects.create(
         workspace=workspace,
+        section=funds_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         name="Archived funds",
         kind=Account.Kind.FUNDS,
         importer_slug="fund_broker",
@@ -734,8 +775,11 @@ def test_traded_account_scope_and_roles_cover_archived_foreign_and_viewer_rows(
         archived_at=timezone.now(),
     )
     foreign_workspace = Workspace.objects.create(name="Foreign", slug="foreign-scope")
+    foreign_section = section_for(foreign_workspace, "funds")
     foreign = Account.objects.create(
         workspace=foreign_workspace,
+        section=foreign_section,
+        tracking_mode=Account.TrackingMode.TRADED,
         name="Foreign funds",
         kind=Account.Kind.FUNDS,
         importer_slug="fund_broker",
@@ -744,19 +788,24 @@ def test_traded_account_scope_and_roles_cover_archived_foreign_and_viewer_rows(
     for account in (archived, foreign):
         account_id = str(account.id)
         assert (
-            client.put(
-                f"/api/fund-accounts/{account_id}",
+            client.patch(
+                section_url(funds_section, f"accounts/{account_id}"),
                 {"name": "Should remain hidden"},
                 format="json",
             ).status_code
             == 404
         )
-        deleted_fund = client.delete(f"/api/fund-accounts/{account_id}")
+        deleted_fund = client.delete(section_url(funds_section, f"accounts/{account_id}"))
         assert deleted_fund.status_code == 404
-        assert client.get(f"/api/orders?account_id={account_id}").status_code == 404
+        assert (
+            client.get(
+                section_url(funds_section, f"transactions?account_id={account_id}")
+            ).status_code
+            == 404
+        )
         assert (
             client.post(
-                f"/api/account-imports/funds/{account_id}",
+                section_url(funds_section, f"imports/{account_id}"),
                 {"file": SimpleUploadedFile("funds.csv", b"not used")},
             ).status_code
             == 404
@@ -772,13 +821,16 @@ def test_traded_account_scope_and_roles_cover_archived_foreign_and_viewer_rows(
     viewer_client.force_authenticate(viewer)
     assert (
         viewer_client.post(
-            "/api/fund-accounts",
+            section_url(funds_section, "accounts"),
             {"name": "Viewer account", "platform": "Broker", "importer_slug": "none"},
             format="json",
         ).status_code
         == 403
     )
-    viewer_delete = viewer_client.delete(f"/api/fund-accounts/{archived.id}")
+    active_fund = Account.objects.get(
+        workspace=workspace, kind=Account.Kind.FUNDS, archived_at__isnull=True
+    )
+    viewer_delete = viewer_client.delete(section_url(funds_section, f"accounts/{active_fund.id}"))
     assert viewer_delete.status_code == 403
 
     editor = User.objects.create_user(email="editor@example.com", password="editor-password")
@@ -790,12 +842,14 @@ def test_traded_account_scope_and_roles_cover_archived_foreign_and_viewer_rows(
     editor_client = APIClient()
     editor_client.force_authenticate(editor)
     created = editor_client.post(
-        "/api/fund-accounts",
+        section_url(funds_section, "accounts"),
         {"name": "Editor account", "platform": "Broker", "importer_slug": "none"},
         format="json",
     )
     assert created.status_code == 201
-    editor_delete = editor_client.delete(f"/api/fund-accounts/{created.json()['id']}")
+    editor_delete = editor_client.delete(
+        section_url(funds_section, f"accounts/{created.json()['id']}")
+    )
     assert editor_delete.status_code == 200
 
 
@@ -803,9 +857,10 @@ def test_traded_account_scope_and_roles_cover_archived_foreign_and_viewer_rows(
 def test_crypto_accounts_can_be_created_and_filter_orders(
     traded_context: tuple[APIClient, User],
 ) -> None:
-    client, _ = traded_context
+    client, user = traded_context
+    crypto_section = section_for(user.memberships.get().workspace, "crypto")
     created = client.post(
-        "/api/crypto-accounts",
+        section_url(crypto_section, "accounts"),
         {
             "name": "Cuenta secundaria",
             "platform": "Otro exchange",
@@ -842,12 +897,12 @@ def test_crypto_accounts_can_be_created_and_filter_orders(
         raw_metadata=source.raw_metadata,
     )
 
-    orders = client.get(f"/api/crypto-orders?account_id={account_id}")
-    analysis = client.get(f"/api/crypto-analysis?account_id={account_id}")
+    orders = client.get(section_url(crypto_section, f"transactions?account_id={account_id}"))
+    analysis = client.get(section_url(crypto_section, f"analysis?account_id={account_id}"))
 
     assert orders.status_code == 200
     assert [row["account_id"] for row in orders.json()] == [account_id]
     assert orders.json()[0]["account_name"] == "Cuenta secundaria"
     assert orders.json()[0]["platform"] == "Otro exchange"
     assert analysis.status_code == 200
-    assert analysis.json()[0]["instrument_id"] == str(source.instrument_id)
+    assert analysis.json()["positions"][0]["instrument_id"] == str(source.instrument_id)

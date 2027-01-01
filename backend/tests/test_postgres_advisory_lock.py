@@ -104,6 +104,10 @@ class PostgresAdvisoryLockTests(TransactionTestCase):
         WorkspaceMembership.objects.create(
             workspace=workspace, user=user, role=WorkspaceMembership.Role.OWNER
         )
+        from tests.section_helpers import section_for, section_url
+
+        stocks_section = section_for(workspace, "stocks_etfs")
+        crypto_section = section_for(workspace, "crypto")
         stock = Instrument.objects.create(kind=Instrument.Kind.STOCK, name="Race stock")
         InstrumentIdentifier.objects.create(
             instrument=stock,
@@ -120,8 +124,10 @@ class PostgresAdvisoryLockTests(TransactionTestCase):
             is_primary=True,
         )
         WorkspaceInstrument.objects.create(workspace=workspace, instrument=stock)
-        Account.objects.create(
+        crypto_account = Account.objects.create(
             workspace=workspace,
+            section=crypto_section,
+            tracking_mode=Account.TrackingMode.TRADED,
             name="Kraken race",
             kind=Account.Kind.CRYPTO,
             importer_slug="kraken_spot",
@@ -144,8 +150,8 @@ class PostgresAdvisoryLockTests(TransactionTestCase):
                 barrier.wait(timeout=5)
                 client = APIClient()
                 client.force_authenticate(user)
-                response = client.put(
-                    f"/api/stocks/{stock.pk}",
+                response = client.patch(
+                    section_url(stocks_section, f"instruments/{stock.pk}"),
                     {
                         "name": "Race stock",
                         "identifiers": [
@@ -180,11 +186,8 @@ class PostgresAdvisoryLockTests(TransactionTestCase):
                 client = APIClient()
                 client.force_authenticate(user)
                 response = client.post(
-                    "/api/crypto-orders/upload-kraken-pro",
+                    section_url(crypto_section, f"imports/{crypto_account.pk}"),
                     {
-                        "account_id": str(
-                            Account.objects.get(workspace=workspace, kind=Account.Kind.CRYPTO).pk
-                        ),
                         "file": SimpleUploadedFile("race.csv", content, content_type="text/csv"),
                     },
                 )
