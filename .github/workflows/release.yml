@@ -152,6 +152,7 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
         run: |
+          cp .env.release.example env.release.example
           if [ "$IS_PRERELEASE" = "true" ]; then
             gh release create "$GITHUB_REF_NAME" \
               --draft \
@@ -160,7 +161,7 @@ jobs:
               --notes-file ".github/release-notes/$VERSION.md" \
               --verify-tag \
               compose.release.yaml \
-              .env.release.example \
+              env.release.example \
               scripts/setup.sh
           else
             gh release create "$GITHUB_REF_NAME" \
@@ -169,6 +170,6 @@ jobs:
               --notes-file ".github/release-notes/$VERSION.md" \
               --verify-tag \
               compose.release.yaml \
-              .env.release.example \
+              env.release.example \
               scripts/setup.sh
           fi

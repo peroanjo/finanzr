@@ -65,7 +65,7 @@ The tag workflow repeats the metadata check, builds and pushes multi-arch
 `ghcr.io/peroanjo/finanzr-backend` and `ghcr.io/peroanjo/finanzr-web` images
 (tagging `latest`, major, and minor aliases only for stable releases without a
 `-` prerelease suffix), and creates a draft GitHub release attaching
-`compose.release.yaml`, `.env.release.example`, and `scripts/setup.sh`.
+`compose.release.yaml`, `env.release.example`, and `scripts/setup.sh`.
 Confirm that the tag SHA is the reviewed commit, that CI and Security succeeded
 for it, and that both GHCR packages are publicly visible. Review installation,
 update, recovery and limitation links in the draft, then publish it manually.
