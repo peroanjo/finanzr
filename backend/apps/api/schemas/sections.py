@@ -258,7 +258,8 @@ class SectionInstrumentCreateSerializer(InstrumentRequestSerializer):
     )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        self.context["instrument_kind"] = attrs["kind"]
+        if isinstance(self.context, dict):
+            self.context["instrument_kind"] = attrs["kind"]
         return super().validate(attrs)
 
 

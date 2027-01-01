@@ -110,7 +110,7 @@ def section_account_rows(
 
 
 def update_account_metadata(item: Account, data: dict[str, Any]) -> list[str]:
-    fields = []
+    fields: list[str] = []
     for field in ("name", "subtype"):
         if field in data:
             setattr(item, field, data[field])
