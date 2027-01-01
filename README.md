@@ -5,8 +5,8 @@
 <p>A self-hosted dashboard for tracking savings, investments and net worth.</p>
 
 <p>
-  <a href="docs/roadmap.md"><img alt="Status: Beta" src="https://img.shields.io/badge/status-beta-3b82f6?style=flat-square"></a>
-  <a href="https://github.com/peroanjo/finanzr/releases"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/peroanjo/finanzr?include_prereleases&sort=semver&style=flat-square"></a>
+  <a href="docs/roadmap.md"><img alt="Status: Stable" src="https://img.shields.io/badge/status-stable-157f58?style=flat-square"></a>
+  <a href="https://github.com/peroanjo/finanzr/releases"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/peroanjo/finanzr?sort=semver&style=flat-square"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-4bd2a0?style=flat-square"></a>
   <a href="frontend/package.json"><img alt="Vue" src="https://img.shields.io/badge/Vue-42b883?style=flat-square&logo=vuedotjs&logoColor=white"></a>
   <a href="backend/requirements/base.txt"><img alt="Django" src="https://img.shields.io/badge/Django-0c4b33?style=flat-square&logo=django&logoColor=white"></a>
@@ -28,8 +28,8 @@
 </div>
 
 > [!NOTE]
-> Finanzr is beta software under active development. Always verify financial,
-> tax and investment figures against the original statements.
+> Finanzr is self-hosted personal-finance software. Always verify financial,
+> tax and investment figures against your original bank and broker statements.
 
 ## Overview
 
@@ -353,9 +353,9 @@ primary records.
 
 ## Project status
 
-Finanzr is beta software under active development. Current work is tracked in
-[`docs/roadmap.md`](docs/roadmap.md). Architecture decisions live in
-[`docs/adr/`](docs/adr/).
+Finanzr `1.0.x` is stable and actively maintained. Current priorities and future
+work are tracked in [`docs/roadmap.md`](docs/roadmap.md). Architecture
+decisions live in [`docs/adr/`](docs/adr/).
 
 Contributions are welcome, including new importers and translations. Start with
 [`CONTRIBUTING.md`](CONTRIBUTING.md) and review the support boundaries in

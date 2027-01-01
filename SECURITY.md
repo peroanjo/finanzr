@@ -9,14 +9,14 @@ discussion.
 
 | Version | Supported |
 | --- | --- |
-| `0.2.0-beta.x` | Yes |
+| `1.0.x` | Yes |
+| `0.2.0-beta.x` | No |
 | `0.1.0-alpha.x` | No |
 | Older snapshots | No |
 
-Only the latest published release in the `0.2.0-beta.x` line and the current
-`main` branch receive security fixes. Pre-release support is best effort and may
-require updating to a newer beta. Older snapshots should not be exposed to an
-untrusted network.
+Only the latest published release in the `1.0.x` line and the current `main`
+branch receive security fixes. Older pre-releases and snapshots should not be
+exposed to an untrusted network.
 
 ## Report a vulnerability privately
 

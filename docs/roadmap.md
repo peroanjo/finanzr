@@ -1,37 +1,38 @@
 # Public roadmap
 
-Finanzr is beta software. The Vue/Django/PostgreSQL application and its
-principal sections are implemented; current work focuses on beta validation,
-contract stability, and reproducible versioned releases ahead of `1.0.0`.
+Finanzr `1.0.0` is the first official stable release. The Vue/Django/PostgreSQL
+application, customizable section engines, custom analytics boards, shared
+workspaces, first-run administrator setup, and multi-architecture GHCR container
+releases are in place.
 
-## Current beta status (`0.2.0-beta.x`)
+## Current stable baseline (`1.0.x`)
 
-- PostgreSQL backend, domain, frontend, OpenAPI, type, lint, security and image
-  checks are implemented in CI and are required on `main`.
-- Public endpoints have explicit OpenAPI coverage. Frontend DTOs use the native
-  UUID/English contract and are checked by TypeScript and contract tests.
-- Overview, Savings, Investment balances, Portfolio, Crowdfunding, Funds,
-  Stocks/ETFs, Crypto, Currencies (FX exposure desk) and Settings share a
-  redesigned light/dark UI with unified chart tooltips.
+- PostgreSQL backend, domain, frontend, OpenAPI, type, lint, security, and
+  production container checks are enforced in CI on `main`.
+- Prebuilt multi-architecture (`linux/amd64`, `linux/arm64`) Docker images are
+  published to GHCR on tagged releases alongside `compose.release.yaml` and
+  `scripts/setup.sh`.
+- Customizable workspace sections (`/s/<slug>`) support `balance_accounts`,
+  `traded_portfolio`, and `cashflow_projects` engines with starter kits and
+  per-member net-worth preferences.
+- Custom analytics boards provide KPI, time-series, breakdown, and table
+  widgets with quantitative metrics and benchmark comparisons.
 - Shared workspaces support canonical account and asset sharing with `owner`,
   `editor`, and `viewer` permissions without duplicating imports.
-- Backend query/projection optimizations and backend/frontend architecture
-  boundary refactoring are complete.
-- Reproducible dependency locks, digest-pinned base images, centralized version
-  metadata and release checks are in place.
-- Each release candidate still requires the operational validation, independent
-  review and green GitHub checks described in
-  [`release-process.md`](release-process.md).
+- Encrypted logical backup/restore commands, reproducible dependency locks,
+  digest-pinned third-party base images, and release metadata checks are
+  maintained for every release.
 
-## Toward `1.0.0` and later
+## Next priorities (`1.x`)
 
-- Complete beta operational feedback, upgrade/rollback rehearsals, and UX
-  refinements before cutting `1.0.0`.
-- Publish versioned container images if demand justifies an image registry.
-- Expand community importers and translations using
-  [`create-importer.md`](create-importer.md) and the i18n catalogs.
-- Maintain supported-version and vulnerability-reporting policies.
-- Maintain measured complexity, duplication, coverage, and bundle budgets.
+- Expand community bank, broker, and exchange importers using
+  [`create-importer.md`](create-importer.md).
+- Add community translations covering both Vue (`frontend/src/i18n/`) and
+  Django (`backend/locale/`) catalogs.
+- Continue refining analytics widgets, reporting workflows, and mobile UX based
+  on self-hosted community feedback.
+- Maintain supported-version, vulnerability-reporting, and complexity/bundle
+  budgets.
 - Record material architecture decisions as ADRs.
 
 Functional priorities should be represented by public issues. Private portfolio

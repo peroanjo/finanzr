@@ -56,9 +56,9 @@ After the reviewed pull request is merged, use the merge commit as the candidate
 ```bash
 git switch main
 git pull --ff-only
-python3 scripts/check_release.py --tag v0.2.0-beta.1
-git tag -a v0.2.0-beta.1 -m 'Finanzr v0.2.0-beta.1'
-git push origin v0.2.0-beta.1
+python3 scripts/check_release.py --tag v1.0.0
+git tag -a v1.0.0 -m 'Finanzr v1.0.0'
+git push origin v1.0.0
 ```
 
 The tag workflow repeats the metadata check, builds and pushes multi-arch

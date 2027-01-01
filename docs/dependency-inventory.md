@@ -1,6 +1,6 @@
-# Resolved dependency inventory for 0.2.0-beta.1
+# Resolved dependency inventory for 1.0.0
 
-Generated and reviewed on 2026-12-25 from the committed lockfiles. Registry
+Generated and reviewed on 2027-01-01 from the committed lockfiles. Registry
 metadata is the license/source evidence; package license files remain
 authoritative. Python artifacts and hashes are in `backend/requirements/*.lock`;
 npm package integrity and registry URLs are in `frontend/package-lock.json`.
