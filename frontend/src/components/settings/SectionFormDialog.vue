@@ -57,6 +57,12 @@ const COLOR_OPTIONS = [
   { value: "#5a73c9", key: "indigo" },
 ] as const;
 
+const ENGINE_OPTIONS: ReadonlyArray<{ value: SectionEngine; icon: string }> = [
+  { value: "balance_accounts", icon: "wallet" },
+  { value: "traded_portfolio", icon: "stocks" },
+  { value: "cashflow_projects", icon: "building" },
+];
+
 const FOCUSABLE_SELECTOR =
   'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -67,14 +73,6 @@ const BALANCE_PRESETS: BalanceTerminologyPreset[] = [
   "liquidity",
   "deposits",
   "pension",
-];
-
-const TRADED_PRESETS: TradedSectionConfig["terminology_preset"][] = [
-  "mixed",
-  "funds",
-  "stocks",
-  "etfs",
-  "crypto",
 ];
 
 const CASHFLOW_PRESETS: CashflowTerminologyPreset[] = [
@@ -90,6 +88,24 @@ const ALL_INSTRUMENT_KINDS: InstrumentKind[] = [
   "crypto",
 ];
 
+function inferTradedTerminology(
+  kinds: readonly InstrumentKind[],
+): TradedSectionConfig["terminology_preset"] {
+  if (kinds.length === 1) {
+    switch (kinds[0]) {
+      case "fund":
+        return "funds";
+      case "stock":
+        return "stocks";
+      case "etf":
+        return "etfs";
+      case "crypto":
+        return "crypto";
+    }
+  }
+  return "mixed";
+}
+
 const isEdit = computed(() => props.section !== null);
 const creationMode = ref<"template" | "custom">("template");
 const selectedTemplateKey = ref("");
@@ -100,13 +116,13 @@ const patrimonyBucket = ref<PatrimonyBucket>("invested");
 const icon = ref("");
 const color = ref("");
 const includeInNetWorth = ref(true);
+const advancedOpen = ref(false);
 
 // Engine-specific config state
 const balancePreset = ref<BalanceTerminologyPreset>("generic");
 const allowContributions = ref(true);
 const defaultSubtype = ref("");
 
-const tradedPreset = ref<TradedSectionConfig["terminology_preset"]>("mixed");
 const allowedInstrumentKinds = ref<InstrumentKind[]>(["stock", "etf"]);
 const enableTransfers = ref(false);
 const enableSplits = ref(true);
@@ -126,6 +142,12 @@ const error = ref("");
 const dialogRef = ref<HTMLElement>();
 let previousFocus: HTMLElement | null = null;
 let keydownBound = false;
+
+const selectedTemplate = computed(
+  () =>
+    props.templates.find((item) => item.key === selectedTemplateKey.value) ??
+    null,
+);
 
 function handleWindowKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
@@ -215,7 +237,6 @@ function applyEngineDefaults(nextEngine: SectionEngine) {
   } else if (nextEngine === "traded_portfolio") {
     patrimonyBucket.value = "invested";
     includeInNetWorth.value = true;
-    tradedPreset.value = "mixed";
     allowedInstrumentKinds.value = ["stock", "etf"];
     enableTransfers.value = false;
     enableSplits.value = true;
@@ -237,7 +258,8 @@ function applyTemplate(templateKey: string) {
   engine.value = tpl.engine;
   name.value = tpl.name;
   slug.value = "";
-  patrimonyBucket.value = tpl.patrimony_bucket;
+  patrimonyBucket.value =
+    tpl.engine === "balance_accounts" ? tpl.patrimony_bucket : "invested";
   icon.value = templateIcon(tpl.key, tpl.engine);
   color.value = "";
   includeInNetWorth.value = tpl.include_in_net_worth;
@@ -255,7 +277,6 @@ function applyConfig(
     defaultSubtype.value = cfg.default_subtype ?? "";
   } else if (targetEngine === "traded_portfolio") {
     const cfg = config as TradedSectionConfig;
-    tradedPreset.value = cfg.terminology_preset ?? "mixed";
     allowedInstrumentKinds.value = [
       ...(cfg.allowed_instrument_kinds ?? ["stock"]),
     ];
@@ -279,13 +300,17 @@ function applyConfig(
 function initializeForm() {
   error.value = "";
   busy.value = false;
+  advancedOpen.value = Boolean(props.section);
   if (props.section) {
     creationMode.value = "custom";
     selectedTemplateKey.value = props.section.template_key;
     engine.value = props.section.engine;
     name.value = props.section.name;
     slug.value = props.section.slug;
-    patrimonyBucket.value = props.section.patrimony_bucket;
+    patrimonyBucket.value =
+      props.section.engine === "balance_accounts"
+        ? props.section.patrimony_bucket
+        : "invested";
     icon.value = props.section.icon;
     color.value = props.section.color;
     includeInNetWorth.value = props.section.include_in_net_worth;
@@ -347,11 +372,12 @@ function buildConfig():
     };
   }
   if (engine.value === "traded_portfolio") {
+    const kinds = ALL_INSTRUMENT_KINDS.filter((kind) =>
+      allowedInstrumentKinds.value.includes(kind),
+    );
     return {
-      terminology_preset: tradedPreset.value,
-      allowed_instrument_kinds: ALL_INSTRUMENT_KINDS.filter((kind) =>
-        allowedInstrumentKinds.value.includes(kind),
-      ),
+      terminology_preset: inferTradedTerminology(kinds),
+      allowed_instrument_kinds: kinds,
       enable_transfers: enableTransfers.value,
       enable_splits: enableSplits.value,
       enable_savebacks: enableSavebacks.value,
@@ -379,10 +405,12 @@ async function submit() {
   busy.value = true;
   try {
     const config = buildConfig();
+    const effectiveBucket: PatrimonyBucket =
+      engine.value === "balance_accounts" ? patrimonyBucket.value : "invested";
     if (props.section) {
       const payload: Record<string, unknown> = {
         name: name.value.trim(),
-        patrimony_bucket: patrimonyBucket.value,
+        patrimony_bucket: effectiveBucket,
         icon: icon.value.trim(),
         color: color.value.trim(),
         include_in_net_worth: includeInNetWorth.value,
@@ -400,7 +428,7 @@ async function submit() {
     } else {
       const payload: Record<string, unknown> = {
         name: name.value.trim(),
-        patrimony_bucket: patrimonyBucket.value,
+        patrimony_bucket: effectiveBucket,
         icon: icon.value.trim(),
         color: color.value.trim(),
         include_in_net_worth: includeInNetWorth.value,
@@ -509,36 +537,39 @@ async function submit() {
               :key="tpl.key"
               :value="tpl.key"
             >
-              {{ tpl.name }} — {{ t(`sections.engines.${tpl.engine}`) }}
+              {{ tpl.name }}
             </option>
           </select>
+          <small
+            v-if="selectedTemplate?.description"
+            class="section-field-hint"
+          >
+            {{ selectedTemplate.description }}
+          </small>
         </label>
 
-        <label
-          v-if="!isEdit && creationMode === 'custom'"
-          class="section-field"
-        >
+        <div v-if="!isEdit && creationMode === 'custom'" class="section-field">
           <span>{{ t("sections.form.engineLabel") }}</span>
-          <select
-            :value="engine"
-            :disabled="busy"
-            @change="
-              applyEngineDefaults(
-                ($event.target as HTMLSelectElement).value as SectionEngine,
-              )
-            "
-          >
-            <option value="balance_accounts">
-              {{ t("sections.engines.balance_accounts") }}
-            </option>
-            <option value="traded_portfolio">
-              {{ t("sections.engines.traded_portfolio") }}
-            </option>
-            <option value="cashflow_projects">
-              {{ t("sections.engines.cashflow_projects") }}
-            </option>
-          </select>
-        </label>
+          <div class="engine-card-grid" role="radiogroup">
+            <button
+              v-for="opt in ENGINE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              class="engine-card"
+              :class="{ selected: engine === opt.value }"
+              :data-engine="opt.value"
+              :aria-pressed="engine === opt.value"
+              :disabled="busy"
+              @click="applyEngineDefaults(opt.value)"
+            >
+              <span class="engine-card-head">
+                <NavIcon :name="opt.icon" />
+                <strong>{{ t(`sections.engines.${opt.value}`) }}</strong>
+              </span>
+              <small>{{ t(`sections.engineDescriptions.${opt.value}`) }}</small>
+            </button>
+          </div>
+        </div>
 
         <div v-else-if="isEdit" class="section-readonly-engine">
           <span>{{ t("sections.form.engineLabel") }}</span>
@@ -546,44 +577,85 @@ async function submit() {
           <small>{{ t("sections.form.engineLockedHint") }}</small>
         </div>
 
-        <div class="section-grid-2">
-          <label class="section-field">
-            <span>{{ t("sections.form.nameLabel") }}</span>
-            <input
-              v-model="name"
-              type="text"
-              required
-              maxlength="120"
+        <label class="section-field">
+          <span>{{ t("sections.form.nameLabel") }}</span>
+          <input
+            v-model="name"
+            type="text"
+            required
+            maxlength="120"
+            :disabled="busy"
+            :placeholder="t('sections.form.namePlaceholder')"
+          />
+        </label>
+
+        <!-- Primary type-specific setting -->
+        <div v-if="engine === 'balance_accounts'" class="section-field">
+          <span>{{ t("sections.form.bucketLabel") }}</span>
+          <div class="bucket-card-grid">
+            <button
+              type="button"
+              class="bucket-card"
+              :class="{ selected: patrimonyBucket === 'liquid' }"
+              :aria-pressed="patrimonyBucket === 'liquid'"
               :disabled="busy"
-              :placeholder="t('sections.form.namePlaceholder')"
-            />
-          </label>
-          <label class="section-field">
-            <span>{{ t("sections.form.slugLabel") }}</span>
-            <input
-              v-model="slug"
-              type="text"
-              maxlength="80"
+              @click="patrimonyBucket = 'liquid'"
+            >
+              <strong>{{ t("sections.buckets.liquid") }}</strong>
+              <small>{{ t("sections.bucketHints.liquid") }}</small>
+            </button>
+            <button
+              type="button"
+              class="bucket-card"
+              :class="{ selected: patrimonyBucket === 'invested' }"
+              :aria-pressed="patrimonyBucket === 'invested'"
               :disabled="busy"
-              :placeholder="t('sections.form.slugPlaceholder')"
-            />
-            <small class="section-field-hint">{{
-              t("sections.form.slugPreview", { slug: slugPreview })
-            }}</small>
-          </label>
+              @click="patrimonyBucket = 'invested'"
+            >
+              <strong>{{ t("sections.buckets.invested") }}</strong>
+              <small>{{ t("sections.bucketHints.invested") }}</small>
+            </button>
+          </div>
+          <small class="section-field-hint">{{
+            t("sections.form.bucketHelp")
+          }}</small>
         </div>
 
-        <div class="section-grid-2">
-          <label class="section-field">
-            <span>{{ t("sections.form.bucketLabel") }}</span>
-            <select v-model="patrimonyBucket" :disabled="busy">
-              <option value="liquid">{{ t("sections.buckets.liquid") }}</option>
-              <option value="invested">
-                {{ t("sections.buckets.invested") }}
-              </option>
-            </select>
-          </label>
+        <div v-else-if="engine === 'traded_portfolio'" class="section-field">
+          <span>{{ t("sections.form.allowedKindsLabel") }}</span>
+          <div class="kind-checkbox-grid">
+            <label
+              v-for="kind in ALL_INSTRUMENT_KINDS"
+              :key="kind"
+              class="kind-pill"
+              :class="{ selected: allowedInstrumentKinds.includes(kind) }"
+            >
+              <input
+                type="checkbox"
+                :value="kind"
+                :checked="allowedInstrumentKinds.includes(kind)"
+                :disabled="busy"
+                @change="toggleInstrumentKind(kind)"
+              />
+              <span>{{ t(`sections.instrumentKinds.${kind}`) }}</span>
+            </label>
+          </div>
+        </div>
 
+        <label v-else class="section-field">
+          <span>{{ t("sections.form.defaultTaxRateLabel") }}</span>
+          <input
+            v-model="defaultTaxRate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            :disabled="busy"
+            :placeholder="t('sections.form.defaultTaxRatePlaceholder')"
+          />
+        </label>
+
+        <div class="section-appearance-box">
           <div class="section-field">
             <span>{{ t("sections.form.colorLabel") }}</span>
             <div class="color-picker-row">
@@ -615,179 +687,172 @@ async function submit() {
               />
             </div>
           </div>
-        </div>
 
-        <div class="section-field">
-          <span>{{ t("sections.form.iconLabel") }}</span>
-          <div class="icon-picker-row">
-            <button
-              type="button"
-              class="icon-choice icon-choice-auto"
-              :class="{ selected: icon === '' }"
-              :aria-pressed="icon === ''"
-              :disabled="busy"
-              @click="icon = ''"
-            >
-              {{ t("sections.form.iconAuto") }}
-            </button>
-            <button
-              v-for="option in ICON_OPTIONS"
-              :key="option"
-              type="button"
-              class="icon-choice"
-              :class="{ selected: icon === option }"
-              :aria-label="
-                t('sections.form.iconChoiceAria', {
-                  icon: t(`sections.form.icons.${option}`),
-                })
-              "
-              :aria-pressed="icon === option"
-              :disabled="busy"
-              @click="icon = option"
-            >
-              <NavIcon :name="option" />
-            </button>
+          <div class="section-field">
+            <span>{{ t("sections.form.iconLabel") }}</span>
+            <div class="icon-picker-row">
+              <button
+                type="button"
+                class="icon-choice icon-choice-auto"
+                :class="{ selected: icon === '' }"
+                :aria-pressed="icon === ''"
+                :disabled="busy"
+                @click="icon = ''"
+              >
+                {{ t("sections.form.iconAuto") }}
+              </button>
+              <button
+                v-for="option in ICON_OPTIONS"
+                :key="option"
+                type="button"
+                class="icon-choice"
+                :class="{ selected: icon === option }"
+                :aria-label="
+                  t('sections.form.iconChoiceAria', {
+                    icon: t(`sections.form.icons.${option}`),
+                  })
+                "
+                :aria-pressed="icon === option"
+                :disabled="busy"
+                @click="icon = option"
+              >
+                <NavIcon :name="option" />
+              </button>
+            </div>
           </div>
         </div>
 
-        <fieldset class="section-fieldset">
-          <legend>{{ t("sections.form.defaultsLegend") }}</legend>
-          <label class="section-checkbox">
-            <input
-              v-model="includeInNetWorth"
-              type="checkbox"
-              :disabled="busy"
-            />
-            <span>{{ t("sections.form.includeInNetWorth") }}</span>
-          </label>
-        </fieldset>
+        <label class="section-checkbox section-overview-toggle">
+          <input v-model="includeInNetWorth" type="checkbox" :disabled="busy" />
+          <span>{{ t("sections.form.includeInNetWorth") }}</span>
+        </label>
 
-        <fieldset class="section-fieldset">
-          <legend>{{ t("sections.form.configLegend") }}</legend>
+        <!-- Progressive disclosure: Advanced options -->
+        <div class="section-advanced">
+          <button
+            type="button"
+            class="section-advanced-trigger"
+            :aria-expanded="advancedOpen"
+            @click="advancedOpen = !advancedOpen"
+          >
+            <span class="section-advanced-copy">
+              <strong>{{ t("sections.form.advancedToggle") }}</strong>
+              <small>{{ t("sections.form.advancedHint") }}</small>
+            </span>
+            <svg
+              class="section-advanced-chevron"
+              :class="{ open: advancedOpen }"
+              viewBox="0 0 20 20"
+              aria-hidden="true"
+            >
+              <path d="m6 8 4 4 4-4" />
+            </svg>
+          </button>
 
-          <template v-if="engine === 'balance_accounts'">
-            <div class="section-grid-2">
-              <label class="section-field">
-                <span>{{ t("sections.form.terminologyLabel") }}</span>
-                <select v-model="balancePreset" :disabled="busy">
-                  <option
-                    v-for="preset in BALANCE_PRESETS"
-                    :key="preset"
-                    :value="preset"
-                  >
-                    {{ t(`sections.presets.balance_accounts.${preset}`) }}
-                  </option>
-                </select>
-              </label>
-              <label class="section-field">
-                <span>{{ t("sections.form.defaultSubtypeLabel") }}</span>
-                <input
-                  v-model="defaultSubtype"
-                  type="text"
-                  maxlength="80"
-                  :disabled="busy"
-                  :placeholder="t('sections.form.defaultSubtypePlaceholder')"
-                />
-              </label>
-            </div>
-            <label class="section-checkbox">
-              <input
-                v-model="allowContributions"
-                type="checkbox"
-                :disabled="busy"
-              />
-              <span>{{ t("sections.form.allowContributions") }}</span>
-            </label>
-          </template>
-
-          <template v-else-if="engine === 'traded_portfolio'">
+          <div v-show="advancedOpen" class="section-advanced-body">
             <label class="section-field">
-              <span>{{ t("sections.form.terminologyLabel") }}</span>
-              <select v-model="tradedPreset" :disabled="busy">
-                <option
-                  v-for="preset in TRADED_PRESETS"
-                  :key="preset"
-                  :value="preset"
-                >
-                  {{ t(`sections.presets.traded_portfolio.${preset}`) }}
-                </option>
-              </select>
+              <span>{{ t("sections.form.slugLabel") }}</span>
+              <input
+                v-model="slug"
+                type="text"
+                maxlength="80"
+                :disabled="busy"
+                :placeholder="t('sections.form.slugPlaceholder')"
+              />
+              <small class="section-field-hint">{{
+                t("sections.form.slugPreview", { slug: slugPreview })
+              }}</small>
             </label>
 
-            <div class="section-field">
-              <span>{{ t("sections.form.allowedKindsLabel") }}</span>
-              <div class="kind-checkbox-grid">
-                <label
-                  v-for="kind in ALL_INSTRUMENT_KINDS"
-                  :key="kind"
-                  class="section-checkbox"
-                >
+            <template v-if="engine === 'balance_accounts'">
+              <div class="section-grid-2">
+                <label class="section-field">
+                  <span>{{ t("sections.form.terminologyLabel") }}</span>
+                  <select v-model="balancePreset" :disabled="busy">
+                    <option
+                      v-for="preset in BALANCE_PRESETS"
+                      :key="preset"
+                      :value="preset"
+                    >
+                      {{ t(`sections.presets.balance_accounts.${preset}`) }}
+                    </option>
+                  </select>
+                </label>
+                <label class="section-field">
+                  <span>{{ t("sections.form.defaultSubtypeLabel") }}</span>
                   <input
-                    type="checkbox"
-                    :value="kind"
-                    :checked="allowedInstrumentKinds.includes(kind)"
+                    v-model="defaultSubtype"
+                    type="text"
+                    maxlength="80"
                     :disabled="busy"
-                    @change="toggleInstrumentKind(kind)"
+                    :placeholder="t('sections.form.defaultSubtypePlaceholder')"
                   />
-                  <span>{{ t(`sections.instrumentKinds.${kind}`) }}</span>
                 </label>
               </div>
-            </div>
+              <label class="section-checkbox">
+                <input
+                  v-model="allowContributions"
+                  type="checkbox"
+                  :disabled="busy"
+                />
+                <span>{{ t("sections.form.allowContributions") }}</span>
+              </label>
+            </template>
 
-            <div class="feature-checkbox-grid">
-              <label class="section-checkbox">
-                <input
-                  v-model="enableTransfers"
-                  type="checkbox"
-                  :disabled="busy"
-                />
-                <span>{{ t("sections.form.enableTransfers") }}</span>
-              </label>
-              <label class="section-checkbox">
-                <input
-                  v-model="enableSplits"
-                  type="checkbox"
-                  :disabled="busy"
-                />
-                <span>{{ t("sections.form.enableSplits") }}</span>
-              </label>
-              <label class="section-checkbox">
-                <input
-                  v-model="enableSavebacks"
-                  type="checkbox"
-                  :disabled="busy"
-                />
-                <span>{{ t("sections.form.enableSavebacks") }}</span>
-              </label>
-              <label class="section-checkbox">
-                <input
-                  v-model="enableCandlesticks"
-                  type="checkbox"
-                  :disabled="busy"
-                />
-                <span>{{ t("sections.form.enableCandlesticks") }}</span>
-              </label>
-            </div>
+            <template v-else-if="engine === 'traded_portfolio'">
+              <div class="feature-checkbox-grid">
+                <label class="section-checkbox">
+                  <input
+                    v-model="enableTransfers"
+                    type="checkbox"
+                    :disabled="busy"
+                  />
+                  <span>{{ t("sections.form.enableTransfers") }}</span>
+                </label>
+                <label class="section-checkbox">
+                  <input
+                    v-model="enableSplits"
+                    type="checkbox"
+                    :disabled="busy"
+                  />
+                  <span>{{ t("sections.form.enableSplits") }}</span>
+                </label>
+                <label class="section-checkbox">
+                  <input
+                    v-model="enableSavebacks"
+                    type="checkbox"
+                    :disabled="busy"
+                  />
+                  <span>{{ t("sections.form.enableSavebacks") }}</span>
+                </label>
+                <label class="section-checkbox">
+                  <input
+                    v-model="enableCandlesticks"
+                    type="checkbox"
+                    :disabled="busy"
+                  />
+                  <span>{{ t("sections.form.enableCandlesticks") }}</span>
+                </label>
+              </div>
 
-            <label
-              v-if="enableSavebacks"
-              class="section-checkbox section-suboption"
-            >
-              <input
-                v-model="excludeSavebacks"
-                type="checkbox"
-                name="exclude-savebacks"
-                :disabled="busy"
-              />
-              <span>
-                <strong>{{ t("sections.form.excludeSavebacks") }}</strong>
-                <small>{{ t("sections.form.excludeSavebacksHint") }}</small>
-              </span>
-            </label>
-          </template>
+              <label
+                v-if="enableSavebacks"
+                class="section-checkbox section-suboption"
+              >
+                <input
+                  v-model="excludeSavebacks"
+                  type="checkbox"
+                  name="exclude-savebacks"
+                  :disabled="busy"
+                />
+                <span>
+                  <strong>{{ t("sections.form.excludeSavebacks") }}</strong>
+                  <small>{{ t("sections.form.excludeSavebacksHint") }}</small>
+                </span>
+              </label>
+            </template>
 
-          <template v-else>
-            <div class="section-grid-2">
+            <template v-else>
               <label class="section-field">
                 <span>{{ t("sections.form.terminologyLabel") }}</span>
                 <select v-model="cashflowPreset" :disabled="busy">
@@ -800,21 +865,9 @@ async function submit() {
                   </option>
                 </select>
               </label>
-              <label class="section-field">
-                <span>{{ t("sections.form.defaultTaxRateLabel") }}</span>
-                <input
-                  v-model="defaultTaxRate"
-                  type="number"
-                  min="0"
-                  max="100"
-                  step="0.01"
-                  :disabled="busy"
-                  :placeholder="t('sections.form.defaultTaxRatePlaceholder')"
-                />
-              </label>
-            </div>
-          </template>
-        </fieldset>
+            </template>
+          </div>
+        </div>
 
         <p v-if="error" class="section-form-error" role="alert">{{ error }}</p>
 
@@ -854,7 +907,7 @@ async function submit() {
   backdrop-filter: blur(6px);
 }
 .section-dialog {
-  width: min(640px, 100%);
+  width: min(620px, 100%);
   max-height: calc(100dvh - 40px);
   overflow-y: auto;
   padding: 24px;
@@ -893,7 +946,7 @@ async function submit() {
 }
 .section-form {
   display: grid;
-  gap: 16px;
+  gap: 15px;
 }
 .section-mode-toggle {
   display: inline-grid;
@@ -915,6 +968,9 @@ async function submit() {
   font-size: 12.5px;
   font-weight: 620;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 .section-mode-toggle button.active {
   background: var(--fz-surface);
@@ -925,6 +981,7 @@ async function submit() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  align-items: start;
 }
 .section-field {
   display: grid;
@@ -935,20 +992,103 @@ async function submit() {
   font-weight: 650;
   color: var(--fz-muted);
 }
-.section-field input,
+.section-field input:not([type="checkbox"]):not([type="radio"]),
 .section-field select {
   width: 100%;
   min-height: 38px;
   padding: 8px 10px;
   border: 1px solid var(--fz-line);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
   font: inherit;
   font-size: 13px;
 }
 .section-field-hint {
+  font-size: 11.5px;
+  color: var(--fz-muted);
+  line-height: 1.4;
+}
+.engine-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.engine-card {
+  padding: 11px 12px;
+  border: 1px solid var(--fz-line);
+  border-radius: 10px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+.engine-card:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fz-ink) 24%, var(--fz-line));
+}
+.engine-card.selected {
+  border-color: var(--fz-accent);
+  background: color-mix(in srgb, var(--fz-accent) 10%, var(--fz-surface));
+}
+.engine-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fz-ink);
+}
+.engine-card.selected .engine-card-head {
+  color: var(--fz-accent);
+}
+.engine-card-head strong {
+  font-size: 12.5px;
+  font-weight: 680;
+  color: var(--fz-ink);
+}
+.engine-card small {
   font-size: 11px;
+  color: var(--fz-muted);
+  line-height: 1.35;
+}
+.bucket-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bucket-card {
+  padding: 10px 12px;
+  border: 1px solid var(--fz-line);
+  border-radius: 10px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+.bucket-card:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--fz-ink) 24%, var(--fz-line));
+}
+.bucket-card.selected {
+  border-color: var(--fz-accent);
+  background: color-mix(in srgb, var(--fz-accent) 10%, var(--fz-surface));
+}
+.bucket-card strong {
+  font-size: 13px;
+  font-weight: 660;
+}
+.bucket-card small {
+  font-size: 11.5px;
   color: var(--fz-muted);
 }
 .section-readonly-engine {
@@ -958,7 +1098,7 @@ async function submit() {
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--fz-line);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--fz-surface-soft);
   font-size: 12.5px;
 }
@@ -966,20 +1106,33 @@ async function submit() {
 .section-readonly-engine small {
   color: var(--fz-muted);
 }
-.color-picker-row,
+.section-appearance-box {
+  display: grid;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--fz-line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--fz-surface-soft) 45%, var(--fz-surface));
+}
+.color-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
 .icon-picker-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 .color-auto-btn,
 .icon-choice {
-  min-height: 32px;
+  height: 30px;
   padding: 0 9px;
   border: 1px solid var(--fz-line);
   border-radius: 8px;
-  background: var(--fz-surface-soft);
+  background: var(--fz-surface);
   color: var(--fz-ink);
   font: inherit;
   font-size: 11.5px;
@@ -987,9 +1140,13 @@ async function submit() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 .icon-choice:not(.icon-choice-auto) {
-  width: 34px;
+  width: 30px;
   padding: 0;
 }
 .color-auto-btn.selected,
@@ -1000,43 +1157,136 @@ async function submit() {
   font-weight: 700;
 }
 .color-swatch {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border: 2px solid transparent;
   border-radius: 50%;
   cursor: pointer;
   padding: 0;
+  transition: transform 0.14s ease;
+}
+.color-swatch:hover:not(:disabled) {
+  transform: scale(1.1);
 }
 .color-swatch.selected {
   border-color: var(--fz-ink);
   box-shadow: 0 0 0 2px var(--fz-surface) inset;
 }
-.section-fieldset {
+.section-form input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
   margin: 0;
-  padding: 14px;
-  border: 1px solid var(--fz-line);
-  border-radius: 10px;
-  display: grid;
-  gap: 10px;
-}
-.section-fieldset legend {
-  padding: 0 6px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--fz-muted);
+  padding: 0;
+  flex: 0 0 auto;
+  accent-color: var(--fz-accent);
+  cursor: pointer;
 }
 .section-checkbox {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   font-size: 13px;
+  color: var(--fz-ink);
   cursor: pointer;
+}
+.section-overview-toggle {
+  padding: 11px 14px;
+  border: 1px solid var(--fz-line);
+  border-radius: 10px;
+  background: var(--fz-surface);
+  font-weight: 560;
+}
+.kind-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.kind-pill {
+  min-height: 36px;
+  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--fz-line);
+  border-radius: 9px;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  font-size: 12.5px;
+  font-weight: 560;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+.kind-pill:hover {
+  border-color: color-mix(in srgb, var(--fz-ink) 22%, var(--fz-line));
+}
+.kind-pill.selected {
+  border-color: color-mix(in srgb, var(--fz-accent) 55%, var(--fz-line));
+  background: color-mix(in srgb, var(--fz-accent) 10%, var(--fz-surface));
+  font-weight: 640;
+}
+.section-advanced {
+  border: 1px solid var(--fz-line);
+  border-radius: 11px;
+  overflow: hidden;
+}
+.section-advanced-trigger {
+  width: 100%;
+  padding: 11px 14px;
+  border: 0;
+  background: var(--fz-surface-soft);
+  color: var(--fz-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.section-advanced-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.section-advanced-copy strong {
+  font-size: 12.5px;
+  font-weight: 660;
+}
+.section-advanced-copy small {
+  font-size: 11.5px;
+  color: var(--fz-muted);
+}
+.section-advanced-chevron {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: var(--fz-muted);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.18s ease;
+}
+.section-advanced-chevron.open {
+  transform: rotate(180deg);
+}
+.section-advanced-body {
+  padding: 14px;
+  border-top: 1px solid var(--fz-line);
+  display: grid;
+  gap: 12px;
+  background: var(--fz-surface);
 }
 .section-suboption {
   align-items: flex-start;
   padding: 10px 12px;
   border: 1px solid var(--fz-line);
-  border-radius: 8px;
+  border-left: 3px solid var(--fz-accent);
+  border-radius: 9px;
   background: var(--fz-surface-soft);
 }
 .section-suboption input {
@@ -1056,11 +1306,10 @@ async function submit() {
   color: var(--fz-muted);
   line-height: 1.4;
 }
-.kind-checkbox-grid,
 .feature-checkbox-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px 14px;
 }
 .section-form-error {
   margin: 0;
@@ -1103,9 +1352,13 @@ async function submit() {
 }
 @media (max-width: 600px) {
   .section-grid-2,
-  .kind-checkbox-grid,
+  .engine-card-grid,
+  .bucket-card-grid,
   .feature-checkbox-grid {
     grid-template-columns: 1fr;
+  }
+  .kind-checkbox-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

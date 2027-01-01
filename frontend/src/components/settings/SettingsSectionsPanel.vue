@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { api, isWorkspaceContextChangedError, json } from "../../api/client";
 import { clearChartCache } from "../../api/chartCache";
@@ -38,6 +38,7 @@ const editingSection = ref<WorkspaceSection | null>(null);
 const moveSourceSection = ref<WorkspaceSection | null>(null);
 const archiveConfirmId = ref<string | null>(null);
 const deleteConfirmId = ref<string | null>(null);
+const openMenuId = ref<string | null>(null);
 
 const isOwner = computed(() => session.isActiveOwner);
 
@@ -142,8 +143,17 @@ async function syncAfterMutation() {
   }
 }
 
+function toggleRowMenu(sectionId: string) {
+  openMenuId.value = openMenuId.value === sectionId ? null : sectionId;
+}
+
+function closeRowMenu() {
+  openMenuId.value = null;
+}
+
 function openCreate() {
   if (!isOwner.value) return;
+  closeRowMenu();
   actionError.value = "";
   actionStatus.value = "";
   archiveConfirmId.value = null;
@@ -154,6 +164,7 @@ function openCreate() {
 
 function openEdit(section: WorkspaceSection) {
   if (!isOwner.value) return;
+  closeRowMenu();
   actionError.value = "";
   actionStatus.value = "";
   archiveConfirmId.value = null;
@@ -175,6 +186,7 @@ async function onFormSaved(section: WorkspaceSection, mode: "create" | "edit") {
 
 function openMoveResources(section: WorkspaceSection) {
   if (!isOwner.value) return;
+  closeRowMenu();
   actionError.value = "";
   actionStatus.value = "";
   archiveConfirmId.value = null;
@@ -218,6 +230,7 @@ async function reorder(index: number, delta: -1 | 1) {
 
 function requestArchive(section: WorkspaceSection) {
   if (!isOwner.value || busy.value) return;
+  closeRowMenu();
   deleteConfirmId.value = null;
   if (!isEmptySection(section)) {
     archiveConfirmId.value = section.id;
@@ -228,6 +241,7 @@ function requestArchive(section: WorkspaceSection) {
 
 async function setArchived(section: WorkspaceSection, archived: boolean) {
   if (!isOwner.value || busy.value) return;
+  closeRowMenu();
   busy.value = true;
   actionError.value = "";
   actionStatus.value = "";
@@ -254,6 +268,7 @@ async function setArchived(section: WorkspaceSection, archived: boolean) {
 
 function requestDelete(section: WorkspaceSection) {
   if (!isOwner.value || busy.value || !isEmptySection(section)) return;
+  closeRowMenu();
   archiveConfirmId.value = null;
   deleteConfirmId.value = section.id;
 }
@@ -281,8 +296,30 @@ async function confirmDelete(section: WorkspaceSection) {
   }
 }
 
+function handleDocumentPointerDown(event: Event) {
+  if (!openMenuId.value) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target?.closest(".section-menu-wrap")) {
+    closeRowMenu();
+  }
+}
+
+function handleWindowKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && openMenuId.value) {
+    event.stopPropagation();
+    closeRowMenu();
+  }
+}
+
 onMounted(() => {
+  document.addEventListener("pointerdown", handleDocumentPointerDown);
+  window.addEventListener("keydown", handleWindowKeydown, true);
   void loadData();
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", handleDocumentPointerDown);
+  window.removeEventListener("keydown", handleWindowKeydown, true);
 });
 </script>
 
@@ -386,9 +423,12 @@ onMounted(() => {
                 <span class="section-badge engine">{{
                   t(`sections.engines.${section.engine}`)
                 }}</span>
-                <span class="section-badge bucket">{{
-                  t(`sections.buckets.${section.patrimony_bucket}`)
-                }}</span>
+                <span
+                  v-if="section.engine === 'balance_accounts'"
+                  class="section-badge bucket"
+                >
+                  {{ t(`sections.buckets.${section.patrimony_bucket}`) }}
+                </span>
                 <span
                   v-if="section.include_in_net_worth"
                   class="section-badge inclusion"
@@ -406,13 +446,15 @@ onMounted(() => {
                         section.owned_resource_count,
                       )
                     }}
-                    ·
-                    {{
-                      t(
-                        "sections.manage.sharedCount",
-                        section.incoming_share_count,
-                      )
-                    }}
+                    <template v-if="section.incoming_share_count > 0">
+                      ·
+                      {{
+                        t(
+                          "sections.manage.sharedCount",
+                          section.incoming_share_count,
+                        )
+                      }}
+                    </template>
                   </template>
                 </span>
               </div>
@@ -454,61 +496,90 @@ onMounted(() => {
               {{ t("sections.manage.edit") }}
             </button>
 
-            <button
-              v-if="
-                !section.archived_at &&
-                section.owned_resource_count > 0 &&
-                hasCompatibleDestinations(section)
-              "
-              type="button"
-              class="section-action-btn"
-              :disabled="busy"
-              @click="openMoveResources(section)"
-            >
-              {{ t("sections.manage.moveResources") }}
-            </button>
+            <div class="section-menu-wrap">
+              <button
+                type="button"
+                class="section-action-icon section-menu-trigger"
+                :class="{ active: openMenuId === section.id }"
+                :disabled="busy"
+                :aria-label="
+                  t('sections.manage.moreActionsAria', { name: section.name })
+                "
+                aria-haspopup="menu"
+                :aria-expanded="openMenuId === section.id"
+                @click="toggleRowMenu(section.id)"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <circle cx="4.5" cy="10" r="1.4" />
+                  <circle cx="10" cy="10" r="1.4" />
+                  <circle cx="15.5" cy="10" r="1.4" />
+                </svg>
+              </button>
 
-            <button
-              v-if="!section.archived_at"
-              type="button"
-              class="section-action-btn"
-              :disabled="busy"
-              @click="requestArchive(section)"
-            >
-              {{ t("sections.manage.archive") }}
-            </button>
-            <button
-              v-else
-              type="button"
-              class="section-action-btn"
-              :disabled="busy"
-              @click="setArchived(section, false)"
-            >
-              {{ t("sections.manage.unarchive") }}
-            </button>
+              <div
+                v-if="openMenuId === section.id"
+                class="section-row-menu"
+                role="menu"
+              >
+                <button
+                  v-if="
+                    !section.archived_at &&
+                    section.owned_resource_count > 0 &&
+                    hasCompatibleDestinations(section)
+                  "
+                  type="button"
+                  class="section-menu-item"
+                  role="menuitem"
+                  :disabled="busy"
+                  @click="openMoveResources(section)"
+                >
+                  {{ t("sections.manage.moveResources") }}
+                </button>
 
-            <button
-              type="button"
-              class="section-action-btn danger"
-              :disabled="busy || !isEmptySection(section)"
-              :title="
-                !isEmptySection(section)
-                  ? t('sections.manage.deleteDisabledHint')
-                  : undefined
-              "
-              @click="requestDelete(section)"
-            >
-              {{ t("sections.manage.delete") }}
-            </button>
+                <button
+                  v-if="!section.archived_at"
+                  type="button"
+                  class="section-menu-item"
+                  role="menuitem"
+                  :disabled="busy"
+                  @click="requestArchive(section)"
+                >
+                  {{ t("sections.manage.archive") }}
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="section-menu-item"
+                  role="menuitem"
+                  :disabled="busy"
+                  @click="setArchived(section, false)"
+                >
+                  {{ t("sections.manage.unarchive") }}
+                </button>
+
+                <div class="section-menu-divider" role="separator" />
+
+                <button
+                  type="button"
+                  class="section-menu-item danger"
+                  role="menuitem"
+                  :disabled="busy || !isEmptySection(section)"
+                  :title="
+                    !isEmptySection(section)
+                      ? t('sections.manage.deleteDisabledHint')
+                      : undefined
+                  "
+                  @click="requestDelete(section)"
+                >
+                  <span>{{ t("sections.manage.delete") }}</span>
+                  <small v-if="!isEmptySection(section)">
+                    {{ t("sections.manage.deleteDisabledHint") }}
+                  </small>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-
-        <p
-          v-if="isOwner && !isEmptySection(section)"
-          class="section-delete-hint"
-        >
-          {{ t("sections.manage.deleteDisabledHint") }}
-        </p>
 
         <div
           v-if="archiveConfirmId === section.id"
@@ -614,14 +685,14 @@ onMounted(() => {
 }
 .sections-new-btn {
   min-height: 38px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 0;
   border-radius: 9px;
   background: var(--fz-accent);
   color: var(--fz-surface);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 750;
+  font-size: 13px;
+  font-weight: 660;
   cursor: pointer;
 }
 .sections-new-btn:disabled {
@@ -680,7 +751,7 @@ onMounted(() => {
 .sections-empty {
   margin-top: 20px;
   color: var(--fz-muted);
-  font-size: 13px;
+  font-size: 13.5px;
 }
 .sections-list {
   list-style: none;
@@ -748,31 +819,32 @@ onMounted(() => {
   gap: 8px;
 }
 .section-title-line strong {
-  font-size: 14.5px;
-  font-weight: 680;
+  font-size: 14px;
+  font-weight: 660;
 }
 .section-slug {
   padding: 2px 6px;
   border-radius: 5px;
   background: var(--fz-surface-soft);
   color: var(--fz-muted);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 .section-meta-line {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .section-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--fz-line);
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
+  font-size: 11.5px;
   font-weight: 600;
 }
 .section-badge.inclusion {
@@ -800,19 +872,87 @@ onMounted(() => {
 .section-action-icon,
 .section-action-btn {
   min-height: 32px;
-  padding: 0 10px;
+  padding: 0 11px;
   border: 1px solid var(--fz-line);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
   font: inherit;
-  font-size: 12px;
-  font-weight: 620;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
 }
 .section-action-icon {
   width: 30px;
   padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+.section-menu-wrap {
+  position: relative;
+}
+.section-menu-trigger svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+}
+.section-menu-trigger.active {
+  border-color: color-mix(in srgb, var(--fz-ink) 26%, var(--fz-line));
+  background: var(--fz-surface);
+}
+.section-row-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  min-width: 220px;
+  padding: 6px;
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--fz-line);
+  border-radius: 11px;
+  background: var(--fz-surface);
+  color: var(--fz-ink);
+  box-shadow: 0 16px 38px rgba(10, 18, 14, 0.18);
+}
+.section-menu-item {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fz-ink);
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.section-menu-item:hover:not(:disabled) {
+  background: var(--fz-surface-soft);
+}
+.section-menu-item.danger {
+  color: var(--fz-negative);
+}
+.section-menu-item.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fz-negative) 10%, var(--fz-surface));
+}
+.section-menu-item:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+.section-menu-item small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fz-muted);
+  line-height: 1.35;
+}
+.section-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--fz-line);
 }
 .section-action-btn.danger:not(:disabled) {
   color: var(--fz-negative);
@@ -822,11 +962,6 @@ onMounted(() => {
 .section-action-btn:disabled {
   opacity: 0.42;
   cursor: not-allowed;
-}
-.section-delete-hint {
-  margin: 0;
-  font-size: 11px;
-  color: var(--fz-muted);
 }
 .section-inline-confirm {
   display: flex;

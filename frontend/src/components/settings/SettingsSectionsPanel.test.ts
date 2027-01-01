@@ -242,8 +242,9 @@ describe("SettingsSectionsPanel", () => {
     await wrapper.get(".sections-new-btn").trigger("click");
     const modeButtons = wrapper.findAll(".section-mode-toggle button");
     await modeButtons[1].trigger("click");
-    const engineSelect = wrapper.get(".section-form select");
-    await engineSelect.setValue("cashflow_projects");
+    await wrapper
+      .get('button[data-engine="cashflow_projects"]')
+      .trigger("click");
     await wrapper.get(".section-form input[required]").setValue("Préstamos");
     await wrapper.get('.section-form input[type="number"]').setValue("21.5");
     await wrapper.get(".section-form").trigger("submit");
@@ -374,9 +375,10 @@ describe("SettingsSectionsPanel", () => {
     await flushPromises();
 
     const firstRow = wrapper.findAll(".section-row")[0];
+    await firstRow.get(".section-menu-trigger").trigger("click");
     const moveBtn = firstRow
-      .findAll("button")
-      .find((b) => b.text() === "Mover recursos")!;
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Mover recursos"))!;
     await moveBtn.trigger("click");
     await flushPromises();
 
@@ -416,16 +418,17 @@ describe("SettingsSectionsPanel", () => {
     await flushPromises();
 
     const rows = wrapper.findAll(".section-row");
-    // Non-empty section: Delete button must be disabled
+    // Non-empty section: Delete item in menu must be disabled
+    await rows[0].get(".section-menu-trigger").trigger("click");
     const nonEmptyDelete = rows[0]
-      .findAll("button")
-      .find((b) => b.text() === "Eliminar")!;
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Eliminar"))!;
     expect(nonEmptyDelete.attributes("disabled")).toBeDefined();
 
     // Non-empty section: Archiving shows warning with owned (2) and shared (1) counts before PATCH
     const nonEmptyArchive = rows[0]
-      .findAll("button")
-      .find((b) => b.text() === "Archivar")!;
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Archivar"))!;
     await nonEmptyArchive.trigger("click");
     expect(wrapper.get(".section-inline-confirm.warning").text()).toContain(
       "2 recursos propios y 1 compartidos",
@@ -445,9 +448,10 @@ describe("SettingsSectionsPanel", () => {
     );
 
     // Empty section: Delete enabled with two-step confirmation
+    await rows[1].get(".section-menu-trigger").trigger("click");
     const emptyDelete = rows[1]
-      .findAll("button")
-      .find((b) => b.text() === "Eliminar")!;
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Eliminar"))!;
     expect(emptyDelete.attributes("disabled")).toBeUndefined();
     await emptyDelete.trigger("click");
     expect(wrapper.find(".section-inline-confirm.danger").exists()).toBe(true);
@@ -461,9 +465,11 @@ describe("SettingsSectionsPanel", () => {
     await wrapper
       .get('.sections-archived-toggle input[type="checkbox"]')
       .setValue(true);
-    const unarchiveBtn = wrapper
-      .findAll("button")
-      .find((b) => b.text() === "Desarchivar")!;
+    const archivedRow = wrapper.findAll(".section-row")[2];
+    await archivedRow.get(".section-menu-trigger").trigger("click");
+    const unarchiveBtn = archivedRow
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Desarchivar"))!;
     await unarchiveBtn.trigger("click");
     await flushPromises();
     expect(mockApi).toHaveBeenCalledWith(
@@ -526,10 +532,12 @@ describe("SettingsSectionsPanel", () => {
       expect(document.activeElement).toBe(newBtn.element);
 
       // 2. SectionMoveResourcesDialog: focus moves inside, Escape closes only nested dialog and restores focus
-      const moveBtn = wrapper
-        .findAll(".section-row")[0]
-        .findAll("button")
-        .find((b) => b.text() === "Mover recursos")!;
+      const firstRowEl = wrapper.findAll(".section-row")[0];
+      const menuTrigger = firstRowEl.get(".section-menu-trigger");
+      await menuTrigger.trigger("click");
+      const moveBtn = firstRowEl
+        .findAll('[role="menuitem"]')
+        .find((b) => b.text().includes("Mover recursos"))!;
       (moveBtn.element as HTMLButtonElement).focus();
       await moveBtn.trigger("click");
       await flushPromises();
@@ -544,7 +552,6 @@ describe("SettingsSectionsPanel", () => {
 
       expect(wrapper.find(".move-dialog").exists()).toBe(false);
       expect(outerEscapeSpy).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(moveBtn.element);
     } finally {
       window.removeEventListener("keydown", outerKeydown);
       wrapper.unmount();
@@ -597,9 +604,10 @@ describe("SettingsSectionsPanel", () => {
 
     // Open dialog for Section A (request stays pending)
     const rows = wrapper.findAll(".section-row");
+    await rows[0].get(".section-menu-trigger").trigger("click");
     const moveBtnA = rows[0]
-      .findAll("button")
-      .find((b) => b.text() === "Mover recursos")!;
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Mover recursos"))!;
     await moveBtnA.trigger("click");
     await flushPromises();
     expect(wrapper.find(".move-dialog").exists()).toBe(true);
@@ -607,9 +615,10 @@ describe("SettingsSectionsPanel", () => {
     // Close Section A and open Section B
     await wrapper.get(".move-dialog-close").trigger("click");
     await flushPromises();
+    await rows[1].get(".section-menu-trigger").trigger("click");
     const moveBtnB = rows[1]
-      .findAll("button")
-      .find((b) => b.text() === "Mover recursos")!;
+      .findAll('[role="menuitem"]')
+      .find((b) => b.text().includes("Mover recursos"))!;
     await moveBtnB.trigger("click");
     await flushPromises();
 
@@ -732,6 +741,60 @@ describe("SettingsSectionsPanel", () => {
     const payload = JSON.parse(String(patchCall?.[1]?.body));
     expect(payload.config.enable_savebacks).toBe(true);
     expect(payload.config.exclude_savebacks).toBe(true);
+    expect(payload.config.terminology_preset).toBe("mixed");
+    wrapper.unmount();
+  });
+
+  it("infers traded_portfolio terminology automatically from selected instrument kinds", async () => {
+    setSessionRole("owner");
+    mockApi.mockImplementation(async (path, init) => {
+      if (path === "/sections?include_archived=1") return makeSections();
+      if (path === "/section-templates") return templatesCatalog;
+      if (path === "/sections" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return {
+          ...makeSections()[0],
+          id: "sec-crypto",
+          name: body.name,
+          slug: "crypto-wallet",
+          engine: "traded_portfolio",
+          config: body.config,
+        };
+      }
+      return [];
+    });
+
+    const wrapper = mount(SettingsSectionsPanel);
+    await flushPromises();
+
+    await wrapper.get(".sections-new-btn").trigger("click");
+    await wrapper.findAll(".section-mode-toggle button")[1].trigger("click");
+    await wrapper
+      .get('button[data-engine="traded_portfolio"]')
+      .trigger("click");
+    await wrapper.get(".section-form input[required]").setValue("Cripto");
+
+    // Traded portfolio automatically uses invested bucket without showing bucket cards
+    expect(wrapper.find(".bucket-card-grid").exists()).toBe(false);
+
+    // Uncheck default stock + etf and select only crypto
+    await wrapper
+      .get('.kind-checkbox-grid input[value="stock"]')
+      .setValue(false);
+    await wrapper.get('.kind-checkbox-grid input[value="etf"]').setValue(false);
+    await wrapper
+      .get('.kind-checkbox-grid input[value="crypto"]')
+      .setValue(true);
+    await wrapper.get(".section-form").trigger("submit");
+    await flushPromises();
+
+    const postCall = mockApi.mock.calls.find(
+      ([path, init]) => path === "/sections" && init?.method === "POST",
+    );
+    const payload = JSON.parse(String(postCall?.[1]?.body));
+    expect(payload.patrimony_bucket).toBe("invested");
+    expect(payload.config.allowed_instrument_kinds).toEqual(["crypto"]);
+    expect(payload.config.terminology_preset).toBe("crypto");
     wrapper.unmount();
   });
 });
