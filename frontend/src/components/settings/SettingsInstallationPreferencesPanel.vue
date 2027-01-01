@@ -242,51 +242,55 @@ function saveStarterKit() {
   border-top: 1px solid var(--fz-line);
 }
 .installation-language-copy p {
-  margin: 0 0 6px;
-  color: var(--fz-accent);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  margin: 0 0 4px;
+  color: var(--fz-muted);
+  font-size: 11.5px;
+  font-weight: 650;
 }
 .installation-language-copy h4 {
   margin: 0;
-  font-size: 16px;
-  letter-spacing: -0.025em;
+  font-size: 15.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
 }
 .installation-language-copy small {
   display: block;
   max-width: 500px;
   margin-top: 4px;
   color: var(--fz-muted);
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .installation-language-actions {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 .installation-language-actions label {
-  height: 42px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   display: flex;
   align-items: center;
   gap: 7px;
   border: 1px solid var(--fz-line);
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--fz-surface);
+  font-size: 13px;
   cursor: pointer;
 }
+.installation-language-actions label.selected {
+  border-color: color-mix(in srgb, var(--fz-accent) 55%, var(--fz-line));
+  background: color-mix(in srgb, var(--fz-accent-soft) 50%, var(--fz-surface));
+}
 .installation-language-actions > button {
-  height: 42px;
-  padding: 0 13px;
+  height: 40px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 9px;
   background: var(--fz-accent);
   color: var(--fz-surface);
-  font-size: 12px;
-  font-weight: 800;
+  font-size: 13px;
+  font-weight: 660;
   cursor: pointer;
 }
 .installation-language-actions > button:disabled {
@@ -310,35 +314,36 @@ function saveStarterKit() {
 }
 .withholding-form-row label > span {
   color: var(--fz-muted);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 620;
 }
 .starter-kit-field select {
-  height: 44px;
+  height: 40px;
   min-width: 240px;
   padding: 0 12px;
   border: 1px solid var(--fz-line);
-  border-radius: 12px;
+  border-radius: 9px;
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
   font: inherit;
   font-size: 13.5px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .starter-kit-description {
   margin: 10px 0 0;
   color: var(--fz-muted);
   font-size: 12.5px;
+  line-height: 1.5;
 }
 .withholding-form-row button {
-  height: 44px;
-  padding: 0 18px;
+  height: 40px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 9px;
   background: var(--fz-accent);
   color: var(--fz-surface);
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 660;
   cursor: pointer;
   transition: opacity 0.15s ease;
 }

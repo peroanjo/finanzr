@@ -509,21 +509,22 @@ watch(
 }
 .sharing-heading h4 {
   margin: 0;
-  font-size: 15px;
-  letter-spacing: -0.025em;
+  font-size: 15.5px;
+  font-weight: 660;
+  letter-spacing: -0.02em;
 }
 .sharing-heading p,
 .sharing-footnote {
   margin: 5px 0 0;
   color: var(--fz-muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .sharing-notice {
   padding: 10px 12px;
   background: var(--fz-surface-soft);
-  border-radius: 8px;
-  font-size: 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
 }
 .sharing-controls {
   display: flex;
@@ -533,15 +534,26 @@ watch(
   margin-block: 16px 12px;
 }
 .sharing-controls input {
-  flex: 1 1 160px;
+  flex: 1 1 180px;
   min-width: 0;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 9px;
+  font-size: 13px;
 }
 .sharing-controls label {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--fz-muted);
-  font-size: 10px;
+  font-size: 12px;
+  font-weight: 560;
+}
+.sharing-controls select {
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 13px;
 }
 input,
 select,
@@ -553,9 +565,9 @@ input,
 select {
   background: var(--fz-surface);
   border: 1px solid var(--fz-line);
-  border-radius: 7px;
-  padding: 8px;
-  font-size: 11px;
+  border-radius: 8px;
+  padding: 6px 9px;
+  font-size: 12.5px;
 }
 button {
   cursor: pointer;
@@ -582,7 +594,7 @@ button:disabled {
   flex-wrap: wrap;
   gap: 8px;
   min-height: 76px;
-  padding: 12px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--fz-line);
   background: var(--fz-surface-soft);
 }
@@ -592,38 +604,41 @@ button:disabled {
 }
 h5 {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: 13px;
+  font-weight: 660;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .sharing-column header p {
   margin: 3px 0 0;
-  font-size: 10px;
+  font-size: 12px;
   color: var(--fz-muted);
+  line-height: 1.4;
 }
 .sharing-included {
   border-top: 2px solid var(--fz-accent);
 }
 .sharing-count {
   display: inline-block;
-  margin-left: 4px;
-  padding: 0 5px;
+  margin-left: 5px;
+  padding: 1px 6px;
   border-radius: 5px;
   color: var(--fz-muted);
   background: var(--fz-surface);
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: 11.5px;
+  font-weight: 620;
 }
 .share-all {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   padding: 5px 0;
   background: transparent;
   color: var(--fz-accent);
   border: 0;
-  font-size: 10px;
-  font-weight: 750;
+  font-size: 12px;
+  font-weight: 660;
   white-space: nowrap;
 }
 .sharing-list {
@@ -650,18 +665,18 @@ h5 {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--fz-muted);
 }
 .sharing-target-label select {
   flex: 1;
   min-width: 0;
-  padding: 4px 6px;
-  font-size: 10px;
+  padding: 4px 8px;
+  font-size: 11.5px;
 }
 .sharing-incompatible-notice {
   margin: 0;
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--fz-negative);
 }
 .sharing-add,
@@ -688,16 +703,16 @@ h5 {
 }
 .sharing-resource strong {
   display: block;
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 13px;
+  font-weight: 620;
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
 .sharing-resource small {
   display: block;
-  font-size: 10px;
+  font-size: 11.5px;
   color: var(--fz-muted);
-  margin-top: 3px;
+  margin-top: 2px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -709,7 +724,7 @@ h5 {
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  width: 25px;
+  width: 26px;
   height: 28px;
   padding: 0;
   border: 1px solid var(--fz-line);
@@ -722,7 +737,7 @@ h5 {
   border-color: var(--fz-accent);
 }
 .sharing-other-mark {
-  width: 25px;
+  width: 26px;
   flex-shrink: 0;
   color: var(--fz-muted);
   text-align: center;
@@ -735,14 +750,14 @@ h5 {
   justify-content: flex-end;
 }
 .sharing-included-row select {
-  max-width: 114px;
-  padding: 5px 4px;
-  font-size: 10px;
+  max-width: 126px;
+  padding: 4px 7px;
+  font-size: 11.5px;
 }
 .sharing-access {
   color: var(--fz-muted);
-  font-size: 9px;
-  max-width: 70px;
+  font-size: 11.5px;
+  max-width: 90px;
 }
 .sharing-list .sharing-empty {
   display: grid;
@@ -751,17 +766,17 @@ h5 {
   min-height: 160px;
   text-align: center;
   color: var(--fz-muted);
-  font-size: 11px;
-  line-height: 1.7;
+  font-size: 12.5px;
+  line-height: 1.55;
   border: 0;
 }
 .sharing-error {
-  padding: 10px;
+  padding: 10px 12px;
   border-left: 3px solid var(--fz-negative);
-  font-size: 11px;
+  font-size: 12.5px;
 }
 .sharing-status {
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--fz-accent);
 }
 @container (max-width: 430px) {

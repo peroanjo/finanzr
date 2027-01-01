@@ -537,15 +537,16 @@ function saveSummarySources() {
 }
 .section-prefs-copy strong {
   font-size: 13.5px;
-  font-weight: 660;
+  font-weight: 650;
 }
 .section-prefs-copy small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--fz-muted);
+  line-height: 1.4;
 }
 .section-prefs-default {
-  font-size: 11px;
-  font-weight: 650;
+  font-size: 11.5px;
+  font-weight: 620;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--fz-line);
@@ -563,15 +564,15 @@ function saveSummarySources() {
   flex-wrap: wrap;
 }
 .summary-sources-reset {
-  min-height: 42px;
+  min-height: 38px;
   padding: 0 15px;
   border: 1px solid var(--fz-line);
-  border-radius: 6px;
+  border-radius: 9px;
   background: var(--fz-surface-soft);
   color: var(--fz-ink);
   font: inherit;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 620;
   cursor: pointer;
 }
 .summary-sources-reset:disabled {
@@ -595,9 +596,10 @@ function saveSummarySources() {
   align-items: baseline;
   border-bottom: 1px solid var(--fz-line);
   padding: 10px 0;
-  font-size: 14px;
+  font-size: 13.5px;
 }
 .summary-source-column small {
+  font-size: 12px;
   color: var(--fz-muted);
 }
 .summary-source-list {
@@ -609,13 +611,14 @@ function saveSummarySources() {
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  min-height: 42px;
+  min-height: 40px;
   text-align: left;
   padding: 8px;
   border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--fz-ink);
-  font-size: 13px;
+  font-size: 13.5px;
   cursor: pointer;
 }
 .summary-source-option:hover:not(:disabled) {
@@ -624,7 +627,7 @@ function saveSummarySources() {
 .summary-source-option.selected {
   color: var(--selected);
   background: var(--fz-accent-soft);
-  font-weight: 680;
+  font-weight: 660;
 }
 .summary-source-option.selected::after {
   content: "✓";
@@ -638,7 +641,7 @@ function saveSummarySources() {
   margin: 0;
   padding: 12px;
   color: var(--fz-muted);
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 .summary-transfer-actions {
@@ -653,7 +656,7 @@ function saveSummarySources() {
   display: grid;
   place-items: center;
   border: 1px solid var(--fz-line);
-  border-radius: 6px;
+  border-radius: 9px;
   background: var(--fz-surface);
   color: var(--selected);
   cursor: pointer;
@@ -692,15 +695,15 @@ function saveSummarySources() {
   flex: 1 1 220px;
 }
 .summary-sources-save {
-  min-height: 42px;
-  padding: 0 15px;
+  min-height: 38px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: var(--fz-accent);
   color: var(--fz-surface);
   font: inherit;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 660;
   cursor: pointer;
 }
 .summary-sources-save:focus-visible {

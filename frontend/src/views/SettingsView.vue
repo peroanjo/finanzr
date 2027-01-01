@@ -805,6 +805,14 @@ onBeforeUnmount(() => {
 .settings-modal {
   --gutter: clamp(22px, 3vw, 40px);
   --selected: color-mix(in srgb, var(--fz-accent) 76%, var(--fz-ink));
+  --settings-title-size: 21px;
+  --settings-section-size: 15.5px;
+  --settings-body-size: 13.5px;
+  --settings-label-size: 12.5px;
+  --settings-meta-size: 12px;
+  --settings-badge-size: 11.5px;
+  --settings-control-height: 40px;
+  --settings-control-radius: 9px;
   width: min(1160px, 100vw - 64px);
   height: min(820px, 100dvh - 64px);
   display: grid;
@@ -816,17 +824,21 @@ onBeforeUnmount(() => {
   overflow: hidden;
   box-shadow: 0 24px 80px #06150d33;
 }
+.settings-modal :deep(input[type="checkbox"]),
+.settings-modal :deep(input[type="radio"]) {
+  accent-color: var(--fz-accent);
+}
 .settings-modal-header {
-  padding: 22px var(--gutter) 8px;
+  padding: 20px var(--gutter) 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 h2 {
   margin: 0;
-  font-size: 25px;
-  letter-spacing: -0.04em;
-  font-weight: 680;
+  font-size: 22px;
+  letter-spacing: -0.035em;
+  font-weight: 700;
 }
 .settings-modal-header button,
 nav button {
@@ -860,9 +872,9 @@ nav button:hover {
   overflow-x: auto;
 }
 .settings-primary button {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
-  min-height: 48px;
+  min-height: 46px;
   white-space: nowrap;
   border-bottom: 2px solid transparent;
 }
@@ -900,10 +912,12 @@ nav select {
   margin-top: 24px;
 }
 .importer-group h3 {
-  font-size: 12px;
+  font-size: 11.5px;
   margin: 0 0 6px;
   color: var(--fz-muted);
-  font-weight: 550;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
 }
 .settings-secondary button {
   display: flex;
@@ -915,9 +929,9 @@ nav select {
   width: 100%;
   color: var(--fz-ink);
   text-align: left;
-  font-size: 13px;
-  line-height: 1.5;
-  font-weight: 540;
+  font-size: 13.5px;
+  line-height: 1.45;
+  font-weight: 560;
   overflow-wrap: anywhere;
 }
 .settings-secondary button:hover,
@@ -925,7 +939,7 @@ nav select {
   color: var(--selected);
 }
 .settings-secondary button.active {
-  font-weight: 750;
+  font-weight: 700;
 }
 .settings-secondary svg {
   flex: 0 0 16px;
@@ -1026,7 +1040,7 @@ nav select {
     padding-block: 12px 4px;
   }
   h2 {
-    font-size: 21px;
+    font-size: 20px;
   }
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);

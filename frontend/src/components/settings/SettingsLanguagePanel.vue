@@ -165,14 +165,14 @@ const personalLanguageOptions = computed(() => [
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 66px;
-  padding: 12px 6px;
+  min-height: 62px;
+  padding: 12px 8px;
   color: var(--fz-ink);
   background: transparent;
   border: 0;
   border-top: 1px solid var(--fz-line);
   text-align: left;
-  font-size: 14px;
+  font-size: 13.5px;
   cursor: pointer;
 }
 .language-choice:hover:not(:disabled) {
