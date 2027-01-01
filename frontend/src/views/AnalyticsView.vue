@@ -66,9 +66,17 @@ const pendingDelete = ref<PendingDelete | null>(null);
 const deleting = ref(false);
 const deleteError = ref("");
 const updatingWidgetMetrics = reactive<Record<string, boolean>>({});
+const boardMenuOpen = ref(false);
+const boardMenuRef = ref<HTMLElement | null>(null);
 
 const isDemo = computed(() => session.user?.role === "demo");
 const canPublish = computed(() => Boolean(catalog.value?.can_publish));
+const isSharedWorkspace = computed(() =>
+  Boolean(
+    session.activeWorkspace?.is_shared ||
+    session.activeWorkspace?.is_personal === false,
+  ),
+);
 const hasTopbarTarget = ref(false);
 
 const workspaceBoards = computed(() =>
@@ -149,13 +157,23 @@ async function executeBoard(boardId: string, options?: { force?: boolean }) {
 }
 
 async function selectBoard(boardId: string) {
+  boardMenuOpen.value = false;
   if (activeBoardId.value === boardId) return;
   activeBoardId.value = boardId;
   void router.replace(`/analisis/${boardId}`);
   await executeBoard(boardId);
 }
 
+function toggleBoardMenu() {
+  boardMenuOpen.value = !boardMenuOpen.value;
+}
+
+function closeBoardMenu() {
+  boardMenuOpen.value = false;
+}
+
 function openCreateBoard() {
+  closeBoardMenu();
   editingBoard.value = null;
   boardForm.name = "";
   boardForm.description = "";
@@ -165,6 +183,7 @@ function openCreateBoard() {
 }
 
 function openEditBoard(board: AnalyticsBoard) {
+  closeBoardMenu();
   editingBoard.value = board;
   boardForm.name = board.name;
   boardForm.description = board.description;
@@ -219,6 +238,7 @@ async function submitBoard() {
 }
 
 async function toggleBoardVisibility(board: AnalyticsBoard) {
+  closeBoardMenu();
   const nextVisibility: AnalyticsVisibility =
     board.visibility === "private" ? "workspace" : "private";
   try {
@@ -234,8 +254,14 @@ async function toggleBoardVisibility(board: AnalyticsBoard) {
 }
 
 function requestDeleteBoard(board: AnalyticsBoard) {
+  closeBoardMenu();
   deleteError.value = "";
   pendingDelete.value = { kind: "board", board };
+}
+
+function recalculateActiveBoard(boardId: string) {
+  closeBoardMenu();
+  void executeBoard(boardId, { force: true });
 }
 
 function requestDeleteWidget(board: AnalyticsBoard, widget: AnalyticsWidget) {
@@ -425,10 +451,20 @@ async function moveWidget(board: AnalyticsBoard, index: number, delta: -1 | 1) {
 
 function handleWindowKeydown(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
-  if (pendingDelete.value) {
+  if (boardMenuOpen.value) {
+    closeBoardMenu();
+  } else if (pendingDelete.value) {
     closeDeleteDialog();
   } else if (boardDialogOpen.value && !boardSaving.value) {
     boardDialogOpen.value = false;
+  }
+}
+
+function handleDocumentPointerDown(event: Event) {
+  if (!boardMenuOpen.value) return;
+  const target = event.target as Node | null;
+  if (boardMenuRef.value && target && !boardMenuRef.value.contains(target)) {
+    closeBoardMenu();
   }
 }
 
@@ -437,11 +473,13 @@ onMounted(() => {
     document.getElementById("app-topbar-page-actions"),
   );
   window.addEventListener("keydown", handleWindowKeydown);
+  document.addEventListener("pointerdown", handleDocumentPointerDown);
   void loadAll();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", handleWindowKeydown);
+  document.removeEventListener("pointerdown", handleDocumentPointerDown);
 });
 
 watch(
@@ -497,6 +535,7 @@ watch(
           <template v-for="(board, idx) in orderedBoards" :key="board.id">
             <span
               v-if="
+                isSharedWorkspace &&
                 idx > 0 &&
                 orderedBoards[idx - 1].visibility === 'workspace' &&
                 board.visibility === 'private'
@@ -512,6 +551,7 @@ watch(
             >
               <span>{{ board.name }}</span>
               <small
+                v-if="isSharedWorkspace"
                 class="analytics-board-tag"
                 :class="`is-${board.visibility}`"
               >
@@ -523,50 +563,6 @@ watch(
 
         <div v-if="activeBoard" class="analytics-board-actions">
           <button
-            type="button"
-            class="analytics-bar-btn"
-            :disabled="executing"
-            @click="executeBoard(activeBoard.id, { force: true })"
-          >
-            {{ t("analytics.refresh") }}
-          </button>
-
-          <button
-            v-if="
-              activeBoard.can_edit &&
-              (activeBoard.visibility === 'workspace' ||
-                activeBoard.can_publish)
-            "
-            type="button"
-            class="analytics-bar-btn"
-            @click="toggleBoardVisibility(activeBoard)"
-          >
-            {{
-              activeBoard.visibility === "private"
-                ? t("analytics.boards.visibility.publishAction")
-                : t("analytics.boards.visibility.unpublishAction")
-            }}
-          </button>
-
-          <button
-            v-if="activeBoard.can_edit"
-            type="button"
-            class="analytics-bar-btn"
-            @click="openEditBoard(activeBoard)"
-          >
-            {{ t("common.edit") }}
-          </button>
-
-          <button
-            v-if="activeBoard.can_edit"
-            type="button"
-            class="analytics-bar-btn is-danger"
-            @click="requestDeleteBoard(activeBoard)"
-          >
-            {{ t("common.delete") }}
-          </button>
-
-          <button
             v-if="activeBoard.can_edit"
             type="button"
             class="analytics-bar-btn is-primary"
@@ -574,6 +570,110 @@ watch(
           >
             + {{ t("analytics.addWidget") }}
           </button>
+
+          <div ref="boardMenuRef" class="analytics-board-menu-wrap">
+            <button
+              type="button"
+              class="analytics-menu-trigger"
+              :class="{ active: boardMenuOpen }"
+              :aria-label="t('analytics.boardOptions')"
+              :title="t('analytics.boardOptions')"
+              aria-haspopup="menu"
+              :aria-expanded="boardMenuOpen"
+              @click="toggleBoardMenu"
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <circle cx="4.5" cy="10" r="1.4" />
+                <circle cx="10" cy="10" r="1.4" />
+                <circle cx="15.5" cy="10" r="1.4" />
+              </svg>
+            </button>
+
+            <div
+              v-if="boardMenuOpen"
+              class="analytics-board-menu"
+              role="menu"
+              :aria-label="t('analytics.boardOptions')"
+            >
+              <button
+                v-if="activeBoard.can_edit"
+                type="button"
+                class="analytics-menu-item"
+                role="menuitem"
+                @click="openEditBoard(activeBoard)"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="M13.8 3.6a1.8 1.8 0 0 1 2.6 2.6L7.4 15.2l-3.6.9.9-3.6Z"
+                  />
+                </svg>
+                <span>{{ t("analytics.editBoard") }}</span>
+              </button>
+
+              <button
+                v-if="
+                  isSharedWorkspace &&
+                  activeBoard.can_edit &&
+                  (activeBoard.visibility === 'workspace' ||
+                    activeBoard.can_publish)
+                "
+                type="button"
+                class="analytics-menu-item"
+                role="menuitem"
+                @click="toggleBoardVisibility(activeBoard)"
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <circle cx="7.5" cy="7" r="2.6" />
+                  <path d="M2.8 15.5c0-2.5 2.1-4.2 4.7-4.2s4.7 1.7 4.7 4.2" />
+                  <path
+                    d="M13.5 5.2a2.2 2.2 0 0 1 0 4.2M15 11.6c1.5.5 2.5 1.8 2.5 3.9"
+                  />
+                </svg>
+                <span>{{
+                  activeBoard.visibility === "private"
+                    ? t("analytics.boards.visibility.publishAction")
+                    : t("analytics.boards.visibility.unpublishAction")
+                }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="analytics-menu-item"
+                role="menuitem"
+                :disabled="executing"
+                @click="recalculateActiveBoard(activeBoard.id)"
+              >
+                <svg
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                  :class="{ spinning: executing }"
+                >
+                  <path d="M16 10a6 6 0 1 1-1.5-4M16 4v3.5h-3.5" />
+                </svg>
+                <span class="analytics-menu-item-copy">
+                  <strong>{{ t("analytics.refresh") }}</strong>
+                  <small>{{ t("analytics.recalculateHint") }}</small>
+                </span>
+              </button>
+
+              <template v-if="activeBoard.can_edit">
+                <div class="analytics-menu-divider" role="separator" />
+                <button
+                  type="button"
+                  class="analytics-menu-item is-danger"
+                  role="menuitem"
+                  @click="requestDeleteBoard(activeBoard)"
+                >
+                  <svg viewBox="0 0 20 20" aria-hidden="true">
+                    <path
+                      d="M4.5 6h11M8 6V4.2h4V6m-6 0 .7 9.6a1.4 1.4 0 0 0 1.4 1.3h3.8a1.4 1.4 0 0 0 1.4-1.3L14 6"
+                    />
+                  </svg>
+                  <span>{{ t("analytics.deleteBoard") }}</span>
+                </button>
+              </template>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -772,7 +872,7 @@ watch(
               />
             </label>
 
-            <div class="analytics-field">
+            <div v-if="isSharedWorkspace" class="analytics-field">
               <span>{{ t("analytics.boards.form.visibilityLabel") }}</span>
               <div class="analytics-vis-choices">
                 <label

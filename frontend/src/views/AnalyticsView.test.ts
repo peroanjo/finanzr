@@ -326,10 +326,11 @@ describe("AnalyticsView", () => {
     expect(wrapper.text()).toContain("Global Equity ETF");
     expect(wrapper.text()).toContain("MSCI World Acc (IWDA)");
     expect(wrapper.text()).toContain("Reference benchmarks");
-    expect(wrapper.text()).toContain("Publish to workspace");
+    expect(wrapper.text()).not.toContain("Publish to workspace");
 
+    await wrapper.get(".analytics-menu-trigger").trigger("click");
     const publishBtn = wrapper
-      .findAll("button")
+      .findAll('[role="menuitem"]')
       .find((btn) => btn.text().includes("Publish to workspace"));
     expect(publishBtn).toBeDefined();
     await publishBtn!.trigger("click");
@@ -343,6 +344,55 @@ describe("AnalyticsView", () => {
       }),
     );
     expect(wrapper.text()).toContain("Published in workspace");
+  });
+
+  it("hides workspace visibility controls in personal workspaces and recalculates from the board menu", async () => {
+    const session = useSessionStore();
+    session.user!.workspaces = [
+      {
+        id: "ws-1",
+        name: "Personal",
+        slug: "personal",
+        base_currency: "EUR",
+        role: "owner",
+        is_personal: true,
+        is_shared: false,
+      },
+    ];
+    let executeCalls = 0;
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/analytics/catalog") return SAMPLE_CATALOG;
+      if (path === "/analytics/boards") return [structuredClone(SAMPLE_BOARD)];
+      if (path === "/analytics/boards/board-1/execute") {
+        executeCalls += 1;
+        return structuredClone(SAMPLE_EXECUTION);
+      }
+      return {};
+    });
+
+    const wrapper = mount(AnalyticsView, {
+      global: { plugins: [i18n] },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(".analytics-board-tag").exists()).toBe(false);
+    expect(wrapper.findAll(".analytics-board-actions > button")).toHaveLength(
+      1,
+    );
+
+    await wrapper.get(".analytics-menu-trigger").trigger("click");
+    const menuText = wrapper.get(".analytics-board-menu").text();
+    expect(menuText).not.toContain("Publish to workspace");
+    expect(menuText).toContain("Edit board");
+    expect(menuText).toContain("Recalculate");
+    expect(menuText).toContain("Delete board");
+
+    const recalcBtn = wrapper
+      .findAll('[role="menuitem"]')
+      .find((btn) => btn.text().includes("Recalculate"));
+    await recalcBtn!.trigger("click");
+    await flushPromises();
+    expect(executeCalls).toBe(2);
   });
 
   it("opens the quick explorer and runs live ad-hoc previews", async () => {
@@ -469,9 +519,10 @@ describe("AnalyticsView", () => {
     });
     await flushPromises();
 
+    await wrapper.get(".analytics-menu-trigger").trigger("click");
     const deleteBoardBtn = wrapper
-      .findAll("button")
-      .find((btn) => btn.text().trim() === "Delete");
+      .findAll('[role="menuitem"]')
+      .find((btn) => btn.text().trim() === "Delete board");
     expect(deleteBoardBtn).toBeDefined();
     await deleteBoardBtn!.trigger("click");
 
